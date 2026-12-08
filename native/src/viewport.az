@@ -267,7 +267,7 @@ func pickMesh(app: App!, studio: Studio!, ray: Ray&): Entity {
         }
         index++
     }
-    fin terrains = ensureStorage<HeightfieldTerrain>(studio.scene)
+    let terrains = ensureStorage<HeightfieldTerrain>(studio.scene)
     index = 0
     while index < storageLength<HeightfieldTerrain>(terrains) {
         fin entity = storageEntityAt<HeightfieldTerrain>(terrains, index)
@@ -581,13 +581,13 @@ func boundsLines(app: App!, studio: Studio!, entity: Entity, viewProj: Mat4&, re
  * a World Partition streamed in has none.
  */
 func drawMarkers(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
-    fin streamed = ensureStorage<Streamed>(studio.scene)
-    fin junctions = ensureStorage<RoadJunction>(studio.scene)
+    let streamed = ensureStorage<Streamed>(studio.scene)
+    let junctions = ensureStorage<RoadJunction>(studio.scene)
     for i: Int in 0..<storageLength<RoadJunction>(junctions) {
         fin entity = storageEntityAt<RoadJunction>(junctions, i)
         if !storageHas<Streamed>(streamed, entity) then markerDot(app, studio, viewProj, rect, entity, studioTheme.accent)
     }
-    fin starts = ensureStorage<PlayerStart>(studio.scene)
+    let starts = ensureStorage<PlayerStart>(studio.scene)
     for i: Int in 0..<storageLength<PlayerStart>(starts) {
         fin entity = storageEntityAt<PlayerStart>(starts, i)
         if !storageHas<Streamed>(streamed, entity) then markerDot(app, studio, viewProj, rect, entity, studioTheme.green)
@@ -596,7 +596,7 @@ func drawMarkers(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
     if studio.scene.isAlive(selected) {
         fin owner = if storageHas<SplinePoint>(ensureStorage(studio.scene), selected)
             then studio.scene.getParent(selected) else selected.clone()
-        fin splines = ensureStorage<FlightSpline>(studio.scene)
+        let splines = ensureStorage<FlightSpline>(studio.scene)
         if storageHas<FlightSpline>(splines, owner) {
             fin closed = storageGet<FlightSpline>(splines, owner).closed
             fin knots = flightKnots(studio.scene, owner)
@@ -604,14 +604,14 @@ func drawMarkers(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
             for i: Int in 1..<curve.size {
                 app.worldLine(viewProj, rect, curve[i-1], curve[i], 2.0, studioTheme.teal.withAlpha(0.85))
             }
-            fin controls = ensureStorage<SplinePoint>(studio.scene)
+            let controls = ensureStorage<SplinePoint>(studio.scene)
             for i: Int in 0..<storageLength<SplinePoint>(controls) {
                 fin point = storageEntityAt<SplinePoint>(controls, i)
                 if studio.scene.getParent(point) == owner then markerDot(app, studio, viewProj, rect, point, studioTheme.teal)
             }
         }
     }
-    fin points = ensureStorage<RoadPoint>(studio.scene)
+    let points = ensureStorage<RoadPoint>(studio.scene)
     for i: Int in 0..<storageLength<RoadPoint>(points) {
         fin entity = storageEntityAt<RoadPoint>(points, i)
         fin road = studio.scene.getParent(entity)
@@ -619,13 +619,13 @@ func drawMarkers(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
             markerDot(app, studio, viewProj, rect, entity, studioTheme.accent)
         }
     }
-    fin cameras = ensureStorage<Camera3d>(studio.scene)
+    let cameras = ensureStorage<Camera3d>(studio.scene)
     for i: Int in 0..<storageLength<Camera3d>(cameras) {
         fin entity = storageEntityAt<Camera3d>(cameras, i)
         if !storageHas<Streamed>(streamed, entity) then markerGlyph(app, studio, viewProj, rect, entity, true)
     }
     fin sky = sceneSkyLight(studio.scene)
-    fin lights = ensureStorage<Light3d>(studio.scene)
+    let lights = ensureStorage<Light3d>(studio.scene)
     for i: Int in 0..<storageLength<Light3d>(lights) {
         fin entity = storageEntityAt<Light3d>(lights, i)
         if entity != sky && !storageHas<Streamed>(streamed, entity) then markerGlyph(app, studio, viewProj, rect, entity, false)
@@ -661,7 +661,7 @@ func frameTerrainScene(studio: Studio!) {
     // A World Partition's ground streams in around the camera: it opens where the authored camera looks too.
     fin streamedWorld = worldPartitionEntity(studio.scene).isValid
     if storageLength<HeightfieldTerrain>(ensureStorage(studio.scene)) == 0 && !streamedWorld then return
-    fin cameras = ensureStorage<Camera3d>(studio.scene)
+    let cameras = ensureStorage<Camera3d>(studio.scene)
     var index = 0
     while index < storageLength<Camera3d>(cameras) {
         fin entity = storageEntityAt<Camera3d>(cameras, index)
@@ -820,7 +820,7 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     if studio.viewMode == 2 then send1(app.gpu.enc, sel("setTriangleFillMode:"), 0)
     app.gpu.flatMaterials = false
     if studio.tracing && studio.editorFrames == 1 {
-        fin seas = ensureStorage<SeaGpu>(studio.scene)
+        let seas = ensureStorage<SeaGpu>(studio.scene)
         fin simulated = if storageLength<SeaGpu>(seas) > 0 then seas.values[0].revision else -1
         println("viewport ${studio.scenePath}: waves=${simulated}, shadows=${app.gpu.shadowsActive}, cascade=${app.gpu.detailReady}, atlas=${app.gpu.staticShadowReady}, pages=${app.gpu.photonPages}")
     }

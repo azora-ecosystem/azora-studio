@@ -72,7 +72,7 @@ impl pack Label {
         fin styled = when {
             bold -> look.semibold()
             mono -> look.monospace()
-            else -> look
+            else -> take look
         }
         return Text(text, modifier: styled, :key)
     }

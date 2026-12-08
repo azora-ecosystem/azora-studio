@@ -125,7 +125,7 @@ pack RoadPlacementHit {
 
 func terrainPlacement(app: App!, studio: Studio!, ray: Ray&, volumesToo: Bool = true): RoadPlacementHit {
     var best: RoadPlacementHit = .()
-    fin terrains = ensureStorage<HeightfieldTerrain>(studio.scene)
+    let terrains = ensureStorage<HeightfieldTerrain>(studio.scene)
     var i = 0
     while i < storageLength<HeightfieldTerrain>(terrains) {
         fin entity = storageEntityAt<HeightfieldTerrain>(terrains,i)
@@ -147,7 +147,7 @@ func terrainPlacement(app: App!, studio: Studio!, ray: Ray&, volumesToo: Bool = 
         i++
     }
     if !volumesToo then return take best
-    fin volumes = ensureStorage<PluginObject>(studio.scene)
+    let volumes = ensureStorage<PluginObject>(studio.scene)
     i = 0
     while i < storageLength<PluginObject>(volumes) {
         fin entity = storageEntityAt<PluginObject>(volumes,i)
@@ -172,7 +172,7 @@ func mat4Direction(m: Mat4&, p: Vec3&): Vec3 =
          m.m20*p.x+m.m21*p.y+m.m22*p.z)
 
 func junctionSnap(world: World!, p: Vec3&): Vec3 {
-    fin sites = ensureStorage<RoadJunction>(world)
+    let sites = ensureStorage<RoadJunction>(world)
     var nearest: Double = 14.0
     var snap = p.clone()
     var i = 0
