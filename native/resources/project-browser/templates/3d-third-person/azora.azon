@@ -1,0 +1,16 @@
+{
+  "project": {
+    "name": "3d-third-person",
+    "version": "0.1.0",
+    "src": "src",
+    "entry": "main.az",
+    "scene": "scene.azscene",
+    "targets": [
+      "llvm"
+    ],
+    "editorSceneCamera": true
+  },
+  "dependencies": {
+    "azora-game": {}
+  }
+}

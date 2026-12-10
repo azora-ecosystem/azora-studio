@@ -1,0 +1,9 @@
+{"format":"azora-scene","version":2,"entities":[
+    {"parent": -1, "components": {"Name": {"value": "Camera"}, "Transform": {"translation": [0, 0, 100], "rotation": [0, 0, 0], "scale": [1, 1, 1]}, "Camera3d": {"fov": 55, "near": 0.05, "far": 900, "projection": 1, "orthoSize": 10}}},
+    {"parent": -1, "components": {"Name": {"value": "Top frame"}, "Transform": {"translation": [0, 7.55, 0], "rotation": [0, 0, 0], "scale": [22, 0.055, 0.04]}, "Mesh3d": {"shape": 0}, "StandardMaterial": {"color": [0.5686, 0.6353, 0.702, 1], "roughness": 0.8}}},
+    {"parent": -1, "components": {"Name": {"value": "Bottom frame"}, "Transform": {"translation": [0, -7.55, 0], "rotation": [0, 0, 0], "scale": [22, 0.055, 0.04]}, "Mesh3d": {"shape": 0}, "StandardMaterial": {"color": [0.5686, 0.6353, 0.702, 1], "roughness": 0.8}}},
+    {"parent": -1, "components": {"Name": {"value": "Left frame"}, "Transform": {"translation": [-11, 0, 0], "rotation": [0, 0, 0], "scale": [0.055, 15.1, 0.04]}, "Mesh3d": {"shape": 0}, "StandardMaterial": {"color": [0.5686, 0.6353, 0.702, 1], "roughness": 0.8}}},
+    {"parent": -1, "components": {"Name": {"value": "Right frame"}, "Transform": {"translation": [11, 0, 0], "rotation": [0, 0, 0], "scale": [0.055, 15.1, 0.04]}, "Mesh3d": {"shape": 0}, "StandardMaterial": {"color": [0.5686, 0.6353, 0.702, 1], "roughness": 0.8}}},
+    {"parent": -1, "components": {"Name": {"value": "Origin horizontal"}, "Transform": {"translation": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1.35, 0.055, 0.04]}, "Mesh3d": {"shape": 0}, "StandardMaterial": {"color": [0.8549, 0.8667, 0.9176, 1], "roughness": 0.8}}},
+    {"parent": -1, "components": {"Name": {"value": "Origin vertical"}, "Transform": {"translation": [0, 0, 0], "rotation": [0, 0, 0], "scale": [0.055, 1.35, 0.04]}, "Mesh3d": {"shape": 0}, "StandardMaterial": {"color": [0.8549, 0.8667, 0.9176, 1], "roughness": 0.8}}}
+]}

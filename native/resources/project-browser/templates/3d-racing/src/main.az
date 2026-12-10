@@ -1,0 +1,131 @@
+module racing
+
+import std.io
+import std.math
+import engine.core
+import engine.ecs
+import engine.game
+import engine.input
+import engine.landscape
+import engine.math
+import engine.physics.core
+import engine.physics.d3
+import engine.roads
+import engine.scene
+import engine.vehicles
+import racing::{course, hud}
+
+fin game: GameConfig = .("3D Racing", useSceneCamera: true)
+
+func namedRaceEntity(world: World!, label: String): Entity {
+    let names = ensureStorage<Name>(world)
+    for i: Int in 0..<storageLength<Name>(names) {
+        fin name = names.values[i].value
+        if name == label then return storageEntityAt<Name>(names, i)
+    }
+    return ::invalid
+}
+
+@System(phase: .Startup)
+func prepareRace(frame: Game!, starts: @query [PlayerStart&]) {
+    let world: World! = frame.world
+    var start: Entity = ::invalid
+    while starts.hasNext() {
+        let row = starts.next()
+        if row.1.enabled && row.1.slot == 0 then start = row.0
+    }
+    let roads = ensureStorage<SplineRoad>(world)
+    fin course = namedRaceEntity(world, "Race Course")
+    fin approach = namedRaceEntity(world, "Starting Straight")
+    fin exit = namedRaceEntity(world, "Finish Straight")
+    fin flyover = namedRaceEntity(world, "Flyover")
+    fin finish = namedRaceEntity(world, "Finish Gate")
+    fin body = namedRaceEntity(world, "Player car body")
+    fin wheels = namedRaceEntity(world, "Preview wheels")
+    if !start.isValid || !finish.isValid || !body.isValid || !wheels.isValid ||
+        !storageHas<SplineRoad>(roads, course) || !storageHas<SplineRoad>(roads, approach) ||
+        !storageHas<SplineRoad>(roads, exit) || !storageHas<SplineRoad>(roads, flyover) {
+        println("Race scene needs the player, finish gate, course and surrounding roads.")
+        frame.window.quit()
+        return
+    }
+    var route = routeFor(world, course)
+    if route.gates.size == 0 {
+        println("Add at least four points to the Race Course spline.")
+        frame.window.quit()
+        return
+    }
+    var first = routeFor(world, approach)
+    var last = routeFor(world, exit)
+    var elevated = routeFor(world, flyover)
+    var ground = loadLandscapeColliders(world, ".")
+    fin courseEntity = world.spawn()
+    fin finishPose = worldMatrix(world, finish)
+    fin finishGate = RaceGate(Vec3(finishPose.m03, finishPose.m13, finishPose.m23),
+        v3unit(Vec3(-finishPose.m02, 0.0, -finishPose.m22)), 7.1)
+    var race = RaceRun(start, take ground, gravity3d(sceneGravity(world)), take route, take elevated.line, body, wheels, take first.line, take last.line, finishGate)
+    resetRace(world, race)
+    storageInsert<RaceRun>(ensureStorage(world), courseEntity, take race)
+    frame.camera.fov = 58.0
+    frame.camera.distance = 7.9
+    frame.camera.pitch = -11.8
+}
+
+func keyAxis(plus: Bool, minus: Bool): Double = (if plus then 1.0 else 0.0) - (if minus then 1.0 else 0.0)
+
+// WASD or arrows drive, Space is the handbrake, Tab expands the map, R restarts.
+@System(phase: .PreUpdate)
+func raceInput(frame: Game!, races: @query [RaceRun!]) {
+    let window: App! = frame.window
+    let world: World! = frame.world
+    races.unpack { _, race ->
+        if window.keyJustPressed(.R) then resetRace(world, race)
+        if window.keyJustPressed(.Tab) then race.wideMap = !race.wideMap
+        race.input = DriveInput(
+            keyAxis(window.keyDown(.W) || window.keyDown(.Up), window.keyDown(.S) || window.keyDown(.Down))
+            keyAxis(window.keyDown(.D) || window.keyDown(.Right), window.keyDown(.A) || window.keyDown(.Left))
+            window.keyDown(.Space)
+            if window.keyDown(.B) then 1.0 else 0.0
+        )
+    }
+}
+
+@System(phase: .FixedUpdate)
+func racePhysics(world: World!, time: Time&, races: @query [RaceRun!]) {
+    races.unpack { _, race ->
+        fin dt = time.fixedDeltaSecs
+        race.clock += dt
+        fin before: Vec3 = vehiclePosition(world, race.car)
+        if race.clock < countdownSeconds {
+            simulateVehicle(world, race.car, race.ground, DriveInput(brake: true, footBrake: 1.0), race.gravity, dt)
+        } else {
+            simulateVehicle(world, race.car, race.ground, race.input, race.gravity, dt)
+            fin after = vehiclePosition(world, race.car)
+            if after.y < -8.0 then resetRace(world, race)
+            else advanceRace(race, before, after)
+        }
+    }
+}
+
+func vehiclePosition(world: World!, car: Entity): Vec3 {
+    fin vehicle = storageGet<Vehicle>(ensureStorage(world), car)
+    return .(vehicle.x, vehicle.y, vehicle.z)
+}
+
+@System(phase: .PostUpdate)
+func raceCamera(frame: Game!, races: @query [RaceRun!]) {
+    let world: World! = frame.world
+    races.unpack { _, race ->
+        presentVehicle(world, race.car, frame.interpolation)
+        fin vehicle = storageGet<Vehicle>(ensureStorage(world), race.car)
+        fin delta = vehicle.yaw - race.heading
+        race.heading += atan2(sin(delta), cos(delta)) * (1.0 - exp(-7.0 * frame.time.deltaSecs))
+        frame.camera.yaw = race.heading / degreesToRadians
+        frame.camera.target = v3add(presentedPosition(world, race.car), v3add(Vec3(0.0, 0.58, 0.0), v3scale(vehicleForward(race.heading), 1.55)))
+    }
+}
+
+@System(phase: .Audio)
+func raceAudio(frame: Game!, races: @query [RaceRun&]) {
+    races.unpack { _, race -> mixVehicleSound(frame.audio, frame.world, race.car, frame.paused) }
+}

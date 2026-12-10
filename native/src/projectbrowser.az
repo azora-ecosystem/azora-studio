@@ -23,18 +23,17 @@ import studio.script
 import studio.startup
 import studio.theme
 
-/** Metadata is optional for older templates that only ship src/main.az. */
 pack ProjectTemplate derives Clone {
-    var folder: String
+    var root: String
     var title: String
-    var detail: String = ""
+    var icon: String = "box"
     var color: String = ""
     var order: Int = 1000
+    var texture: Long = 0
 }
 
-func templatesIn(home: String): Array<ProjectTemplate> {
+func projectTemplates(root: String): Array<ProjectTemplate> {
     var catalogue: Array<ProjectTemplate> = []
-    fin root = "${home}/templates"
     fin project = azsProjectOpen(root, 0)
     if project == 0 then return catalogue
     defer { azsProjectClose(project) }
@@ -51,7 +50,7 @@ func templatesIn(home: String): Array<ProjectTemplate> {
         azsProjectClose(template)
         if source == 0 then continue
         azsBufferClose(source)
-        var item: ProjectTemplate = .(folder, folder)
+        var item: ProjectTemplate = .("${root}/${folder}", folder)
         fin manifest = azsProjectRead(project, "${folder}/template.azon")
         if manifest != 0 {
             fin metadata = decodeSerialValue(azsBufferText(manifest), serializerOptions()) catch SerialValue.Null
@@ -60,7 +59,7 @@ func templatesIn(home: String): Array<ProjectTemplate> {
                     for field in fields {
                         when field.name {
                             "title" -> { item.title = serialAsText(field.value) catch folder }
-                            "description" -> { item.detail = serialAsText(field.value) catch "" }
+                            "icon" -> { item.icon = serialAsText(field.value) catch "box" }
                             "color" -> { item.color = serialAsText(field.value) catch "" }
                             "order" -> { item.order = serialAsInt(field.value) catch 1000 }
                             else -> { }
@@ -82,18 +81,62 @@ func templatesIn(home: String): Array<ProjectTemplate> {
     return catalogue
 }
 
-inline fin templatesPerRow: Int = 4
-inline fin templatesPerPage: Int = 8
+inline fin templatesPerRow: Int = 5
+
+fin browserBackground: Rgba = .(0.073, 0.073, 0.098, 1.0)
+fin browserCard: Rgba = .(0.115, 0.115, 0.148, 1.0)
+fin browserBorder: Rgba = .(0.231, 0.231, 0.283, 1.0)
+fin browserText: Rgba = .(0.968, 0.966, 0.983, 1.0)
+fin browserMuted: Rgba = .(0.660, 0.652, 0.710, 1.0)
+fin browserPurple: Rgba = .(0.426, 0.061, 0.682, 1.0)
+fin browserHighlight: Rgba = .(0.794, 0.204, 0.945, 1.0)
+
+impl pack BrowserButton {
+    react ctor (anchor: Anchor!).(label: String, action: Int, modifier: Modifier&, scale: Double,
+        primary: Bool = false, glyph: String = "", trailing: String = ""): Entity {
+        fin base = modifier.rounded(12.0 * scale)
+        fin look = if primary then base.gradient(.(0.564, 0.083, 0.757, 1.0), browserPurple)
+            .hoverGradient(.(0.645, 0.137, 0.826, 1.0), .(0.50, 0.082, 0.75, 1.0))
+            .gradientOutline(1.4 * scale, browserHighlight, .(0.52, 0.12, 0.78, 1.0))
+            else base.gradient(.(0.155, 0.153, 0.194, 1.0), browserCard)
+                .hoverGradient(.(0.192, 0.183, 0.235, 1.0), .(0.15, 0.15, 0.19, 1.0))
+                .gradientOutline(1.4 * scale, browserBorder, .(0.173, 0.173, 0.219, 1.0))
+        return Button(modifier: look, :action, key: label) {
+            if glyph == "" {
+                Text(label, modifier: ::fontSize(20.0 * scale).ink(browserText))
+            } else {
+                Row(modifier: ::fillMaxSize().padding(start: 19.0 * scale, end: 18.0 * scale),
+                    verticalAlignment: .Center, spacing: 22.0 * scale) {
+                    Icon(glyph, if primary then browserText else browserMuted, size: 25.0 * scale)
+                    Text(label, modifier: ::weight(1.0).fillMaxHeight().fontSize(20.0 * scale).ink(browserText).textAlign(.Start))
+                    if trailing != "" then Icon(trailing, browserMuted, size: 20.0 * scale)
+                }
+            }
+        }
+    }
+}
 
 impl pack TemplateCard {
-    react ctor (anchor: Anchor!).(item: ProjectTemplate&, index: Int, selected: Bool): Entity {
-        fin base = Modifier::weight(1.0).fillMaxHeight().rounded(10.0).surface().hoverable()
-        fin look = if selected then base.border(2.0, 0.820, 0.306, 0.918) else base.border(1.0, 0.173, 0.173, 0.192)
-        fin tint = themeColor(item.color, studioTheme.brand)
-        return Button(modifier: look, action: 40 + index, key: item.folder) {
-            Column(modifier: ::fillMaxSize().padding(all: 12.0), spacing: 8.0, key: "content") {
-                Shape(modifier: ::fillMaxWidth().height(58.0).rounded(7.0).background(tint.r, tint.g, tint.b, 0.85))
-                Text(item.title, modifier: ::fillMaxWidth().height(24.0).fontSize(14.0).semibold().textAlign(.Start))
+    react ctor (anchor: Anchor!).(item: ProjectTemplate&, index: Int, selected: Bool, scale: Double): Entity {
+        fin base = Modifier::weight(1.0).fillMaxHeight().rounded(15.0 * scale).fill(browserCard).hover(0.157, 0.149, 0.195)
+        fin look = if selected then base.gradientOutline(3.6 * scale, browserHighlight, .(0.57, 0.102, 0.96, 1.0))
+            else base.gradientOutline(1.4 * scale, browserBorder, .(0.18, 0.18, 0.23, 1.0))
+        fin tint = hexColor(item.color, themeColor(item.color, browserHighlight))
+        return Button(modifier: look, action: 40 + index, key: item.root) {
+            Column(modifier: ::fillMaxSize().padding(start: 6.0 * scale, top: 7.0 * scale, end: 6.0 * scale, bottom: 1.0), key: "content") {
+                if item.texture != 0 {
+                    ImageView(item.texture, modifier: ::fillMaxWidth().weight(1.0).rounded(10.0 * scale).clip())
+                } else {
+                    Row(modifier: ::fillMaxWidth().weight(1.0).rounded(10.0 * scale).fill(browserBackground),
+                        horizontalArrangement: .Center, verticalAlignment: .Center) {
+                        Icon(item.icon, tint, size: 62.0 * scale)
+                    }
+                }
+                Row(modifier: ::fillMaxWidth().height(64.0 * scale).padding(start: 17.0 * scale, end: 5.0 * scale),
+                    spacing: 16.0 * scale, verticalAlignment: .Center) {
+                    Icon(item.icon, tint, size: 34.0 * scale)
+                    Text(item.title, modifier: ::weight(1.0).fillMaxHeight().fontSize(20.0 * scale).semibold().ink(browserText).textAlign(.Start))
+                }
             }
         }
     }
@@ -272,48 +315,57 @@ impl pack BrowserProjectCard {
 }
 
 impl pack StudioProjectBrowser {
-    react ctor (anchor: Anchor!).(library: String, location: String, status: String, catalogue: Array<ProjectTemplate>&, projects: Array<BrowserProject>&,
-        selected: Int, templatePage: Int, projectPage: Int, view: ProjectBrowserPage): Entity {
+    react ctor (anchor: Anchor!).(location: String, status: String, catalogue: Array<ProjectTemplate>&, projects: Array<BrowserProject>&,
+        logo: Long, wallpaper: Long, selected: Int, projectPage: Int, view: ProjectBrowserPage, scale: Double): Entity {
         fin creating = view == .NewProject
-        return Row(modifier: ::fillMaxSize().ground(), key: "project-browser") {
-            Column(modifier: ::width(198.0).fillMaxHeight().surface().padding(all: 18.0), spacing: 10.0, key: "navigation") {
-                Text("AZORA STUDIO", modifier: ::fillMaxWidth().height(28.0).caption())
-                StartupButton("Projects", 3, 162.0, view == .Projects)
-                StartupButton("New project", 4, 162.0, creating)
-                StartupButton("Recent projects", 8, 162.0, view == .Recent)
+        return Row(modifier: ::fillMaxSize().fill(browserBackground), key: "project-browser") {
+            Column(modifier: ::width(288.0 * scale).fillMaxHeight().background(0.087, 0.083, 0.114), key: "navigation") {
+                Column(modifier: ::fillMaxWidth().height(300.0 * scale).padding(start: 20.0 * scale, end: 18.0 * scale), spacing: 12.0 * scale) {
+                    Row(modifier: ::fillMaxWidth().height(87.0 * scale).padding(start: 9.0 * scale),
+                        spacing: 15.0 * scale, verticalAlignment: .Center) {
+                        ImageView(logo, modifier: ::size(42.0 * scale, 42.0 * scale))
+                        Text("AZORA STUDIO", modifier: ::weight(1.0).fillMaxHeight().fontSize(21.0 * scale).semibold().ink(browserText).textAlign(.Start))
+                    }
+                    BrowserButton("Projects", 3, Modifier::fillMaxWidth().height(57.0 * scale), scale, view == .Projects, "folder")
+                    BrowserButton("New project", 4, Modifier::fillMaxWidth().height(57.0 * scale), scale, creating, "plus")
+                    BrowserButton("Recent projects", 8, Modifier::fillMaxWidth().height(57.0 * scale), scale, view == .Recent, "clock")
+                }
+                if wallpaper != 0 then ImageView(wallpaper, modifier: ::fillMaxWidth().weight(1.0))
             }
-            Column(modifier: ::weight(1.0).fillMaxHeight().padding(all: 25.0), spacing: 10.0, key: "main") {
-                Text(if creating then "Create a project" else "Open a project", modifier: ::fillMaxWidth().height(34.0).fontSize(25.0).semibold().textAlign(.Start))
+            Shape(modifier: ::width(1.0).fillMaxHeight().fill(browserBorder))
+            Column(modifier: ::weight(1.0).fillMaxHeight().padding(start: 34.0 * scale, end: 24.0 * scale, top: 34.0 * scale), key: "main") {
+                Text(if creating then "Create a project" else "Open a project", modifier: ::fillMaxWidth().height(55.0 * scale)
+                    .padding(start: 4.0 * scale).fontSize(40.0 * scale).semibold().ink(browserText).textAlign(.Start))
+                Shape(modifier: ::height(26.0 * scale).background(0.0, 0.0, 0.0, 0.0))
                 if creating {
                     if catalogue.size == 0 {
-                        Text("No templates are available in this Studio installation.", modifier: ::fillMaxWidth().height(34.0).mutedText().textAlign(.Start))
+                        Text("No templates are available in this Studio installation.", modifier: ::fillMaxWidth().height(42.0 * scale).ink(browserMuted).textAlign(.Start))
                     }
-                    for row: Int in 0..<2 {
-                        Row(modifier: ::fillMaxWidth().height(113.0), spacing: 10.0, key: "templates-${row}") {
-                            for column: Int in 0..<templatesPerRow {
-                                fin index = templatePage * templatesPerPage + row * templatesPerRow + column
-                                if index < catalogue.size then TemplateCard(catalogue[index].&, index, selected == index)
-                                else Shape(modifier: ::weight(1.0).fillMaxHeight().background(0.0, 0.0, 0.0, 0.0), key: "space-${column}")
+                    Column(modifier: ::fillMaxWidth().height(544.0 * scale)
+                        .padding(start: 3.0 * scale, end: 1.0 * scale, top: 3.0 * scale), spacing: 27.0 * scale, key: "templates") {
+                        for row: Int in 0..<((catalogue.size + templatesPerRow - 1) / templatesPerRow) {
+                            Row(modifier: ::fillMaxWidth().height(257.0 * scale), spacing: 12.0 * scale, key: "row-${row}") {
+                                for column: Int in 0..<templatesPerRow {
+                                    fin index = row * templatesPerRow + column
+                                    if index < catalogue.size then TemplateCard(catalogue[index].&, index, selected == index, scale)
+                                    else Shape(modifier: ::weight(1.0).fillMaxHeight().background(0.0, 0.0, 0.0, 0.0), key: "space-${column}")
+                                }
                             }
                         }
                     }
-                    if catalogue.size > templatesPerPage {
-                        Row(modifier: ::fillMaxWidth().height(36.0), spacing: 8.0, verticalAlignment: .Center) {
-                            if templatePage > 0 then StartupButton("Previous", 5, 95.0)
-                            Text("${templatePage + 1} / ${(catalogue.size + templatesPerPage - 1) / templatesPerPage}", modifier: ::width(48.0).mutedText())
-                            if (templatePage + 1) * templatesPerPage < catalogue.size then StartupButton("Next", 6, 95.0)
+                    Shape(modifier: ::weight(1.0).background(0.0, 0.0, 0.0, 0.0))
+                    if status != "" then Text(status, modifier: ::fillMaxWidth().height(35.0 * scale).fontSize(15.0 * scale).ink(browserMuted).textAlign(.Start))
+                    Column(modifier: ::fillMaxWidth().padding(start: 7.0 * scale, end: 4.0 * scale, bottom: 28.0 * scale), spacing: 7.0 * scale, key: "destination") {
+                        Text("Project location", modifier: ::fillMaxWidth().height(29.0 * scale).fontSize(20.0 * scale).ink(browserMuted).textAlign(.Start))
+                        Row(modifier: ::fillMaxWidth().height(55.0 * scale), spacing: 20.0 * scale, verticalAlignment: .Center) {
+                            BrowserButton(location, 7, Modifier::weight(1.0).fillMaxHeight(), scale, glyph: "folder", trailing: "chevron-down")
+                            BrowserButton("Browse…", 7, Modifier::size(146.0 * scale, 55.0 * scale), scale)
+                            if catalogue.size > 0 then BrowserButton("Create project", 1, Modifier::size(228.0 * scale, 55.0 * scale), scale, true)
                         }
-                    }
-                    if catalogue.size > 0 {
-                        Text(catalogue[selected].detail, modifier: ::fillMaxWidth().height(36.0).fontSize(12.0).mutedText().textAlign(.Start))
-                    }
-                    Row(modifier: ::fillMaxWidth().height(38.0), spacing: 10.0, verticalAlignment: .Center) {
-                        Text(location, modifier: ::weight(1.0).fillMaxHeight().sunken().rounded(8.0).padding(start: 12.0).monospace().fontSize(12.0).textAlign(.Start))
-                        StartupButton("Location…", 7, 110.0)
                     }
                 } else {
                     if view == .Projects {
-                        Text(library, modifier: ::fillMaxWidth().height(22.0).fontSize(12.0).mutedText().textAlign(.Start))
+                        Text(location, modifier: ::fillMaxWidth().height(34.0 * scale).fontSize(17.0 * scale).ink(browserMuted).textAlign(.Start))
                     }
                     if projects.size == 0 {
                         Text(if view == .Recent then "No recent projects." else "No Azora projects in this folder.",
@@ -322,28 +374,28 @@ impl pack StudioProjectBrowser {
                     for row: Int in 0..<2 {
                         fin first = projectPage * projectsPerPage + row * projectsPerRow
                         if first < projects.size {
-                            Row(modifier: ::fillMaxWidth().height(160.0), spacing: 10.0, key: "projects-${row}") {
+                            Row(modifier: ::fillMaxWidth().height(170.0 * scale), spacing: 12.0 * scale, key: "projects-${row}") {
                                 for column: Int in 0..<projectsPerRow {
                                     fin index = first + column
                                     if index < projects.size then BrowserProjectCard(projects[index].&, index)
                                     else Shape(modifier: ::weight(1.0).fillMaxHeight().background(0.0, 0.0, 0.0, 0.0), key: "space-${column}")
                                 }
                             }
+                            Shape(modifier: ::height(12.0 * scale).background(0.0, 0.0, 0.0, 0.0), key: "project-gap-${row}")
                         }
                     }
                     if projects.size > projectsPerPage {
-                        Row(modifier: ::fillMaxWidth().height(36.0), spacing: 8.0, verticalAlignment: .Center) {
+                        Row(modifier: ::fillMaxWidth().height(42.0 * scale), spacing: 10.0 * scale, verticalAlignment: .Center) {
                             if projectPage > 0 then StartupButton("Previous", 9, 95.0)
                             Text("${projectPage + 1} / ${(projects.size + projectsPerPage - 1) / projectsPerPage}", modifier: ::width(48.0).mutedText())
                             if (projectPage + 1) * projectsPerPage < projects.size then StartupButton("Next", 10, 95.0)
                         }
                     }
-                }
-                Shape(modifier: ::weight(1.0).background(0.0, 0.0, 0.0, 0.0))
-                Row(modifier: ::fillMaxWidth().height(40.0), spacing: 10.0, verticalAlignment: .Center, key: "actions") {
-                    Text(status, modifier: ::weight(1.0).fontSize(12.0).mutedText().textAlign(.Start))
-                    StartupButton("Browse…", 2, 104.0, !creating)
-                    if creating && catalogue.size > 0 then StartupButton("Create project", 1, 145.0, true)
+                    Shape(modifier: ::weight(1.0).background(0.0, 0.0, 0.0, 0.0))
+                    Row(modifier: ::fillMaxWidth().height(85.0 * scale), spacing: 10.0, verticalAlignment: .Center) {
+                        Text(status, modifier: ::weight(1.0).fontSize(15.0 * scale).ink(browserMuted).textAlign(.Start))
+                        BrowserButton("Browse…", 2, Modifier::size(146.0 * scale, 55.0 * scale), scale)
+                    }
                 }
             }
         }
@@ -351,8 +403,8 @@ impl pack StudioProjectBrowser {
 }
 
 react func browseStudioProjects(initialStatus: String): String {
-    fin engine = azsEnvironment("AZORA_ENGINE_HOME")
-    fin catalogue = templatesIn(engine)
+    fin resourcesPath = azsEnvironment("AZORA_STUDIO_RESOURCES")
+    var catalogue = projectTemplates("${resourcesPath}/project-browser/templates")
     fin settings = recentProjectSettings()
     fin recent = recentProjects(settings)
     send0(settings, sel("release"))
@@ -361,9 +413,16 @@ react func browseStudioProjects(initialStatus: String): String {
     var location = library
     var world: World = .()
     var pass = Composition::of(world, "project-browser")
-    var app = appInit("Azora Studio · Project Browser", 1040, 620)
+    var app = appInit("Azora Studio · Project Browser", 1450, 776)
     if !app.ok then azsExit(1)
-    fin resourcesPath = azsEnvironment("AZORA_STUDIO_RESOURCES")
+    fin window = app.win.handle
+    send1(window, sel("setAppearance:"), send1(cls("NSAppearance"), sel("appearanceNamed:"), nsString("NSAppearanceNameDarkAqua")))
+    azSendPair(window, sel("setContentMinSize:"), 990.0, 560.0)
+    fin logo = app.loadImage("${resourcesPath}/azora-logo.png").texture
+    fin wallpaper = app.loadImage("${resourcesPath}/project-browser/sidebar.png").texture
+    for index: Int in 0..<catalogue.size {
+        catalogue[index].texture = app.loadImage("${catalogue[index].root}/thumbnail.png").texture
+    }
     var atlas: Long = 0
     fin resources = if resourcesPath == "" then 0 else azsProjectOpen(resourcesPath, 0)
     if resources != 0 {
@@ -378,11 +437,10 @@ react func browseStudioProjects(initialStatus: String): String {
     }
     var player = ScriptPlayer::open(azsEnvironment("AZORA_PROJECT_BROWSER_SCRIPT"))
     var status = initialStatus
-    var view: ProjectBrowserPage = .Projects
+    var view: ProjectBrowserPage = .NewProject
     var projects: Array<BrowserProject> = []
     var refreshAt: Double = 0.0
     var selected = 0
-    var templatePage = 0
     var projectPage = 0
     var choice = ""
     var frames = 0
@@ -417,11 +475,6 @@ react func browseStudioProjects(initialStatus: String): String {
             status = ""
             revision++
         }
-        if action == 5 || action == 6 {
-            templatePage += if action == 5 then -1 else 1
-            selected = templatePage * templatesPerPage
-            revision++
-        }
         if action == 9 || action == 10 {
             projectPage += if action == 9 then -1 else 1
             reloadThumbnails = true
@@ -429,11 +482,14 @@ react func browseStudioProjects(initialStatus: String): String {
         }
         if action == 7 {
             fin chosen = chooseStartupPath("Choose Location", location)
-            if chosen != "" { location = chosen
-                revision++ }
+            if chosen != "" {
+                location = chosen
+                refreshAt = 0.0
+                revision++
+            }
         }
         var requested = if cue.command == "open" then cue.argument else ""
-        if action == 2 then requested = chooseStartupPath("Open Project", if view == .NewProject then location else library, project: true)
+        if action == 2 then requested = chooseStartupPath("Open Project", location, project: true)
         if view != .NewProject && action >= projectCardAction && action - projectCardAction < projects.size {
             requested = projects[action - projectCardAction].root
         }
@@ -444,7 +500,7 @@ react func browseStudioProjects(initialStatus: String): String {
             } else if name != "" {
                 fin target = "${location}/${name}"
                 if !ensureStartupDirectory(location) { status = "Could not create the project location." }
-                else if createNativeProject(target, "${engine}/templates/${catalogue[selected].folder}") { requested = target }
+                else if createNativeProject(target, catalogue[selected].root) { requested = target }
                 else { status = "${azsError()}" }
             }
             revision++
@@ -462,7 +518,7 @@ react func browseStudioProjects(initialStatus: String): String {
         fin now = azsMonotonicSeconds()
         if view != .NewProject && now >= refreshAt {
             refreshAt = now + 0.5
-            var scanned = discoverProjects(library, recent, view == .Recent)
+            var scanned = discoverProjects(location, recent, view == .Recent)
             if projectsChanged(projects, scanned) {
                 releaseProjectThumbnails(projects)
                 projects = take scanned
@@ -474,10 +530,12 @@ react func browseStudioProjects(initialStatus: String): String {
             }
         }
         if reloadThumbnails then loadProjectThumbnails(app, projects, projectPage)
-        composeIfChanged(pass, revision) { StudioProjectBrowser(library, location, status, catalogue, projects, selected, templatePage, projectPage, view) }
-        fin browser = pass.findChild(pass.root, "project-browser")
         fin width = app.width() as Double
         fin height = app.height() as Double
+        fin scale = if width * 895.0 < height * 1672.0 then width / 1672.0 else height / 895.0
+        if width != lastWidth || height != lastHeight then revision++
+        composeIfChanged(pass, revision) { StudioProjectBrowser(location, status, catalogue, projects, logo, wallpaper, selected, projectPage, view, scale) }
+        fin browser = pass.findChild(pass.root, "project-browser")
         if pass.version != layoutVersion || width != lastWidth || height != lastHeight {
             pass.arrange(browser, 0.0, 0.0, width, height)
             layoutVersion = pass.version
@@ -494,6 +552,9 @@ react func browseStudioProjects(initialStatus: String): String {
     player.close()
     pass.dispose()
     releaseProjectThumbnails(projects)
+    for item in catalogue then App::releaseTexture(item.texture)
+    App::releaseTexture(logo)
+    App::releaseTexture(wallpaper)
     App::releaseTexture(atlas)
     app.shutdown()
     return choice

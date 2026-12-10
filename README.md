@@ -27,7 +27,7 @@ retained workspace (toolbar, hierarchy, project, inspector, console/problems
 dock, status bar), a syntax-coloured source editor with selection, clipboard and
 undo, an ECS scene viewport with drag editing, live semantic diagnostics with
 navigation, and build/run through the native compiler. Studio opens a project
-browser at startup with recent projects, a file picker and Engine templates. It runs clean under
+browser at startup with recent projects, a file picker and built-in starter templates. It runs clean under
 Apple ASan/UBSan.
 
 Preserve the Kotlin/Compose prototype as behavior/UI reference for the port;
@@ -43,8 +43,8 @@ in [the legacy prototype reference](docs/LEGACY_PROTOTYPE.md).
 
 ## Landscape, roads and driving
 
-Open the **Dolomites Drive** template in Studio's Project Browser or point the native Studio at
-`../azora-engine/templates/dolomites-drive`. The **World** menu has the built-in
+Open `../azora-engine/templates/dolomites-drive` as a project in native Studio.
+The **World** menu has the built-in
 landscape, vehicle start, atmosphere and road tools. The inspector edits the
 selected entity's component settings.
 

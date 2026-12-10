@@ -99,6 +99,7 @@ pack ProjectFiles {
     fin source: String
     fin scene: String = "scene.azscene"
     fin name: String = ""
+    fin editorSceneCamera: Bool = false
 }
 
 func isProjectScenePath(path: String): Bool = endsWith(path, ".azscene") &&
@@ -114,6 +115,7 @@ func projectFiles(project: Long): ProjectFiles {
     var entry = "main.az"
     var scene = "scene.azscene"
     var name = ""
+    var editorSceneCamera = false
     when data {
         .Object(members) -> {
             for member in members {
@@ -128,6 +130,7 @@ func projectFiles(project: Long): ProjectFiles {
                                         if field.name == "scene" && isProjectScenePath(text) then scene = text
                                         if field.name == "name" then name = trim(text)
                                     }
+                                    .Bool(enabled) -> { if field.name == "editorSceneCamera" then editorSceneCamera = enabled }
                                     else -> { }
                                 }
                             }
@@ -139,7 +142,7 @@ func projectFiles(project: Long): ProjectFiles {
         }
         else -> { }
     }
-    return .("${folder}/${entry}", "${scene}", name)
+    return .("${folder}/${entry}", "${scene}", name, editorSceneCamera)
 }
 
 /** What starts the dock panel name of a tab editing another project file. */

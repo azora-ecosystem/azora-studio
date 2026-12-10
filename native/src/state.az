@@ -3,6 +3,7 @@ import std.reflection
 import std.traits
 import std.container.list
 import std.serializer
+import std.string
 import engine.core
 import engine.atmosphere
 import engine.audio.output
@@ -18,6 +19,9 @@ import engine.platform.embed
 import engine.physics.d3::{RigidBody}
 import engine.material.fusion
 import engine.render.scene
+import engine.render.geometry
+
+import engine.vehicles.bodywork
 import engine.ui.docking
 import engine.ui.node
 import studio.host
@@ -310,8 +314,13 @@ impl PlaySession {
         px >= self.x && py >= self.y && px < self.x + self.width && py < self.y + self.height
 }
 
-func prepareSceneTab(world: World!) {
+func prepareSceneTab(world: World!, selectFirst: Bool = true) {
     migrateAtmosphereClocks(world)
+    let geometry = ensureStorage<MeshGeometry>(world)
+    for i: Int in 0..<storageLength<MeshGeometry>(geometry) {
+        fin name = geometry.values[i].name
+        if startsWith(name, "azora.vehicle.") then wheelGeometry(world)
+    }
     var id = 0
     while id < world.entityCount {
         fin entity = world.entityAt(id)
@@ -320,6 +329,7 @@ func prepareSceneTab(world: World!) {
         }
         id++
     }
+    if !selectFirst then return
     var first = Entity::invalid
     id = 0
     while id < world.entityCount && !world.isAlive(first) {

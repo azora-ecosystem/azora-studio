@@ -1,0 +1,36 @@
+@Execution("GPU")
+module project.materials.raceAsphalt
+
+import engine.shaders.sceneUniforms
+import engine.material.surface
+
+// @Material {"albedo":[0.237,0.252,0.285],"textures":[]}
+
+@Vertex
+func materialVertex(id: @VertexIndex UInt, vertices: @ReadOnlyStorage(0) Float, u: @Uniform(1) U3): MaterialVertex =
+    materialMesh(id, vertices, u)
+
+func concreteShade(uv: Float2): Float {
+    fin edge = abs(fract(uv + 0.5) - 0.5)
+    fin pixel = max(abs(dpdx(uv)) + abs(dpdy(uv)), Float2(0.001))
+    fin seam = 1.0 - smoothstep(max(Float2(0.018) - pixel * 0.45, Float2(0.0)), Float2(0.035) + pixel * 0.45, edge)
+    fin tile = fract((floor(uv.x) + floor(uv.y)) * 0.5) * 2.0
+    return (0.975 + 0.045 * tile) * (1.0 - 0.23 * max(seam.x, seam.y))
+}
+
+@Fragment
+func materialFragment(input: MaterialVertex, u: @Uniform(1) U3,
+    photons: @ReadOnlyStorage(2) Float, baked: @ReadOnlyStorage(3) Float,
+    detailLight: @Constant(4) Float4, spots: @Constant(5) Float4, env: @Constant(6) Float4,
+    detail: @Texture(30) DepthTexture2D, clouds: @Texture(31) Texture2D): Float4 {
+    fin context = materialContext(input, u, photons, baked, detailLight, env, detail, clouds)
+    fin offset = input.world.xz - Float2(15.15, 2.1)
+    fin radius = length(offset)
+    // Put the angular seam on the inside of the infield, away from the driving surface.
+    fin angle = atan2(offset.y, -offset.x)
+    fin curve = concreteShade(Float2(radius / 1.72, angle * 9.0))
+    fin straight = concreteShade(input.world.xz * 0.58)
+    fin weight = 1.0 - smoothstep(25.0, 38.0, radius)
+    fin base = pow(Float3(0.52, 0.535, 0.565), Float3(2.2)) * mix(straight, curve, weight)
+    return materialColor(slab(context, base, 0.76, 0.0, 0.0), input, context, u, spots)
+}

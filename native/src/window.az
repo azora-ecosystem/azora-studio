@@ -639,9 +639,18 @@ react func main() {
     }
     fin landscapeTools = if resources != 0 then readText(resources, "landscape-tools.azon") else ""
     if resources != 0 then azsProjectClose(resources)
-    prepareSceneTab(studio.scene)
+    prepareSceneTab(studio.scene, selectFirst: !files.editorSceneCamera)
     studio.sceneTabs.add(SceneTab(studio.scenePath))
-    frameTerrainScene(studio)
+    if files.editorSceneCamera {
+        var view = studio.camera.clone()
+        if frameSceneCamera(studio.scene, view) {
+            studio.mode3d = !view.orthographic
+            if !studio.mode3d then studio.viewMode = 1
+            studio.camera = take view
+        }
+    } else {
+        frameTerrainScene(studio)
+    }
     studio.refreshAssets()
     // Plugins: installed ones load as soon as the frame loop runs, and new ones
     // the moment they appear - no restart.

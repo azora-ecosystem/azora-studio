@@ -55,7 +55,22 @@ func useBundledStudioToolchain() {
     fin resources = studioBundleResources()
     if resources == "" then return
     fin files = send0(cls("NSFileManager"), sel("defaultManager"))
-    if send1(files, sel("fileExistsAtPath:"), nsString("${resources}/studio-version")) == 0 then return
+    if send1(files, sel("fileExistsAtPath:"), nsString("${resources}/studio-version")) == 0 {
+        fin bundle = azsProjectOpen(resources, 0)
+        if bundle == 0 then return
+        defer { azsProjectClose(bundle) }
+        fin settings = azsProjectRead(bundle, "studio-development")
+        if settings == 0 then return
+        defer { azsBufferClose(settings) }
+        fin paths = split(azsBufferText(settings), "\n")
+        if paths.size < 3 then return
+        if azsEnvironment("AZORA_ENGINE_HOME") == "" then azsSetEnvironment("AZORA_ENGINE_HOME", paths[0])
+        if azsEnvironment("AZORA_NATIVE_COMPILER") == "" then azsSetEnvironment("AZORA_NATIVE_COMPILER", paths[1])
+        if azsEnvironment("AZORA_STDLIB") == "" && paths[2] != "" then azsSetEnvironment("AZORA_STDLIB", paths[2])
+        if azsEnvironment("AZORA_STUDIO_RESOURCES") == "" then azsSetEnvironment("AZORA_STUDIO_RESOURCES", "${resources}/studio")
+        if azsEnvironment("AZORA_SHADER_DIR") == "" then azsSetEnvironment("AZORA_SHADER_DIR", "${resources}/shaders")
+        return
+    }
     azsSetEnvironment("AZORA_NATIVE_COMPILER", "${resources}/toolchain/azora")
     azsSetEnvironment("AZORA_COMPILER_BIN", "${resources}/toolchain/azora")
     azsSetEnvironment("AZORA_SHADER_COMPILER_BIN", "${resources}/toolchain/azora")

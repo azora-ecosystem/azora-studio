@@ -1,0 +1,29 @@
+import engine.core
+import engine.game
+import engine.ecs
+import engine.input
+import engine.scene
+
+fin game: GameConfig = .("Application", useSceneCamera: true)
+
+/** Selects a sidebar item. The dashboard and its palette are editable in the scene. */
+@System(phase: .Update)
+func selectNavigation(frame: Game!, nav: @query [Name&, StandardMaterial!]) {
+    let window: App! = frame.window
+    if !window.mouseClicked(.Left) then return
+    fin h = window.height() as Double
+    if h <= 0.0 then return
+    fin scale = 2.0 * frame.camera.halfHeight / h
+    fin x = (window.mouseX() - (window.width() as Double) * 0.5) * scale
+    fin y = (h * 0.5 - window.mouseY()) * scale
+    if x < -11.25 || x > -5.55 then return
+    fin row = ((5.69 - y) / 1.98) as Int
+    if y > 5.42 || row < 0 || row > 3 then return
+    if y > 5.42 - (row as Double) * 1.98 || y < 3.98 - (row as Double) * 1.98 then return
+    fin selected = "Navigation ${row + 1}"
+    nav.unpack { _, name, material ->
+        if name.value == "Navigation 1" || name.value == "Navigation 2" || name.value == "Navigation 3" || name.value == "Navigation 4" {
+            material.color = if name.value == selected then Rgba(0.47, 0.27, 0.83, 1.0) else Rgba(0.26, 0.26, 0.32, 1.0)
+        }
+    }
+}

@@ -1,0 +1,54 @@
+import engine.core
+import engine.ecs
+import engine.game
+import engine.input
+import engine.landscape.staticcollision
+import engine.math
+import engine.scene
+
+fin game: GameConfig = .("2D Topdown", useSceneCamera: true)
+inline fin followPlayer = false
+
+func arenaBlocked(world: World!, position: Vec3&, size: Vec3&, flat: Bool): Bool {
+    let colliders = ensureStorage<Collision>(world)
+    let poses = ensureStorage<Transform>(world)
+    for i: Int in 0..<storageLength<Collision>(colliders) {
+        fin at = storageIndexOf<Transform>(poses, storageEntityAt<Collision>(colliders, i))
+        if at < 0 then continue
+        fin wall = poses.values[at].&
+        if !flat && wall.translation.y + wall.scale.y * 0.5 <= 0.08 then continue
+        fin distance = if flat then absValue(wall.translation.y - position.y) else absValue(wall.translation.z - position.z)
+        fin span = if flat then wall.scale.y + size.y else wall.scale.z + size.z
+        if distance < span * 0.5 && absValue(wall.translation.x - position.x) < (wall.scale.x + size.x) * 0.5 then return true
+    }
+    return false
+}
+
+// Move the blue player with WASD or the arrow keys.
+@System(phase: .Update)
+func arenaMovement(frame: Game!, movers: @query [Name&, Transform!]) {
+    let window: App! = frame.window
+    let world: World! = frame.world
+    fin flat = frame.camera.orthographic
+    fin dt = frame.time.deltaSecs
+    fin dx = (if window.keyDown(.D) || window.keyDown(.Right) then 1.0 else 0.0) -
+        (if window.keyDown(.A) || window.keyDown(.Left) then 1.0 else 0.0)
+    fin dy = (if window.keyDown(.W) || window.keyDown(.Up) then 1.0 else 0.0) -
+        (if window.keyDown(.S) || window.keyDown(.Down) then 1.0 else 0.0)
+    if dx == 0.0 && dy == 0.0 then return
+    movers.unpack { _, name, pose ->
+        if name.value == "Player" {
+            fin start = pose.translation.clone()
+            var next = start.clone()
+            next.x += dx * dt * 5.2
+            if arenaBlocked(world, next, pose.scale, flat) then next.x = start.x
+            if flat then next.y += dy * dt * 5.2 else next.z -= dy * dt * 5.2
+            if arenaBlocked(world, next, pose.scale, flat) {
+                next.y = start.y
+                next.z = start.z
+            }
+            if followPlayer then frame.camera.target = v3add(frame.camera.target, v3sub(next, start))
+            pose.translation = take next
+        }
+    }
+}

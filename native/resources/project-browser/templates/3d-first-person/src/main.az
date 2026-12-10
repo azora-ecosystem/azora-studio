@@ -1,0 +1,150 @@
+import std.math
+import std.string
+import engine.core
+import engine.ecs
+import engine.game
+import engine.gpu.draw
+import engine.input
+import engine.landscape.staticcollision
+import engine.math
+import engine.scene
+
+fin game: GameConfig = .("3D First Person", useSceneCamera: true)
+
+@Component
+pack FirstPerson {
+    var start: Vec3 = .(0.0, 0.0, 0.0)
+    var blaster: Entity = ::invalid
+    var recoil: Double = 0.0
+    var mouseX: Double = 0.0
+    var mouseY: Double = 0.0
+    var looking: Bool = false
+}
+
+@System(phase: .Startup)
+func prepareFirstPerson(world: World!, cameras: @query [Camera3d&, Transform&]) {
+    let names = ensureStorage<Name>(world)
+    var blaster: Entity = ::invalid
+    for i: Int in 0..<storageLength<Name>(names) {
+        if names.values[i].value == "Blaster" then blaster = storageEntityAt<Name>(names, i)
+    }
+    cameras.unpack { entity, camera, pose ->
+        if camera.active then storageInsert<FirstPerson>(ensureStorage(world), entity, .(pose.translation.clone(), blaster))
+    }
+}
+
+func blocked(world: World!, position: Vec3&): Bool {
+    let colliders = ensureStorage<Collision>(world)
+    let poses = ensureStorage<Transform>(world)
+    for i: Int in 0..<storageLength<Collision>(colliders) {
+        fin index = storageIndexOf<Transform>(poses, storageEntityAt<Collision>(colliders, i))
+        if index < 0 then continue
+        fin box = poses.values[index].&
+        fin half = v3scale(box.scale, 0.5)
+        if position.y > box.translation.y + half.y + 0.15 then continue
+        if absValue(position.x - box.translation.x) < half.x + 0.29 &&
+            absValue(position.z - box.translation.z) < half.z + 0.29 then return true
+    }
+    return false
+}
+
+func fireBlaster(world: World!, ray: Ray&) {
+    let names = ensureStorage<Name>(world)
+    let poses = ensureStorage<Transform>(world)
+    let colliders = ensureStorage<Collision>(world)
+    let materials = ensureStorage<StandardMaterial>(world)
+    var closest: Double = 40.0
+    var target = -1
+    for i: Int in 0..<storageLength<Transform>(poses) {
+        fin entity = storageEntityAt<Transform>(poses, i)
+        fin name = storageIndexOf<Name>(names, entity)
+        fin isTarget = name >= 0 && startsWith(names.values[name].value, "Target ")
+        if !isTarget && !storageHas<Collision>(colliders, entity) then continue
+        fin box = poses.values[i].&
+        fin half = v3scale(box.scale, 0.5)
+        fin hit = rayBox(ray, v3sub(box.translation, half), v3add(box.translation, half))
+        if hit >= 0.0 && hit < closest {
+            closest = hit
+            target = if isTarget then storageIndexOf<StandardMaterial>(materials, entity) else -1
+        }
+    }
+    if target >= 0 {
+        materials.values[target].color = .(0.95, 0.38, 0.12, 1.0)
+        materials.values[target].emission = 0.85
+    }
+}
+
+func resetTargets(world: World!) {
+    let names = ensureStorage<Name>(world)
+    let materials = ensureStorage<StandardMaterial>(world)
+    for i: Int in 0..<storageLength<StandardMaterial>(materials) {
+        fin index = storageIndexOf<Name>(names, storageEntityAt<StandardMaterial>(materials, i))
+        if index >= 0 && startsWith(names.values[index].value, "Target ") {
+            materials.values[i].color = .(0.07, 0.66, 0.69, 1.0)
+            materials.values[i].emission = 0.36
+        }
+    }
+}
+
+// WASD moves. Right-drag looks around. Left-click charges the target under the reticle.
+@System(phase: .Update)
+func playFirstPerson(frame: Game!, players: @query [FirstPerson!, Transform!]) {
+    let window: App! = frame.window
+    let world: World! = frame.world
+    fin dt = frame.time.deltaSecs
+    players.unpack { _, player, pose ->
+        fin mx = window.mouseX()
+        fin my = window.mouseY()
+        fin looking = window.mouseDown(.Right)
+        if looking && player.looking {
+            frame.camera.yaw -= (mx - player.mouseX) * 0.20
+            frame.camera.pitch = clampValue(frame.camera.pitch - (my - player.mouseY) * 0.17, -80.0, 80.0)
+        }
+        player.looking = looking
+        player.mouseX = mx
+        player.mouseY = my
+        if window.keyDown(.Left) then frame.camera.yaw += dt * 85.0
+        if window.keyDown(.Right) then frame.camera.yaw -= dt * 85.0
+        if window.keyJustPressed(.R) {
+            pose.translation = player.start.clone()
+            frame.camera.yaw = 0.0
+            frame.camera.pitch = -3.5
+            resetTargets(world)
+        }
+        fin yaw = frame.camera.yaw * degreesToRadians
+        fin forward = (if window.keyDown(.W) then 1.0 else 0.0) - (if window.keyDown(.S) then 1.0 else 0.0)
+        fin strafe = (if window.keyDown(.D) then 1.0 else 0.0) - (if window.keyDown(.A) then 1.0 else 0.0)
+        fin speed = dt * (if window.keyDown(.Shift) then 7.0 else 4.5)
+        var eye = pose.translation.clone()
+        eye.x = clampValue(eye.x + (strafe * cos(yaw) - forward * sin(yaw)) * speed, -15.0, 15.0)
+        if blocked(world, eye) then eye.x = pose.translation.x
+        eye.z = clampValue(eye.z - (strafe * sin(yaw) + forward * cos(yaw)) * speed, -17.0, 17.0)
+        if blocked(world, eye) then eye.z = pose.translation.z
+        pose.translation = eye.clone()
+        pose.rotation.x = frame.camera.pitch
+        pose.rotation.y = frame.camera.yaw
+        fin facing = frame.camera.forward()
+        frame.camera.target = v3add(eye, v3scale(facing, frame.camera.distance))
+        if window.mouseClicked(.Left) {
+            fireBlaster(world, Ray(eye, facing))
+            player.recoil = 1.0
+        }
+        if world.isAlive(player.blaster) {
+            let poses = ensureStorage<Transform>(world)
+            fin index = storageIndexOf<Transform>(poses, player.blaster)
+            if index >= 0 {
+                poses.values[index].translation.z = -0.51 + player.recoil * 0.10
+                poses.values[index].rotation.x = player.recoil * 8.0
+            }
+        }
+        player.recoil = clampValue(player.recoil - dt * 7.0, 0.0, 1.0)
+    }
+}
+
+@System(phase: .Render)
+func firstPersonReticle(window: App!) {
+    fin x = (window.width() as Double) * 0.5
+    fin y = (window.height() as Double) * 0.5
+    window.uiRoundRect(x - 6.0, y - 0.5, 12.0, 1.0, 0.0, 0.95, 0.97, 1.0, 0.9)
+    window.uiRoundRect(x - 0.5, y - 6.0, 1.0, 12.0, 0.0, 0.95, 0.97, 1.0, 0.9)
+}

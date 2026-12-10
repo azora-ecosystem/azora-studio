@@ -1,0 +1,67 @@
+import engine.core
+import engine.ecs
+import engine.game
+import engine.input
+import engine.landscape.staticcollision
+import engine.math
+import engine.scene
+
+fin game: GameConfig = .("3D Sidescroller", useSceneCamera: true)
+
+@Component
+pack Platformer {
+    var start: Vec3
+    var verticalSpeed: Double = 0.0
+    var grounded: Bool = false
+}
+
+@System(phase: .Startup)
+func preparePlatformer(world: World!, objects: @query [Name&, Transform&]) {
+    objects.unpack { entity, name, pose ->
+        if name.value == "Player" then storageInsert<Platformer>(ensureStorage(world), entity, .(pose.translation.clone()))
+    }
+}
+
+// Move with A/D or the arrows and jump with Space. R goes back to the starting point.
+@System(phase: .Update)
+func platformerMovement(frame: Game!, players: @query [Platformer!, Transform!]) {
+    let window: App! = frame.window
+    let world: World! = frame.world
+    let colliders = ensureStorage<Collision>(world)
+    let poses = ensureStorage<Transform>(world)
+    fin dt = frame.time.deltaSecs
+    fin flat = frame.camera.orthographic
+    players.unpack { _, player, pose ->
+        if pose.translation.y < -10.0 || window.keyJustPressed(.R) {
+            pose.translation = player.start.clone()
+            player.verticalSpeed = 0.0
+        }
+        fin right = window.keyDown(.D) || window.keyDown(.Right)
+        fin left = window.keyDown(.A) || window.keyDown(.Left)
+        fin move = (if right then 1.0 else 0.0) - (if left then 1.0 else 0.0)
+        fin x = pose.translation.x + move * dt * 7.0
+        if player.grounded && window.keyJustPressed(.Space) then player.verticalSpeed = 13.0
+        player.verticalSpeed -= dt * 15.0
+        fin half = pose.scale.y * 0.5
+        fin previousBottom = pose.translation.y - half
+        var bottom = previousBottom + player.verticalSpeed * dt
+        player.grounded = false
+        if player.verticalSpeed <= 0.0 {
+            for i: Int in 0..<storageLength<Collision>(colliders) {
+                fin at = storageIndexOf<Transform>(poses, storageEntityAt<Collision>(colliders, i))
+                if at < 0 then continue
+                fin block = poses.values[at].&
+                fin top = block.translation.y + block.scale.y * 0.5
+                if absValue(x - block.translation.x) >= (block.scale.x + pose.scale.x) * 0.5 then continue
+                if !flat && absValue(pose.translation.z - block.translation.z) >= (block.scale.z + pose.scale.z) * 0.5 then continue
+                if bottom <= top && previousBottom >= top - 0.025 {
+                    bottom = top
+                    player.verticalSpeed = 0.0
+                    player.grounded = true
+                }
+            }
+        }
+        pose.translation.x = x
+        pose.translation.y = bottom + half
+    }
+}

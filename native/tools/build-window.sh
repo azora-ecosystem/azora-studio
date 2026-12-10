@@ -90,11 +90,28 @@ if [[ "$MODE" = studio || "$MODE" = launcher ]]; then
     test -s "$BUILD/shaders/scene.metallib"
     mkdir -p "$APP/Contents/Resources/shaders"
     cp "$BUILD/shaders/"*.metallib "$APP/Contents/Resources/shaders/"
+    if [ "$MODE" = studio ]; then
+        # Starter materials render as soon as the editor opens a project.
+        for starter in 3d-empty 3d-racing; do
+            AZORA_COMPILER_BIN="$COMPILER" AZORA_SHADER_SCOPE=project \
+                bash "$ENGINE/tools/shader-cook.sh" "$ROOT/resources/project-browser/templates/$starter" "$BUILD/shaders" metallib
+        done
+        mkdir -p "$APP/Contents/Resources/shaders/project"
+        rsync -a --exclude='.*' "$BUILD/shaders/project/" "$APP/Contents/Resources/shaders/project/"
+    fi
+fi
+if [ "$MODE" = studio ]; then
+    RESOURCES="$APP/Contents/Resources"
+    mkdir -p "$RESOURCES/studio"
+    rsync -a --delete --exclude='.*' --exclude=build "${AZORA_STUDIO_RESOURCES:-$ROOT/resources}/" "$RESOURCES/studio/"
+    printf '%s\n' "$ENGINE" "$COMPILER" "${AZORA_STDLIB:-}" > "$RESOURCES/studio-development"
 fi
 if [ "$MODE" = launcher ]; then
     cp "$ROOT/tools/install-release.sh" "$APP/Contents/Resources/"
     cp "$ROOT/resources/azora-logo.png" "$APP/Contents/Resources/"
 fi
 mv "$BUILD/azora-$MODE.next" "$BUILD/azora-$MODE"
-cp "$BUILD/azora-$MODE" "$APP/Contents/MacOS/azora-$MODE"
+cp "$BUILD/azora-$MODE" "$APP/Contents/MacOS/azora-$MODE.next"
+mv "$APP/Contents/MacOS/azora-$MODE.next" "$APP/Contents/MacOS/azora-$MODE"
+AZORA_SIGN_IDENTITY=- bash "$ROOT/tools/sign-macos.sh" "$APP/Contents/MacOS/libazora_runtime.dylib" "$APP"
 echo "Native window executable: $BUILD/azora-$MODE"

@@ -1,0 +1,3 @@
+import engine.game
+
+fin game: GameConfig = .("3D Empty", useSceneCamera: true)

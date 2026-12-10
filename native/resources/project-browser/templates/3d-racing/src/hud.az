@@ -1,0 +1,164 @@
+module racing.hud
+
+import std.format
+import std.math
+import engine.core
+import engine.ecs
+import engine.game
+import engine.gpu.draw
+import engine.math
+import engine.vehicles
+import racing.course
+
+fin hudInk: Rgba = .(0.91, 0.964, 1.0, 1.0)
+fin hudMuted: Rgba = .(0.53, 0.66, 0.78, 1.0)
+fin hudCyan: Rgba = .(0.19, 0.81, 1.0, 1.0)
+fin hudAmber: Rgba = .(1.0, 0.73, 0.34, 1.0)
+fin hudTop: Rgba = .(0.065, 0.105, 0.17, 0.92)
+fin hudBottom: Rgba = .(0.021, 0.034, 0.064, 0.91)
+
+func centeredText(window: App!, text: String, x: Double, y: Double, size: Double, ink: Rgba, strong: Bool = false) {
+    fin font = if strong then uiFontSemibold else uiFontRegular
+    fin width = window.uiTextWidthFont(text, size, font)
+    window.uiTextFont(text, x - width * 0.5, y, size, ink.r, ink.g, ink.b, font)
+}
+
+func raceTime(time: Double): String {
+    fin centis = (time * 100.0) as Int
+    fin minute = centis / 6000
+    fin seconds = (centis / 100) % 60
+    fin fraction = centis % 100
+    return "${minute}:${if seconds < 10 then "0" else ""}${seconds}.${if fraction < 10 then "0" else ""}${fraction}"
+}
+
+func hudPanel(window: App!, x: Double, y: Double, w: Double, h: Double, radius: Double) {
+    window.uiRoundRectGradient(x, y, w, h, radius, hudTop, hudBottom)
+    window.uiRoundRectGradient(x, y, w, h, radius, .(0.24, 0.40, 0.57, 0.85), .(0.11, 0.19, 0.31, 0.8), 1.0)
+}
+
+func drawSpeed(window: App!, car: Vehicle&, x: Double, y: Double, radius: Double) {
+    hudPanel(window, x - radius, y - radius, radius * 2.0, radius * 2.0, radius)
+    fin speed = absValue(car.speed) * 3.6
+    fin range = 240.0
+    fin value = vehicleClamp(speed / range, 0.0, 1.0)
+    fin engine = vehicleClamp(car.rpm / 8000.0, 0.0, 1.0)
+    for i: Int in 0..48 {
+        fin fraction = (i as Double) / 48.0
+        fin angle = (130.0 + fraction * 280.0) * degreesToRadians
+        fin sx = cos(angle)
+        fin sy = sin(angle)
+        fin lit = fraction <= value
+        fin tint = if !lit then Rgba(0.20, 0.27, 0.39, 1.0) else if fraction >= 0.76 then hudAmber else hudCyan
+        fin outer = radius * 0.83
+        fin inner = radius * (if i % 8 == 0 then 0.67 else 0.74)
+        window.uiLine(x + sx * outer, y + sy * outer, x + sx * inner, y + sy * inner,
+            if i % 8 == 0 then 2.0 else 1.2, tint.r, tint.g, tint.b, 0.94)
+        if i % 8 == 0 {
+            fin digit = "${(fraction * range + 0.5) as Int}"
+            centeredText(window, digit, x + sx * radius * 0.54, y + sy * radius * 0.54 - 5.0, radius * 0.12, hudMuted)
+        }
+        if i < 48 && fraction <= engine {
+            fin next = angle + 4.7 * degreesToRadians
+            fin r = radius * 0.91
+            fin rpmTint = if fraction > 0.78 then hudAmber else hudCyan
+            window.uiLine(x + sx * r, y + sy * r, x + cos(next) * r, y + sin(next) * r, 2.1, rpmTint.r, rpmTint.g, rpmTint.b, 0.66)
+        }
+    }
+    centeredText(window, "${(speed + 0.5) as Int}", x, y - radius * 0.34, radius * 0.54, hudInk, true)
+    centeredText(window, "KM/H", x, y + radius * 0.22, radius * 0.135, hudMuted, true)
+    fin gear = if car.gear < 0 then "R" else if car.gear == 0 then "N" else "${car.gear}"
+    centeredText(window, gear, x, y + radius * 0.47, radius * 0.20, hudCyan, true)
+}
+
+pack MapBounds {
+    var left: Double = 1000000.0
+    var right: Double = -1000000.0
+    var north: Double = 1000000.0
+    var south: Double = -1000000.0
+}
+
+impl MapBounds {
+    func !.include(line: Array<Vec3>&) {
+        for p in line {
+            if p.x < self.left then self.left = p.x
+            if p.x > self.right then self.right = p.x
+            if p.z < self.north then self.north = p.z
+            if p.z > self.south then self.south = p.z
+        }
+    }
+}
+
+pack RaceMap {
+    fin x: Double
+    fin y: Double
+    fin scale: Double
+}
+
+func drawMapLine(window: App!, line: Array<Vec3>&, map: RaceMap&, color: Rgba, width: Double) {
+    for i: Int in 1..<line.size {
+        fin a = line[i - 1].&
+        fin b = line[i].&
+        window.uiLine(map.x + a.x * map.scale, map.y + a.z * map.scale, map.x + b.x * map.scale, map.y + b.z * map.scale,
+            width, color.r, color.g, color.b, color.a)
+    }
+}
+
+func drawRaceMap(window: App!, race: RaceRun&, car: Vehicle&, x: Double, y: Double, w: Double, h: Double) {
+    hudPanel(window, x, y, w, h, 16.0)
+    var bounds = MapBounds()
+    bounds.include(race.startLine)
+    bounds.include(race.finishLine)
+    bounds.include(race.course.line)
+    bounds.include(race.otherRoad)
+    fin spreadX = bounds.right - bounds.left + 18.0
+    fin spreadZ = bounds.south - bounds.north + 18.0
+    fin scale = if (w - 36.0) / spreadX < (h - 54.0) / spreadZ then (w - 36.0) / spreadX else (h - 54.0) / spreadZ
+    fin map = RaceMap(x + w * 0.5 - (bounds.left + bounds.right) * scale * 0.5,
+        y + (h + 22.0) * 0.5 - (bounds.north + bounds.south) * scale * 0.5, scale)
+    fin lineWidth: Double = if race.wideMap then 4.0 else 2.2
+    drawMapLine(window, race.otherRoad, map, .(0.56, 0.66, 0.77, 0.48), lineWidth)
+    drawMapLine(window, race.startLine, map, hudAmber, lineWidth)
+    drawMapLine(window, race.course.line, map, hudAmber, lineWidth)
+    drawMapLine(window, race.finishLine, map, hudAmber, lineWidth)
+    fin finish = race.finish.center
+    fin flagX = map.x + finish.x * map.scale
+    fin flagY = map.y + finish.z * map.scale
+    window.uiLine(flagX - 6.0, flagY, flagX + 6.0, flagY, 2.0, 0.92, 0.97, 1.0, 0.9)
+    fin pinX = clampValue(map.x + car.x * map.scale, x + 12.0, x + w - 12.0)
+    fin pinY = clampValue(map.y + car.z * map.scale, y + 34.0, y + h - 12.0)
+    window.uiRoundRect(pinX - 4.4, pinY - 4.4, 8.8, 8.8, 4.4, 0.92, 0.98, 1.0, 1.0)
+    window.uiTextFont("COURSE", x + 14.0, y + 10.0, 12.0, hudInk.r, hudInk.g, hudInk.b, uiFontSemibold)
+    centeredText(window, "TAB", x + w - 26.0, y + 10.0, 11.0, hudMuted)
+}
+
+@System(phase: .Render)
+func raceHud(window: App!, frame: Game!, races: @query [RaceRun&]) {
+    fin w = window.width() as Double
+    fin h = window.height() as Double
+    let world: World! = frame.world
+    races.unpack { _, race ->
+        fin car = storageGet<Vehicle>(ensureStorage(world), race.car)
+        fin radius = clampValue(h * 0.17, 62.0, 99.0)
+        drawSpeed(window, car, w - radius - 22.0, h - radius - 22.0, radius)
+        fin maxHeight = h - 104.0
+        fin mapWidth = if race.wideMap then clampValue(w - 56.0, 170.0, 430.0) else 174.0
+        fin mapHeight = if race.wideMap then clampValue(maxHeight, 154.0, 510.0) else 165.0
+        drawRaceMap(window, race, car, if race.wideMap then (w - mapWidth) * 0.5 else w - mapWidth - 22.0,
+            if race.wideMap then (h - mapHeight) * 0.5 else 22.0, mapWidth, mapHeight)
+        fin time = if race.finishedAt >= 0.0 then race.finishedAt else clampValue(race.clock - countdownSeconds, 0.0, 86400.0)
+        hudPanel(window, 22.0, 22.0, 178.0, 76.0, 14.0)
+        window.uiTextFont(raceTime(time), 36.0, 31.0, 26.0, hudInk.r, hudInk.g, hudInk.b, uiFontMonospace)
+        fin split = "Checkpoint  ${race.gate}/${race.course.gates.size}"
+        window.uiTextColored(split, 37.0, 68.0, 13.0, hudMuted.r, hudMuted.g, hudMuted.b)
+        if race.clock < countdownSeconds + 0.9 {
+            fin label = if race.clock < countdownSeconds then "${3 - (race.clock as Int)}" else "GO!"
+            hudPanel(window, w * 0.5 - 72.0, 38.0, 144.0, 95.0, 22.0)
+            centeredText(window, label, w * 0.5, 48.0, 58.0, if race.clock < countdownSeconds then hudInk else hudCyan, true)
+        }
+        if race.finishedAt >= 0.0 {
+            hudPanel(window, w * 0.5 - 142.0, 44.0, 284.0, 119.0, 20.0)
+            centeredText(window, "FINISH", w * 0.5, 53.0, 37.0, hudCyan, true)
+            centeredText(window, "${raceTime(race.finishedAt)} · R to restart", w * 0.5, 109.0, 17.0, hudInk)
+        }
+    }
+}

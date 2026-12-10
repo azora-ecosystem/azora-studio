@@ -1,0 +1,19 @@
+{
+  "project": {
+    "name": "3d-racing",
+    "version": "0.1.0",
+    "src": "src",
+    "entry": "main.az",
+    "scene": "scene.azscene",
+    "targets": [
+      "llvm"
+    ],
+    "editorSceneCamera": true
+  },
+  "dependencies": {
+    "azora-game": {},
+    "azora-vehicles": {},
+    "azora-roads": {},
+    "azora-landscape": {}
+  }
+}

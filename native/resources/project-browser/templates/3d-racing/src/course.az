@@ -1,0 +1,114 @@
+module racing.course
+
+import std.math
+import std.string
+import engine.core
+import engine.ecs
+import engine.game
+import engine.landscape
+import engine.math
+import engine.physics.d3
+import engine.roads
+import engine.render.geometry
+import engine.scene
+import engine.vehicles
+
+inline fin countdownSeconds: Double = 3.0
+
+pack RaceGate derives Clone {
+    fin center: Vec3
+    fin forward: Vec3
+    fin halfWidth: Double
+}
+
+pack RaceRoute {
+    fin line: Array<Vec3>
+    fin gates: Array<RaceGate>
+}
+
+@Component
+pack RaceRun {
+    fin start: Entity
+    var ground: Array<CollisionSurface>
+    fin gravity: Gravity3D
+    fin course: RaceRoute
+    fin otherRoad: Array<Vec3>
+    fin body: Entity
+    fin previewWheels: Entity
+    fin startLine: Array<Vec3>
+    fin finishLine: Array<Vec3>
+    fin finish: RaceGate
+    var car: Entity = ::invalid
+    var input: DriveInput = .()
+    var clock: Double = 0.0
+    var finishedAt: Double = -1.0
+    var gate: Int = 0
+    var wideMap: Bool = false
+    var heading: Double = 0.0
+}
+
+impl RaceRun {
+    dtor .() { releaseLandscapeColliders(self.ground) }
+}
+
+func routeFor(world: World!, road: Entity): RaceRoute {
+    fin knots = roadKnots(world, road)
+    fin line = roadPolyline(knots, false, 3.0)
+    var gates: Array<RaceGate> = []
+    // The spline defines the ordered checkpoints of the timed course.
+    for i: Int in 2..<knots.size - 1 {
+        if i % 2 == 1 && i != knots.size - 2 then continue
+        fin cross = v3sub(knots[i + 1].point, knots[i - 1].point)
+        if absValue(cross.x) + absValue(cross.z) > 0.01 {
+            gates.add(RaceGate(knots[i].point.clone(), v3unit(Vec3(cross.x, 0.0, cross.z)), 7.1))
+        }
+    }
+    return .(take line, take gates)
+}
+
+func raceGateCrossed(gate: RaceGate&, before: Vec3&, after: Vec3&): Bool {
+    fin a = v3sub(before, gate.center)
+    fin b = v3sub(after, gate.center)
+    fin start = v3dot(a, gate.forward)
+    fin end = v3dot(b, gate.forward)
+    if start >= 0.0 || end < 0.0 then return false
+    fin t = -start / (end - start)
+    fin hit = v3add(a, v3scale(v3sub(b, a), t))
+    fin sideways = hit.x * gate.forward.z - hit.z * gate.forward.x
+    return absValue(sideways) <= gate.halfWidth && absValue(hit.y) < 3.5
+}
+
+func advanceRace(race: RaceRun!, before: Vec3&, after: Vec3&) {
+    if race.gate < race.course.gates.size {
+        if raceGateCrossed(race.course.gates[race.gate], before, after) then race.gate++
+    } else if race.finishedAt < 0.0 && raceGateCrossed(race.finish, before, after) {
+        race.finishedAt = race.clock - countdownSeconds
+    }
+}
+
+func resetRace(world: World!, race: RaceRun!) {
+    if world.isAlive(race.car) {
+        world.setParent(race.body, Entity::invalid)
+        world.despawn(race.car)
+    }
+    race.car = spawnVehicle(world, race.start, race.ground)
+    storageInsert<Name>(ensureStorage(world), race.car, .("Player car"))
+    world.setParent(race.body, race.car)
+    storageInsert<Transform>(ensureStorage(world), race.body, .())
+    storageInsert<Visibility>(ensureStorage(world), race.previewWheels, .(visible: false))
+    let meshes = ensureStorage<MeshGeometry>(world)
+    let vehicles = ensureStorage<Vehicle>(world)
+    fin at = storageIndexOf<Vehicle>(vehicles, race.car)
+    for part in vehicles.values[at].parts {
+        fin mesh = storageIndexOf<MeshGeometry>(meshes, part)
+        if mesh >= 0 && startsWith(meshes.values[mesh].name, "azora.gt.") {
+            storageInsert<Visibility>(ensureStorage(world), part, .(visible: false))
+        }
+    }
+    fin vehicle = storageGet<Vehicle>(ensureStorage(world), race.car)
+    race.heading = vehicle.yaw
+    race.input = .()
+    race.clock = 0.0
+    race.finishedAt = -1.0
+    race.gate = 0
+}
