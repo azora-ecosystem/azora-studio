@@ -13,7 +13,6 @@ if [ "$MODE" = studio ]; then
     case "$AZORA_STUDIO_PROJECT" in /*|"") ;; *) echo "The project must be an absolute path" >&2; exit 1 ;; esac
     export AZORA_STUDIO_PREVIEW_PROJECT="${AZORA_STUDIO_PREVIEW_PROJECT:-$AZORA_STUDIO_PROJECT}"
 fi
-[ -f "$AZORA_ENGINE_HOME/runtime/build/libazora_runtime.dylib" ] || bash "$AZORA_ENGINE_HOME/runtime/build.sh"
 bash "$ROOT/tools/build-window.sh" "$MODE"
 if [[ "$MODE" = studio && -n "$AZORA_STUDIO_PROJECT" && ! -e "$AZORA_STUDIO_PROJECT" ]]; then
     TEMPLATE=game-ecs

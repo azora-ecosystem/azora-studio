@@ -10,6 +10,10 @@ if [ -z "${AZORA_NATIVE_COMPILER:-}" ] && [ "${AZORA_STUDIO_DEVELOPMENT_BOOTSTRA
     echo "Native installed-toolchain qualification remains open; this is an explicit development build." >&2
     exit 1
 fi
+if [[ -z "${AZORA_ENGINE_RUNTIME_DIR:-}" && ( ! -f "$RUNTIME/libazora_runtime.dylib" ||
+    "$ENGINE/runtime/src/ffi/az_ffi.c" -nt "$RUNTIME/libazora_runtime.dylib" ) ]]; then
+    bash "$ENGINE/runtime/build.sh" "$RUNTIME"
+fi
 MODE="${1:-studio}"
 case "$MODE" in
     studio) ENTRY=window ;;

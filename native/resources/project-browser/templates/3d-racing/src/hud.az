@@ -7,13 +7,16 @@ import engine.ecs
 import engine.game
 import engine.gpu.draw
 import engine.math
+import engine.render.geometry
+import engine.scene.transforms
+import engine.material.fusion.metal
 import engine.vehicles
 import racing.course
 
 fin hudInk: Rgba = .(0.91, 0.964, 1.0, 1.0)
 fin hudMuted: Rgba = .(0.53, 0.66, 0.78, 1.0)
-fin hudCyan: Rgba = .(0.19, 0.81, 1.0, 1.0)
-fin hudAmber: Rgba = .(1.0, 0.73, 0.34, 1.0)
+fin hudCyan: Rgba = .(0.24, 0.75, 1.0, 1.0)
+fin hudAmber: Rgba = .(1.0, 0.78, 0.18, 1.0)
 fin hudTop: Rgba = .(0.065, 0.105, 0.17, 0.92)
 fin hudBottom: Rgba = .(0.021, 0.034, 0.064, 0.91)
 
@@ -104,31 +107,86 @@ func drawMapLine(window: App!, line: Array<Vec3>&, map: RaceMap&, color: Rgba, w
 }
 
 func drawRaceMap(window: App!, race: RaceRun&, car: Vehicle&, x: Double, y: Double, w: Double, h: Double) {
-    hudPanel(window, x, y, w, h, 16.0)
+    fin t = race.mapProgress
+    hudPanel(window, x, y, w, h, 16.0*(1.0-t))
+    if t > 0.0 then window.uiRoundRect(x,y,w,h,16.0*(1.0-t),0.02,0.049,0.094,t*0.97)
     var bounds = MapBounds()
-    bounds.include(race.startLine)
-    bounds.include(race.finishLine)
     bounds.include(race.course.line)
-    bounds.include(race.otherRoad)
+    for street in race.course.branches then bounds.include(street.points)
     fin spreadX = bounds.right - bounds.left + 18.0
     fin spreadZ = bounds.south - bounds.north + 18.0
-    fin scale = if (w - 36.0) / spreadX < (h - 54.0) / spreadZ then (w - 36.0) / spreadX else (h - 54.0) / spreadZ
+    fin scale = if (w - 36.0 - 44.0*t) / spreadX < (h - 54.0 - 65.0*t) / spreadZ then (w - 36.0 - 44.0*t) / spreadX else (h - 54.0 - 65.0*t) / spreadZ
     fin map = RaceMap(x + w * 0.5 - (bounds.left + bounds.right) * scale * 0.5,
         y + (h + 22.0) * 0.5 - (bounds.north + bounds.south) * scale * 0.5, scale)
-    fin lineWidth: Double = if race.wideMap then 4.0 else 2.2
-    drawMapLine(window, race.otherRoad, map, .(0.56, 0.66, 0.77, 0.48), lineWidth)
-    drawMapLine(window, race.startLine, map, hudAmber, lineWidth)
-    drawMapLine(window, race.course.line, map, hudAmber, lineWidth)
-    drawMapLine(window, race.finishLine, map, hudAmber, lineWidth)
-    fin finish = race.finish.center
+    fin lineWidth = 2.6 + 3.8*t
+    for street in race.course.branches {
+        drawMapLine(window, street.points, map, .(0.52,0.57,0.63,0.95), lineWidth*0.68)
+    }
+    drawMapLine(window, race.course.line, map, .(0.12,0.57,1.0,1.0), lineWidth)
+    for i: Int in 0..<race.course.gates.size {
+        fin gate = race.course.gates[i].center
+        fin gx = map.x + gate.x*map.scale
+        fin gy = map.y + gate.z*map.scale
+        fin r = 2.6 + 4.2*t
+        if i == race.gate {
+            window.uiRoundRectStroke(gx-r*2.0,gy-r*2.0,4.0*r,4.0*r,r*2.0,1.5,0.42,0.87,1.0,0.92)
+        }
+        fin tint = if i < race.gate then hudCyan else hudInk
+        window.uiRoundRect(gx-r, gy-r, 2.0*r, 2.0*r, r, tint.r, tint.g, tint.b, 1.0)
+    }
+    fin finish = race.course.finish.center
     fin flagX = map.x + finish.x * map.scale
     fin flagY = map.y + finish.z * map.scale
     window.uiLine(flagX - 6.0, flagY, flagX + 6.0, flagY, 2.0, 0.92, 0.97, 1.0, 0.9)
     fin pinX = clampValue(map.x + car.x * map.scale, x + 12.0, x + w - 12.0)
     fin pinY = clampValue(map.y + car.z * map.scale, y + 34.0, y + h - 12.0)
-    window.uiRoundRect(pinX - 4.4, pinY - 4.4, 8.8, 8.8, 4.4, 0.92, 0.98, 1.0, 1.0)
+    window.uiRoundRect(pinX - 6.0, pinY - 6.0, 12.0, 12.0, 6.0, 0.035, 0.31, 0.98, 1.0)
+    fin f = vehicleForward(car.yaw)
+    window.uiTriangle(pinX+f.x*7.0,pinY+f.z*7.0,pinX-f.x*4.0-f.z*4.0,pinY-f.z*4.0+f.x*4.0,
+        pinX-f.x*4.0+f.z*4.0,pinY-f.z*4.0-f.x*4.0,1.0,1.0,1.0,1.0)
     window.uiTextFont("COURSE", x + 14.0, y + 10.0, 12.0, hudInk.r, hudInk.g, hudInk.b, uiFontSemibold)
-    centeredText(window, "TAB", x + w - 26.0, y + 10.0, 11.0, hudMuted)
+    centeredText(window, "M", x + w - 26.0, y + 10.0, 11.0, hudMuted)
+    if t > 0.93 {
+        centeredText(window, "LAP  ${race.lap}/${raceLaps}     ·     CHECKPOINT  ${race.gate}/${race.course.gates.size}", w*0.5,y+15.0,15.0,hudInk,true)
+        centeredText(window, "M   Resume race", w*0.5,y+h-34.0,14.0,hudMuted,true)
+    }
+}
+
+// All animation uses the same fixed-step clock that releases the brakes.
+func drawCountdown(window: App!, w: Double, h: Double, clock: Double) {
+    fin go = clock >= countdownSeconds
+    fin beat = clock as Int
+    fin t = if go then (clock - countdownSeconds) / 0.88 else clock - (beat as Double)
+    fin accent = if go then Rgba(0.19, 1.0, 0.69, 1.0) else hudAmber
+    fin label = if go then "GO!" else "${3 - beat}"
+    fin x = w * 0.5
+    fin y = h * 0.5
+    fin size = clampValue((if w < h then w else h) * 0.126, 28.0, 118.0)
+    fin punch = 1.0 + 0.14 * exp(-6.0*t) * sin(13.0*t)
+    fin fade = clampValue((t - 0.78) / 0.22, 0.0, 1.0)
+    fin r = size * punch * (1.0 - 0.23*fade*fade)
+    fin halo = size * (1.02 + 0.55 * t)
+    window.uiRoundRectStroke(x-halo, y-halo, halo*2.0, halo*2.0, halo, 3.0,
+        accent.r, accent.g, accent.b, 0.63*(1.0-t)*(1.0-t))
+    window.uiRoundRectGradient(x-r, y-r, 2.0*r, 2.0*r, r, .(0.11, 0.155, 0.23, 0.87), .(0.018, 0.038, 0.08, 0.97))
+    window.uiRoundRectStroke(x-r, y-r, 2.0*r, 2.0*r, r, 1.5, 0.86, 0.94, 1.0, 0.66)
+    // The amber sweep drains once per second, then fills in green at GO.
+    for i: Int in 0..<72 {
+        fin u = (i as Double) / 72.0
+        fin angle = (u - 0.25) * 6.28318530718
+        fin start = if i % 6 == 0 then 0.815 else 0.865
+        fin active = go || u < 1.0 - t
+        fin tint = if active then accent else hudMuted
+        window.uiLine(x + r*start*cos(angle), y + r*start*sin(angle),
+            x + r*0.934*cos(angle), y + r*0.934*sin(angle), r*0.037,
+            tint.r, tint.g, tint.b, if active then 1.0 else 0.32)
+    }
+    fin font = "AvenirNext-HeavyItalic"
+    fin letterSize = ((r * (if go then 0.58 else 1.15)) as Int) as Double
+    fin left = x - window.uiTextWidthFont(label, letterSize, font)*0.5
+    fin top = window.uiTextInkTop(label, letterSize, font, y)
+    window.uiTextFont(label, left, top + r*0.047, letterSize, 0.01, 0.024, 0.067, font)
+    window.uiTextFont(label, left, top, letterSize, 1.0, 1.0, 1.0, font)
 }
 
 @System(phase: .Render)
@@ -137,28 +195,96 @@ func raceHud(window: App!, frame: Game!, races: @query [RaceRun&]) {
     fin h = window.height() as Double
     let world: World! = frame.world
     races.unpack { _, race ->
+        fin compact = w < 640.0 || h < 460.0
+        fin margin: Double = if compact then 10.0 else 20.0
+        fin mapSize: Double = if compact then 132.0 else 202.0
+        if race.mapProgress > 0.0 {
+            fin u = race.mapProgress
+            fin t = u*u*(3.0-2.0*u)
+            fin mw = mapSize + (w-mapSize)*t
+            fin mh = mapSize-1.0 + (h-mapSize+1.0)*t
+            drawRaceMap(window,race,storageGet<Vehicle>(ensureStorage(world),race.car),
+                (w-mapSize-margin)*(1.0-t),margin*(1.0-t),mw,mh)
+            return
+        }
+        if race.clock < 0.0 then return
+        if race.clock < countdownSeconds + 0.88 {
+            drawCountdown(window, w, h, race.clock)
+            return
+        }
         fin car = storageGet<Vehicle>(ensureStorage(world), race.car)
-        fin radius = clampValue(h * 0.17, 62.0, 99.0)
-        drawSpeed(window, car, w - radius - 22.0, h - radius - 22.0, radius)
-        fin maxHeight = h - 104.0
-        fin mapWidth = if race.wideMap then clampValue(w - 56.0, 170.0, 430.0) else 174.0
-        fin mapHeight = if race.wideMap then clampValue(maxHeight, 154.0, 510.0) else 165.0
-        drawRaceMap(window, race, car, if race.wideMap then (w - mapWidth) * 0.5 else w - mapWidth - 22.0,
-            if race.wideMap then (h - mapHeight) * 0.5 else 22.0, mapWidth, mapHeight)
-        fin time = if race.finishedAt >= 0.0 then race.finishedAt else clampValue(race.clock - countdownSeconds, 0.0, 86400.0)
-        hudPanel(window, 22.0, 22.0, 178.0, 76.0, 14.0)
-        window.uiTextFont(raceTime(time), 36.0, 31.0, 26.0, hudInk.r, hudInk.g, hudInk.b, uiFontMonospace)
-        fin split = "Checkpoint  ${race.gate}/${race.course.gates.size}"
-        window.uiTextColored(split, 37.0, 68.0, 13.0, hudMuted.r, hudMuted.g, hudMuted.b)
-        if race.clock < countdownSeconds + 0.9 {
-            fin label = if race.clock < countdownSeconds then "${3 - (race.clock as Int)}" else "GO!"
-            hudPanel(window, w * 0.5 - 72.0, 38.0, 144.0, 95.0, 22.0)
-            centeredText(window, label, w * 0.5, 48.0, 58.0, if race.clock < countdownSeconds then hudInk else hudCyan, true)
-        }
         if race.finishedAt >= 0.0 {
-            hudPanel(window, w * 0.5 - 142.0, 44.0, 284.0, 119.0, 20.0)
-            centeredText(window, "FINISH", w * 0.5, 53.0, 37.0, hudCyan, true)
-            centeredText(window, "${raceTime(race.finishedAt)} · R to restart", w * 0.5, 109.0, 17.0, hudInk)
+            fin age = race.clock-countdownSeconds-race.finishedAt
+            fin y = h*0.18 - 176.0*exp(-5.4*age)
+            hudPanel(window, w*0.5-153.0, y, 306.0, 159.0, 20.0)
+            centeredText(window, "YOU WIN!", w*0.5, y+10.0, 34.0, hudAmber, true)
+            centeredText(window, "Congratulations!", w*0.5, y+52.0, 18.0, hudInk, true)
+            centeredText(window, "${raceLaps} laps   ${raceTime(race.finishedAt)}", w*0.5, y+79.0, 16.0, hudInk)
+            centeredText(window, "Best lap   ${raceTime(race.bestLap)}", w*0.5, y+101.0, 15.0, hudCyan)
+            centeredText(window, "R   Restart race", w*0.5, y+130.0, 13.0, hudMuted)
+            return
         }
+        fin radius = clampValue(h*0.125, 50.0, 93.0)
+        drawSpeed(window, car, w - radius - margin, h - radius - margin, radius)
+        drawRaceMap(window, race, car, w-mapSize-margin, margin, mapSize, mapSize-1.0)
+        fin age = race.clock - race.passedAt
+        if race.passedAt >= 0.0 && age < 1.1 {
+            fin fade = clampValue(1.0-age/1.1,0.0,1.0)
+            window.uiRoundRectStroke(-6.0,-6.0,w+12.0,h+12.0,22.0,12.0,0.11,0.71,1.0,0.85*fade*fade)
+            fin top = h*0.23-12.0*age
+            window.uiRoundRect(w*0.5-105.0,top-8.0,210.0,40.0,12.0,0.015,0.17,0.41,0.91)
+            centeredText(window, "CHECKPOINT  ${race.gate}/${race.course.gates.size}", w*0.5, top, 19.0, hudInk, true)
+        }
+        fin time = raceTime(race.clock - countdownSeconds)
+        fin showLast = race.lastLap > 0.0 && !compact
+        hudPanel(window, margin, margin, 164.0, if showLast then 94.0 else 68.0, 12.0)
+        window.uiTextFont(time, margin + 13.0, margin + 7.0, 23.0, hudInk.r, hudInk.g, hudInk.b, uiFontMonospace)
+        window.uiTextFont("LAP  ${race.lap}/${raceLaps}", margin + 14.0, margin + 40.0, 14.0, hudAmber.r, hudAmber.g, hudAmber.b, uiFontSemibold)
+        window.uiTextColored("CP  ${race.gate}/${race.course.gates.size}", margin + 88.0, margin + 41.0, 13.0, hudMuted.r, hudMuted.g, hudMuted.b)
+        if showLast {
+            fin split = if race.clock - countdownSeconds - race.lapStart < 4.0 then "Last   ${raceTime(race.lastLap)}" else "Best   ${raceTime(race.bestLap)}"
+            window.uiTextFont(split, margin + 14.0, margin + 65.0, 13.0, hudCyan.r, hudCyan.g, hudCyan.b, uiFontMonospace)
+        }
+    }
+}
+
+// Draw a single two-sided, depth-tested sheet after the solid geometry.
+// Its visible width and the scoring plane come from the same RaceGate.
+@System(phase: .RenderOpaque)
+func drawCheckpoint(frame: Game!, races: @query [RaceRun&]) {
+    let world: World! = frame.world
+    let window: App! = frame.window
+    races.unpack { _, race ->
+        if race.gate >= race.course.gates.size || race.finishedAt >= 0.0 then return
+        fin gate = race.course.gates[race.gate].&
+        fin distance = gate.center.distanceTo(frame.camera.position())
+        if distance >= 160.0 then return
+        fin pipeline = window.gpu.fusion.resolve(window.gpu.device,"Materials/azora-race-gate.az",true)
+        if pipeline == 0 then return
+        fin mesh = sceneGeometry(world,window.gpu.device,"race.gate")
+        fin yaw = atan2(-gate.forward.x,-gate.forward.z)
+        fin model = mat4Mul(mat4Translation(gate.center.x,gate.center.y,gate.center.z),
+            mat4Mul(mat4RotationY(yaw),mat4Scale(gate.halfWidth-0.12,3.55,1.0)))
+        fin opacity = clampValue((160.0-distance)/46.0,0.0,1.0)
+        window.drawMeshPipeline(mesh,model,opacity,race.clock,1.0,pipeline,lighting: false,cullBack: false)
+    }
+}
+
+@System(phase: .RenderOpaque)
+func drawClosures(frame: Game!, closures: @query [RouteClosure&]) {
+    let window: App! = frame.window
+    let world: World! = frame.world
+    fin mesh = sceneGeometry(world,window.gpu.device,"race.gate")
+    fin pipeline = window.gpu.fusion.resolve(window.gpu.device,"Materials/azora-race-chevrons.az",true)
+    if pipeline == 0 then return
+    fin eye = frame.camera.position()
+    while closures.hasNext() {
+        let row = closures.next()
+        fin entity = row.0
+        fin d = worldPosition(world,entity).distanceTo(eye)
+        if d > 165.0 then continue
+        fin model = mat4Mul(worldMatrix(world,entity),mat4Scale(5.64,3.4,1.0))
+        window.drawMeshPipeline(mesh,model,if row.1.right then 1.0 else 0.0,frame.time.elapsedSecs,
+            clampValue((165.0-d)/42.0,0.0,1.0),pipeline,lighting: false,cullBack: false)
     }
 }

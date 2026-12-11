@@ -138,7 +138,6 @@ func studioVersions(library: String, catalog: String, releases: Array<StudioVers
     return versions
 }
 
-inline fin versionsPerPage: Int = 5
 inline fin launchVersionAction: Int = 100
 inline fin installVersionAction: Int = 10000
 
@@ -156,48 +155,42 @@ impl pack VersionRow {
         return Row(modifier: ::fillMaxWidth().height(65.0).surface().rounded(9.0).padding(start: 16.0, end: 12.0), spacing: 14.0, verticalAlignment: .Center, key: item.version) {
             Shape(modifier: ::size(4.0, 32.0).rounded(2.0).background(0.820, 0.306, 0.918))
             Column(modifier: ::weight(1.0).height(40.0), spacing: 3.0) {
-                Text("Azora Studio ${item.label}", modifier: ::fillMaxWidth().height(21.0).fontSize(16.0).semibold().textAlign(.Start))
+                Text("Azora Studio ${item.label}", modifier: ::fillMaxWidth().height(21.0).controlText(16.0).semibold().textAlign(.Start))
                 fin detail = if active then "Downloading and verifying…" else if canUpdate then "Build ${item.offeredBuild} available" else if item.installed then "Installed" else "Available to install"
                 Text(detail,
-                    modifier: ::fillMaxWidth().height(16.0).fontSize(12.0).mutedText().textAlign(.Start))
+                    modifier: ::fillMaxWidth().height(16.0).controlText(12.0).mutedText().textAlign(.Start))
             }
             if !active {
-                if item.installed then StartupButton("Launch", launchVersionAction + index, 105.0, !canUpdate)
-                if !item.installed || canUpdate then StartupButton(if canUpdate then "Update" else "Install", installVersionAction + index, 105.0, true)
+                if item.installed then StartupButton("Launch", launchVersionAction + index, 105.0, !canUpdate, gradient: true)
+                if !item.installed || canUpdate then StartupButton(if canUpdate then "Update" else "Install", installVersionAction + index, 105.0, canUpdate, gradient: true)
             }
         }
     }
 }
 
 impl pack StudioLibrary {
-    react ctor (anchor: Anchor!).(versions: Array<StudioVersion>&, page: Int, status: String, installing: String, loading: Bool, logo: Long): Entity {
+    react ctor (anchor: Anchor!).(versions: Array<StudioVersion>&, status: String, installing: String, loading: Bool, logo: Long): Entity {
         return Column(modifier: ::fillMaxSize().ground().padding(all: 28.0), spacing: 10.0, key: "library") {
             Row(modifier: ::fillMaxWidth().height(52.0), spacing: 10.0, verticalAlignment: .Center) {
                 if logo != 0 then ImageView(logo, modifier: ::size(42.0, 42.0))
                 Column(modifier: ::weight(1.0).fillMaxHeight(), spacing: 3.0) {
                     Text("AZORA LAUNCHER", modifier: ::fillMaxWidth().height(15.0).caption())
-                    Text("Studio Library", modifier: ::fillMaxWidth().height(31.0).fontSize(26.0).semibold().textAlign(.Start))
+                    Text("Studio Library", modifier: ::fillMaxWidth().height(31.0).controlText(26.0).semibold().textAlign(.Start))
                 }
-                StartupButton("Refresh", 2, 82.0)
-                StartupButton("Install from file…", 1, 149.0)
+                StartupButton("Refresh", 2, 82.0, gradient: true)
+                StartupButton("Install from file…", 1, 149.0, gradient: true)
             }
-            if versions.size == 0 {
-                Text(if loading then "Checking for Studio releases…" else "Choose a Studio package to add your first version.",
-                    modifier: ::fillMaxWidth().height(72.0).surface().rounded(9.0).padding(start: 16.0).mutedText().textAlign(.Start))
-            }
-            for i: Int in 0..<versionsPerPage {
-                fin index = page * versionsPerPage + i
-                if index < versions.size then VersionRow(versions[index].&, index, versions[index].version == installing)
-            }
-            if versions.size > versionsPerPage {
-                Row(modifier: ::fillMaxWidth().height(36.0), spacing: 8.0, verticalAlignment: .Center) {
-                    if page > 0 then StartupButton("Previous", 3, 88.0)
-                    Text("${page + 1} / ${(versions.size + versionsPerPage - 1) / versionsPerPage}", modifier: ::width(45.0).mutedText())
-                    if (page + 1) * versionsPerPage < versions.size then StartupButton("Next", 4, 88.0)
+            ScrollColumn(modifier: ::fillMaxWidth().weight(1.0), spacing: 10.0, key: "versions") {
+                if versions.size == 0 {
+                    Text(if loading then "Checking for Studio releases…" else "Choose a Studio package to add your first version.",
+                        modifier: ::fillMaxWidth().height(72.0).surface().rounded(9.0)
+                            .controlText(14.0, start: 16.0).mutedText().textAlign(.Start), key: "empty")
+                }
+                for index: Int in 0..<versions.size {
+                    VersionRow(versions[index].&, index, versions[index].version == installing)
                 }
             }
-            Shape(modifier: ::weight(1.0).background(0.0, 0.0, 0.0, 0.0))
-            Text(status, modifier: ::fillMaxWidth().height(22.0).fontSize(12.0).mutedText().textAlign(.Start), key: "status")
+            Text(status, modifier: ::fillMaxWidth().height(22.0).controlText(12.0).mutedText().textAlign(.Start), key: "status")
         }
     }
 }
@@ -220,6 +213,7 @@ react func main() {
     var pass = Composition::of(world, "launcher")
     var app = appInit("Azora Launcher", 860, 580)
     if !app.ok then azsExit(1)
+    azSendPair(app.win.handle, sel("setContentMinSize:"), 815.0, 360.0)
     fin logo = app.loadImage("${resources}/azora-logo.png").texture
     azsSetEnvironment("AZORA_STUDIO_PROJECT", "")
     azsSetEnvironment("AZORA_STUDIO_SCENE", "")
@@ -231,7 +225,6 @@ react func main() {
     var installProcess: Long = 0
     var installStage = ""
     var installing = StudioVersion("", "", false)
-    var page = 0
     var frames = 0
     var revision: Long = 1
     var layoutVersion: Long = -1
@@ -243,14 +236,14 @@ react func main() {
         frames++
         fin cue = player.next(app, frames)
         var action = 0
-        if cue.click then action = pass.hit(player.x, player.y)
-        else if !player.pointing && app.mouseClicked(.Left) then action = pass.hit(app.mouseX(), app.mouseY())
+        fin x = if player.pointing then player.x else app.mouseX()
+        fin y = if player.pointing then player.y else app.mouseY()
+        if cue.click || (!player.pointing && app.mouseClicked(.Left)) {
+            fin hit = paintList.topmost<Action>(store(pass), x, y)
+            action = storageGetOrDefault<Action>(store(pass), hit, .()).code
+        }
         if app.keyDown(.Meta) && app.keyJustPressed(.O) then action = 1
         if cue.command == "refresh" then action = 2
-        if action == 3 || action == 4 {
-            page += if action == 3 then -1 else 1
-            revision++
-        }
         var packagePath = if cue.command == "install" then cue.argument else ""
         if action == 1 then packagePath = chooseStartupPath("Install Studio", if catalog == "" then "${home}/Downloads" else catalog, true)
         if cue.command == "launch" || cue.command == "download" {
@@ -305,7 +298,6 @@ react func main() {
             else if azsStudioInstall(packagePath, library) == 0 then status = "${azsError()}"
             else status = "Studio installed."
             versions = studioVersions(library, catalog, releases)
-            page = 0
             revision++
         }
         if installProcess != 0 {
@@ -335,7 +327,6 @@ react func main() {
         fin now = azsMonotonicSeconds()
         if action == 2 {
             versions = studioVersions(library, catalog, releases)
-            page = 0
             nextCheck = 0.0
             revision++
         }
@@ -358,7 +349,6 @@ react func main() {
                 azsProcessClose(catalogProcess)
                 catalogProcess = 0
                 versions = studioVersions(library, catalog, releases)
-                if page > 0 && page * versionsPerPage >= versions.size then page = 0
                 revision++
             }
         }
@@ -374,12 +364,23 @@ react func main() {
                 revision++
             }
         }
-        composeIfChanged(pass, revision) { StudioLibrary(versions, page, status, installing.version, catalogProcess != 0, logo) }
+        fin wheel = if player.pointing then cue.scroll else app.scrollY()
+        fin keyScroll: Double = if app.keyJustPressed(.PageDown) || cue.key == 1015 then 300.0
+            else if app.keyJustPressed(.PageUp) || cue.key == 1014 then -300.0 else 0.0
+        fin scrolled = pass.applyScroll(x, y, -wheel, keyScroll) > 0
+        composeIfChanged(pass, revision) { StudioLibrary(versions, status, installing.version, catalogProcess != 0, logo) }
         fin root = pass.findChild(pass.root, "library")
         fin width = app.width() as Double
         fin height = app.height() as Double
-        if pass.version != layoutVersion || width != lastWidth || height != lastHeight {
+        if scrolled || pass.version != layoutVersion || width != lastWidth || height != lastHeight {
             pass.arrange(root, 0.0, 0.0, width, height)
+            fin list = pass.findChild(root, "versions")
+            fin view = storageGetOrDefault<Rect>(store(pass), list, .())
+            fin scroll = storageGetOrDefault<Scroll>(store(pass), list, .())
+            if scroll.offset > 0.0 && scroll.contentExtent - scroll.offset < view.height {
+                pass.scrollBy(list, 0.0, view.height)
+                pass.arrange(root, 0.0, 0.0, width, height)
+            }
             layoutVersion = pass.version
             lastWidth = width
             lastHeight = height

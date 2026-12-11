@@ -1,7 +1,6 @@
 module racing.course
 
 import std.math
-import std.string
 import engine.core
 import engine.ecs
 import engine.game
@@ -9,10 +8,12 @@ import engine.landscape
 import engine.math
 import engine.physics.d3
 import engine.roads
-import engine.render.geometry
 import engine.scene
+import engine.scene.transforms
 import engine.vehicles
 
+inline fin raceLaps: Int = 3
+inline fin introSeconds: Double = 1.5
 inline fin countdownSeconds: Double = 3.0
 
 pack RaceGate derives Clone {
@@ -21,9 +22,21 @@ pack RaceGate derives Clone {
     fin halfWidth: Double
 }
 
+@Component
+@Inspectable(title: "Route Closure", serializedName: "RouteClosure", icon: "route", category: "Roads")
+pack RouteClosure derives Clone {
+    var right: Bool = false
+}
+
+pack MapRoad {
+    fin points: Array<Vec3>
+}
+
 pack RaceRoute {
+    fin branches: Array<MapRoad>
     fin line: Array<Vec3>
     fin gates: Array<RaceGate>
+    fin finish: RaceGate
 }
 
 @Component
@@ -32,38 +45,75 @@ pack RaceRun {
     var ground: Array<CollisionSurface>
     fin gravity: Gravity3D
     fin course: RaceRoute
-    fin otherRoad: Array<Vec3>
     fin body: Entity
     fin previewWheels: Entity
-    fin startLine: Array<Vec3>
-    fin finishLine: Array<Vec3>
-    fin finish: RaceGate
+    fin opening: EditorCamera
     var car: Entity = ::invalid
     var input: DriveInput = .()
     var clock: Double = 0.0
     var finishedAt: Double = -1.0
+    var lap: Int = 1
+    var lapStart: Double = 0.0
+    var lastLap: Double = 0.0
+    var bestLap: Double = 0.0
     var gate: Int = 0
+    var passedAt: Double = -1.0
     var wideMap: Bool = false
+    var mapProgress: Double = 0.0
+    var nextShow: Double = 0.0
+    var volleys: Int = 0
+    var fireworks: Array<Entity> = []
+    var driftLatch: Double = 0.0
+    var cameraMode: Int = 0
+    var cockpit: Entity = ::invalid
+    var steering: Entity = ::invalid
+    var windows: Entity = ::invalid
+    var inspection: Double = 0.0
     var heading: Double = 0.0
+    var slope: Double = 0.0
+    var clearance: Double = 7.8
 }
 
 impl RaceRun {
     dtor .() { releaseLandscapeColliders(self.ground) }
 }
 
-func routeFor(world: World!, road: Entity): RaceRoute {
-    fin knots = roadKnots(world, road)
-    fin line = roadPolyline(knots, false, 3.0)
+// The first knot lies on the timing stripe. Sample the full closed circuit,
+// sharing the same spacing and tangents as the visible and physical road.
+func routeFor(world: World!, road: Entity, finish: Entity): RaceRoute {
+    fin style = storageGet<SplineRoad>(ensureStorage(world), road)
+    fin width = roadRight(style)
+    fin line = roadPolyline(roadKnots(world, road), style.closed, style.sampleSpacing)
+    fin sections = roadSections(line, style.closed)
+    fin pose = worldMatrix(world, finish)
+    fin end = RaceGate(Vec3(pose.m03, pose.m13, pose.m23), v3unit(Vec3(-pose.m02, 0.0, -pose.m22)), width)
     var gates: Array<RaceGate> = []
-    // The spline defines the ordered checkpoints of the timed course.
-    for i: Int in 2..<knots.size - 1 {
-        if i % 2 == 1 && i != knots.size - 2 then continue
-        fin cross = v3sub(knots[i + 1].point, knots[i - 1].point)
-        if absValue(cross.x) + absValue(cross.z) > 0.01 {
-            gates.add(RaceGate(knots[i].point.clone(), v3unit(Vec3(cross.x, 0.0, cross.z)), 7.1))
+    var mapLine: Array<Vec3> = []
+    var branches: Array<MapRoad> = []
+    if !style.closed || sections.size < 3 then return .(take branches, take mapLine, take gates, take end)
+    let roads = ensureStorage<SplineRoad>(world)
+    for i: Int in 0..<storageLength<SplineRoad>(roads) {
+        fin street = storageEntityAt<SplineRoad>(roads,i)
+        fin settings = roads.values[i].&
+        if street == road || !settings.enabled || !visibleInWorld(world,street) then continue
+        fin path = roadPolyline(roadKnots(world,street),settings.closed,settings.sampleSpacing)
+        var points: Array<Vec3> = []
+        for j: Int in 0..<path.size {
+            if j % 3 == 0 || j == path.size-1 then points.add(path[j].clone())
         }
+        branches.add(MapRoad(take points))
     }
-    return .(take line, take gates)
+    fin limit = sections[sections.size-1].distance
+    // Locate the four gates on open stretches, away from junction mouths.
+    fin fractions: Array<Double> = [0.077, 0.315, 0.543, 0.798]
+    for i: Int in 0..<sections.size {
+        fin section = sections[i].&
+        if gates.size < fractions.size && section.distance >= limit * fractions[gates.size] {
+            gates.add(RaceGate(section.center.clone(), Vec3(section.right.z, 0.0, -section.right.x), width))
+        }
+        if i % 3 == 0 || i == sections.size - 1 then mapLine.add(section.center.clone())
+    }
+    return .(take branches, take mapLine, take gates, take end)
 }
 
 func raceGateCrossed(gate: RaceGate&, before: Vec3&, after: Vec3&): Bool {
@@ -79,36 +129,75 @@ func raceGateCrossed(gate: RaceGate&, before: Vec3&, after: Vec3&): Bool {
 }
 
 func advanceRace(race: RaceRun!, before: Vec3&, after: Vec3&) {
+    if race.finishedAt >= 0.0 || race.clock < countdownSeconds then return
     if race.gate < race.course.gates.size {
-        if raceGateCrossed(race.course.gates[race.gate], before, after) then race.gate++
-    } else if race.finishedAt < 0.0 && raceGateCrossed(race.finish, before, after) {
-        race.finishedAt = race.clock - countdownSeconds
+        if raceGateCrossed(race.course.gates[race.gate], before, after) {
+            race.gate++
+            race.passedAt = race.clock
+        }
+    } else if raceGateCrossed(race.course.finish, before, after) {
+        fin elapsed = race.clock - countdownSeconds
+        race.lastLap = elapsed - race.lapStart
+        if race.bestLap == 0.0 || race.lastLap < race.bestLap then race.bestLap = race.lastLap
+        if race.lap == raceLaps {
+            race.finishedAt = elapsed
+        } else {
+            race.lap++
+            race.gate = 0
+            race.lapStart = elapsed
+        }
     }
 }
 
 func resetRace(world: World!, race: RaceRun!) {
+    resetDestruction(world)
     if world.isAlive(race.car) {
-        world.setParent(race.body, Entity::invalid)
-        world.despawn(race.car)
+        world.removeParent(race.body)
+        despawnVehicle(world, race.car)
     }
     race.car = spawnVehicle(world, race.start, race.ground)
     storageInsert<Name>(ensureStorage(world), race.car, .("Player car"))
-    world.setParent(race.body, race.car)
-    storageInsert<Transform>(ensureStorage(world), race.body, .())
+    mountVehicleBody(world, race.car, race.body, "Geometry/tire.azmesh", "Geometry/hub.azmesh")
     storageInsert<Visibility>(ensureStorage(world), race.previewWheels, .(visible: false))
-    let meshes = ensureStorage<MeshGeometry>(world)
-    let vehicles = ensureStorage<Vehicle>(world)
-    fin at = storageIndexOf<Vehicle>(vehicles, race.car)
-    for part in vehicles.values[at].parts {
-        fin mesh = storageIndexOf<MeshGeometry>(meshes, part)
-        if mesh >= 0 && startsWith(meshes.values[mesh].name, "azora.gt.") {
-            storageInsert<Visibility>(ensureStorage(world), part, .(visible: false))
-        }
-    }
-    fin vehicle = storageGet<Vehicle>(ensureStorage(world), race.car)
-    race.heading = vehicle.yaw
+    settleVehicle(world, race.car, race.ground, race.gravity)
+    race.heading = storageGet<Vehicle>(ensureStorage(world), race.car).yaw
     race.input = .()
-    race.clock = 0.0
+    race.clock = -introSeconds
     race.finishedAt = -1.0
+    race.lap = 1
     race.gate = 0
+    race.lapStart = 0.0
+    race.passedAt = -1.0
+    race.lastLap = 0.0
+    race.bestLap = 0.0
+    race.cameraMode = 0
+    race.inspection = 0.0
+    race.slope = 0.0
+    race.clearance = 7.8
+    for burst in race.fireworks then world.despawn(burst)
+    race.fireworks.clear()
+    race.volleys = 0
+    race.nextShow = 0.0
+    race.mapProgress = 0.0
+    race.driftLatch = 0.0
+    race.wideMap = false
+}
+
+func vehiclePosition(world: World!, car: Entity): Vec3 {
+    fin v = storageGet<Vehicle>(ensureStorage(world), car)
+    return .(v.x, v.y, v.z)
+}
+
+func tickRace(world: World!, race: RaceRun!, dt: Double) {
+    simulateFragments(world, race.ground, race.gravity, dt)
+    race.clock += dt
+    if race.clock < countdownSeconds || race.finishedAt >= 0.0 {
+        simulateVehicle(world, race.car, race.ground, DriveInput(footBrake: 1.0), race.gravity, dt)
+        return
+    }
+    fin before = vehiclePosition(world, race.car)
+    simulateVehicle(world, race.car, race.ground, race.input, race.gravity, dt)
+    fin after = vehiclePosition(world, race.car)
+    if after.y < -8.0 then resetRace(world, race)
+    else advanceRace(race, before, after)
 }

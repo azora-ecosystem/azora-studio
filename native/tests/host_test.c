@@ -95,6 +95,11 @@ int main(int argc, char **argv) {
     assert(azs_buffer_byte(copy, -1) == -1);
     assert(azs_buffer_byte(copy, azs_buffer_size(copy)) == -1);
     int64_t unicode = azs_buffer_new("\xce\xb1" "B"); assert(unicode);
+    int64_t search = azs_buffer_new("B"); assert(search);
+    assert(azs_buffer_find(unicode, search, 0) == 2);
+    assert(azs_buffer_find(unicode, search, 2) == 2);
+    assert(azs_buffer_find(unicode, search, 3) == -1);
+    assert(azs_buffer_close(search));
     int64_t edited = azs_buffer_splice_byte(unicode, 0, 2, 'A'); assert(edited);
     assert(!strcmp(azs_buffer_text(edited), "AB"));
     assert(!azs_buffer_splice_byte(unicode, 4, 0, 'A'));
@@ -104,6 +109,16 @@ int main(int argc, char **argv) {
     assert(azs_buffer_close(view));
     assert(azs_buffer_close(edited));
     assert(azs_buffer_close(unicode));
+    // Two documents with full undo histories must leave room for the next edit.
+    int64_t history[256];
+    for (size_t i = 0; i < sizeof history / sizeof *history; ++i) {
+        history[i] = azs_buffer_slice(copy, 0, 4);
+        assert(history[i]);
+    }
+    for (size_t i = 0; i < sizeof history / sizeof *history; ++i) {
+        assert(!strcmp(azs_buffer_text(history[i]), "func"));
+        assert(azs_buffer_close(history[i]));
+    }
     assert(!azs_project_write(project, "../escape.az", buffer));
     assert(!azs_project_read(project, "/etc/passwd"));
     char link[4096]; snprintf(link, sizeof link, "%s/project/src/link.az", argv[1]);

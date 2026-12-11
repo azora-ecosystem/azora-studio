@@ -147,9 +147,9 @@ impl pack TopBar {
             }
             Spacer(key: "right")
             BarButton("toolBuild", app, icon: "hammer", label: "Build", key: "build")
-            Press(if studio.busy then "toolCancel" else "toolRun", modifier: ::height(28.0).rounded(7.0).accent().padding(start: 12.0, end: 12.0), spacing: 6.0, key: "run") {
-                Icon(if studio.busy then "square" else "play", studioTheme.ground, size: studioTheme.iconSmall, key: "glyph")
-                Label(if studio.busy then "Cancel" else "Run app", app, studioTheme.ground, bold: true, key: "label")
+            Press(if studio.busy then "toolCancel" else "toolRun", modifier: ::height(32.0).rounded(6.0).primaryButton().padding(start: 12.0, end: 12.0), spacing: 6.0, key: "run") {
+                Icon(if studio.busy then "square" else "play", studioTheme.primaryButtonInk, size: studioTheme.iconSmall, key: "glyph")
+                Label(if studio.busy then "Cancel" else "Run app", app, studioTheme.primaryButtonInk, bold: true, key: "label", centerInk: true)
             }
         }
     }
@@ -202,33 +202,73 @@ impl pack StatusBar {
     }
 }
 
+pack ComponentOption derives Clone {
+    var id: String
+    var title: String
+    var icon: String
+    var category: String
+    var order: Int = 100
+}
+
+func componentComesBefore(left: ComponentOption&, right: ComponentOption&): Bool {
+    if left.category != right.category then return left.category < right.category
+    if left.order != right.order then return left.order < right.order
+    return left.title < right.title
+}
+
+func addComponentOptions(studio: Studio&): Array<ComponentOption> {
+    fin entity = selectedEntity(studio)
+    var options: Array<ComponentOption> = []
+    if !studio.scene.isAlive(entity) then return options
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        inline if reflect<C>.annotMeta<Inspectable>.visible {
+            if !storageHas<C>(storageOf(studio.scene), entity) {
+                fin declared = reflect<C>.annotMeta<Inspectable>.title
+                fin title = if stringLength(declared) > 0 then declared else reflect<C>.declName
+                options.add(ComponentOption(reflect<C>.declName, title, reflect<C>.annotMeta<Inspectable>.icon,
+                    reflect<C>.annotMeta<Inspectable>.category, reflect<C>.annotMeta<Inspectable>.order))
+            }
+        }
+    }
+    for entry in studio.pluginComponents {
+        if externalComponentText(studio.scene, entity, entry.id) == "" {
+            options.add(ComponentOption(entry.id, entry.label, entry.icon, "Plugins"))
+        }
+    }
+    for index: Int in 1..<options.size {
+        fin option = options[index].clone()
+        var target = index
+        while target > 0 && componentComesBefore(option, options[target - 1]) {
+            options[target] = options[target - 1].clone()
+            target--
+        }
+        options[target] = option.clone()
+    }
+    return options
+}
+
+react func (anchor: Anchor!).addComponentOption(studio: Studio&, app: App&, option: ComponentOption&) {
+    Press("componentAdd", modifier: ::fillMaxWidth().height(28.0).rounded(5.0).ghost().padding(start: 8.0, end: 8.0),
+        text: option.id, spacing: 8.0, key: "add-${option.id}") {
+        ComponentIcon(studio.icons, option.icon, option.category, key: "icon")
+        Label(option.title, app, studioTheme.text, key: "title")
+    }
+}
+
 /** Rows of the active popup. */
 react func (anchor: Anchor!).popupRows(studio: Studio&, app: App&) {
     when studio.popup.kind {
         "addComponent" -> {
-            fin entity = selectedEntity(studio)
             Text("ADD COMPONENT", modifier: ::fillMaxWidth().height(26.0).padding(start: 10.0).caption(), key: "caption")
-            inline for C in reflect<*>.withAnnot<Inspectable> {
-                inline if reflect<C>.annotMeta<Inspectable>.visible {
-                    if studio.scene.isAlive(entity) && !storageHas<C>(storageOf(studio.scene), entity) {
-                        fin declared = reflect<C>.annotMeta<Inspectable>.title
-                        Press("componentAdd", modifier: ::fillMaxWidth().height(28.0).rounded(5.0).ghost().padding(start: 8.0, end: 8.0),
-                            text: reflect<C>.declName, spacing: 8.0, key: "add-${reflect<C>.declName}") {
-                            Icon(reflect<C>.annotMeta<Inspectable>.icon, studioTheme.accent, size: studioTheme.iconSize, key: "icon")
-                            Label(if stringLength(declared) > 0 then declared else reflect<C>.declName, app, studioTheme.text, key: "title")
-                            Spacer(key: "fill")
-                            Label(reflect<C>.annotMeta<Inspectable>.category, app, studioTheme.faint, size: 11.0, key: "category")
-                        }
-                    }
+            fin options = addComponentOptions(studio)
+            var category = ""
+            for option in options {
+                if option.category != category {
+                    category = option.category
+                    Text(category, modifier: ::fillMaxWidth().height(24.0).controlText(11.0, start: 8.0)
+                        .semibold().ink(componentCategoryColor(category)).textAlign(.Start), key: "category-${category}")
                 }
-            }
-            for entry in studio.pluginComponents {
-                if studio.scene.isAlive(entity) && externalComponentText(studio.scene, entity, entry.id) == "" {
-                    Press("componentAdd", modifier: ::fillMaxWidth().height(28.0).rounded(5.0).ghost().padding(start: 8.0), text: entry.id, spacing: 8.0, key: "add-${entry.id}") {
-                        Icon(entry.icon, studioTheme.accent, size: studioTheme.iconSize, key: "icon")
-                        Label(entry.label, app, studioTheme.text, key: "title")
-                    }
-                }
+                anchor.addComponentOption(studio, app, option)
             }
         }
         "addEntity" -> {
@@ -261,33 +301,21 @@ react func (anchor: Anchor!).popupRows(studio: Studio&, app: App&) {
     }
 }
 
-/** How tall a popup of [kind] is. */
-func popupHeight(studio: Studio!, kind: String): Double {
-    var rows = 0
-    when kind {
-        "addComponent" -> {
-            fin entity = studio.selected()
-            inline for C in reflect<*>.withAnnot<Inspectable> {
-                inline if reflect<C>.annotMeta<Inspectable>.visible {
-                    if studio.scene.isAlive(entity) && !storageHas<C>(ensureStorage(studio.scene), entity) then rows = rows + 1
-                }
-            }
-            for entry in studio.pluginComponents {
-                if studio.scene.isAlive(entity) && externalComponentText(studio.scene, entity, entry.id) == "" then rows += 1
-            }
-        }
-        "addEntity" -> { rows = studio.presets.size }
-        "viewportQuality" -> { return 128.0 }
-        else -> { }
+/** Measures the popup's fixed-height rows and headers before clipping it to the window. */
+func popupHeight(pass: Composition!, popup: Entity): Double {
+    fin padding = storageGetOrDefault<Padding>(store(pass), popup, .())
+    fin rows = pass.findChild(popup, "rows")
+    fin spacing = storageGetOrDefault<Layout>(store(pass), rows, .()).spacing
+    var height = padding.top + padding.bottom
+    for index: Int in 0..<pass.childCount(rows) {
+        fin row = pass.childAt(rows, index)
+        height += storageGetOrDefault<Size>(store(pass), row, .()).height
+        if index > 0 then height += spacing
     }
-    return 26.0 + (rows as Double) * 28.0 + 12.0
+    return height
 }
 
 inline fin pluginPanelPrefix = "plugin:"
-
-/** How soon and how near a second press must follow the first to make a double click. */
-inline fin doubleClickSeconds: Double = 0.5
-inline fin doubleClickSlop: Double = 5.0
 
 /** Where the last '/' in [path] is, or -1. */
 func lastSlash(path: String): Int {
@@ -466,6 +494,10 @@ func commitField(studio: Studio!) {
         }
     } else if focus.component == "AssetSearch" {
         studio.assetsFilter = focus.text
+    } else if focus.component == sourceFindField {
+        refreshSourceFind(studio, focus.text)
+    } else if focus.component == "ProjectName" {
+        if !focus.replace then setProjectName(studio, focus.text)
     } else if focus.component == "SkyTime" {
         if !focus.replace then setViewportSkyHour(studio, focus.text)
     } else if focus.component == "PhysicsRate" {
@@ -485,15 +517,42 @@ func commitField(studio: Studio!) {
     studio.changed()
 }
 
+/** Gives the active source tab the keyboard while keeping its last caret. */
+func focusDockPanel(studio: Studio!, panel: String, now: Double) {
+    fin path = panelDocument(panel, studio.entrySource)
+    studio.sourceClickAt = -1.0
+    if path != studio.sourceFind.path then sourceFindClose(studio, .())
+    if path == "" {
+        if studio.sourceFocused {
+            studio.sourceFocused = false
+            studio.changed()
+        }
+        return
+    }
+    commitField(studio)
+    studio.sourceFocused = studio.editDocument(path)
+    if studio.sourceFocused {
+        studio.revealCursor = true
+        studio.lastEdit = now
+    }
+    studio.changed()
+}
+
 /** Typing into a focused field: characters, Backspace, Enter, Escape. */
 func typeIntoField(studio: Studio!, app: App&, typed: String, injected: Int) {
-    if injected == KeyCode.Escape.value || app.keyPressed(.Escape) {
+    fin finding = studio.focus.component == sourceFindField
+    if pressedKey(app, injected, .Escape) {
+        if finding {
+            sourceFindClose(studio, .())
+            return
+        }
         studio.focus = FieldFocus()
         studio.changed()
         return
     }
-    if injected == KeyCode.Enter.value || app.keyPressed(.Enter) || injected == KeyCode.Tab.value || app.keyPressed(.Tab) {
-        commitField(studio)
+    if pressedKey(app, injected, .Enter) || pressedKey(app, injected, .Tab) {
+        if finding && pressedKey(app, injected, .Enter) then stepSourceFind(studio, if app.keyDown(.Shift) then -1 else 1)
+        else commitField(studio)
         return
     }
     if (injected == KeyCode.Backspace.value || app.keyPressed(.Backspace)) && stringLength(studio.focus.text) > 0 {
@@ -506,6 +565,7 @@ func typeIntoField(studio: Studio!, app: App&, typed: String, injected: Int) {
         studio.focus.replace = false
         studio.changed()
     }
+    if finding then refreshSourceFind(studio, studio.focus.text, reveal: true)
 }
 
 // ── Layout persistence ──────────────────────────────────────────────────
@@ -615,7 +675,9 @@ react func main() {
     var studio: Studio = .(root, editorOf(project, source))
     studio.entrySource = entrySource
     studio.editor.path = entrySource
-    studio.nameProject(root)
+    studio.nameProject(root, files.name)
+    studio.sceneGame = files.sceneGame
+    studio.gameCamera = files.gameCamera
 
     // Studio's own data: the theme, entity presets and the default scene.
     fin resourcesRoot = azsEnvironment("AZORA_STUDIO_RESOURCES")
@@ -664,10 +726,16 @@ react func main() {
 
     var world: World = .()
     var pass = Composition::of(world, "studio")
-    if !readDockLayout(pass.world, readText(project, layoutFile), pluginPanelPrefix, false) then dockDefaultLayout(pass.world)
+    if !readDockLayout(pass.world, readText(project, layoutFile), pluginPanelPrefix, false) then dockDefaultLayout(pass.world, bottomSpansLeft: true)
 
     var app = appInit(if askedScene == "" then "Azora Studio" else "Azora Studio · ${studio.scenePath}", 1520, 940)
     if !app.ok then return
+    fin group = mainDockGroup(pass.world)
+    fin tabs = dockChildren(pass.world, group)
+    fin active = storageGetOrDefault<DockTabs>(store(pass), group, .()).active
+    if active >= 0 && active < tabs.size {
+        focusDockPanel(studio, storageGetOrDefault<DockTab>(store(pass), tabs[active], .()).panel, app.timeNow())
+    }
     studio.installMenuBar()
     if azsEnvironment("AZORA_STUDIO_TRACE") != "" then print(menuBarOutline())
     app.setClearColor(studioTheme.ground.r, studioTheme.ground.g, studioTheme.ground.b)
@@ -782,7 +850,14 @@ react func main() {
         // ── Keys: ⌘ chords and hotkeys run commands.
         if input.command {
             fin name = pressedKeyName(app, injectedKey)
-            if name != "" {
+            if studio.focus.component == sourceFindField && name == "a" {
+                studio.focus.replace = true
+                studio.changed()
+            } else if studio.focus.component == sourceFindField && name == "v" {
+                fin pasted = app.clipboardText()
+                fin newline = indexOf(pasted, "\n")
+                typeIntoField(studio, app, if newline < 0 then pasted else substring(pasted, 0, newline), -1)
+            } else if name != "" {
                 fin command = commandForKey(name, input.shift)
                 if command != "" && !(studio.sourceFocused && (name == "a" || name == "c" || name == "x" || name == "v")) {
                     runCommand(studio, command, .())
@@ -801,9 +876,12 @@ react func main() {
                 fin command = commandForHotkey(name)
                 if command != "" then runCommand(studio, command, .())
             }
-        } else if injectedKey == KeyCode.Escape.value || app.keyPressed(.Escape) {
-            studio.sourceFocused = false
-            studio.changed()
+        } else if pressedKey(app, injectedKey, .Escape) {
+            if studio.sourceFind.path != "" then sourceFindClose(studio, .())
+            else {
+                studio.sourceFocused = false
+                studio.changed()
+            }
         }
 
         // Only the top floating panel at the pointer participates in hit tests.
@@ -869,10 +947,9 @@ react func main() {
         }
         if !consumed {
             consumed = dockPointer(studio.dock, pass, floatPaint, mainPaint, style, input.x, input.y, input.pressed, input.down)
-            // A tab press may show another file; typing waits for a click into one.
-            if consumed && input.pressed && studio.sourceFocused {
-                studio.sourceFocused = false
-                studio.changed()
+            if consumed && input.pressed {
+                fin panel = storageGetOrDefault<DockTab>(store(pass), studio.dock.pressedTab, .()).panel
+                focusDockPanel(studio, panel, app.timeNow())
             }
         }
         if tracing && input.pressed {
@@ -925,7 +1002,9 @@ react func main() {
             }
             if studio.focus.typing {
                 fin binding = storageGetOrDefault<FieldTarget>(store(pass), hitField, .())
-                if !hitField.isValid || binding.component != studio.focus.component || binding.field != studio.focus.field || binding.axis != studio.focus.axis {
+                fin command = storageGetOrDefault<Pressable>(store(pass), hitPress, .()).command
+                fin findNavigation = studio.focus.component == sourceFindField && (command == "sourceFindNext" || command == "sourceFindPrevious")
+                if !findNavigation && (!hitField.isValid || binding.component != studio.focus.component || binding.field != studio.focus.field || binding.axis != studio.focus.axis) {
                     commitField(studio)
                 }
             }
@@ -942,6 +1021,11 @@ react func main() {
                     }
                 } else if binding.component == "AssetSearch" {
                     studio.focus = FieldFocus(binding.component, binding.field, 0, true, false, studio.assetsFilter, input.x)
+                } else if binding.component == sourceFindField {
+                    focusSourceFind(studio, replace: false)
+                } else if binding.component == "ProjectName" {
+                    studio.focus = FieldFocus(binding.component, binding.field, 0, true, false, studio.projectName(), input.x,
+                        0.0, 0.0, "", false, true)
                 } else if binding.component == "SkyTime" {
                     // The physical sky keeps its hour in AetherSky: reading SkyEnvironment
                     // there read a component the entity does not have.
@@ -1018,6 +1102,10 @@ react func main() {
             studio.revealCursor = true
             studio.lastEdit = app.timeNow()
         }
+        if studio.sourceFind.path != "" {
+            if studio.sourceFind.path == studio.editor.path then refreshSourceFind(studio, studio.sourceFind.query)
+            else sourceFindClose(studio, .())
+        }
         studio.syncSource(sourceRow(studio.editor.source, studio.cursor) + 1,
             columnsBetween(studio.editor.source, lineStartOf(studio.editor.source, studio.cursor), studio.cursor) + 1
             lineCount(studio.editor.source))
@@ -1025,9 +1113,10 @@ react func main() {
         // ── Requests commands left for the window.
         if studio.resetLayout {
             studio.resetLayout = false
+            focusDockPanel(studio, "", app.timeNow())
             studio.dock = DockState()
             clearLayout(pass.world)
-            dockDefaultLayout(pass.world)
+            dockDefaultLayout(pass.world, bottomSpansLeft: true)
             fin inspector = dockFindPanel(pass.world, "InspectorPanel")
             fin group = dockParent(pass.world, inspector)
             for plugin in studio.plugins {
@@ -1047,10 +1136,11 @@ react func main() {
                 if pass.world.isAlive(group) then dockAddTab(pass.world, group, studio.showPanel, title: substring(path, lastSlash(path) + 1, stringLength(path)))
             } else {
                 // Keep brush settings beside the viewport that receives the stroke.
-                fin inspector = if studio.showPanel == "FoliagePanel" then dockFindPanel(pass.world,"ComponentsPanel") else Entity::invalid
+                fin inspector = if studio.showPanel == "FoliagePanel" then dockFindPanel(pass.world, "InspectorPanel") else Entity::invalid
                 fin group = if pass.world.isAlive(inspector) then dockParent(pass.world,inspector) else mainDockGroup(pass.world)
                 if pass.world.isAlive(group) then dockAddTab(pass.world,group,studio.showPanel)
             }
+            focusDockPanel(studio, studio.showPanel, app.timeNow())
             studio.showPanel = ""
             studio.dock.changed()
         }
@@ -1176,7 +1266,7 @@ react func main() {
                 var x = studio.popup.x
                 var y = studio.popup.y + 6.0
                 fin popupWidth: Double = if studio.popup.kind == "viewportQuality" then 144.0 else 280.0
-                fin wanted = popupHeight(studio, studio.popup.kind)
+                fin wanted = popupHeight(pass, popupNode)
                 fin h = if wanted > height - 16.0 then height - 16.0 else wanted
                 if x + popupWidth > width then x = width - popupWidth - 8.0
                 if y + h > height then y = height - h - 8.0

@@ -4,7 +4,7 @@ module project.materials.raceChevrons
 import engine.shaders.sceneUniforms
 import engine.material.surface
 
-// @Material {"albedo":[0.9,0.54,0.07],"textures":[]}
+// @Material {"albedo":[1.0,0.83,0.06],"textures":[]}
 
 @Vertex
 func materialVertex(id: @VertexIndex UInt, vertices: @ReadOnlyStorage(0) Float, u: @Uniform(1) U3): MaterialVertex =
@@ -12,16 +12,21 @@ func materialVertex(id: @VertexIndex UInt, vertices: @ReadOnlyStorage(0) Float, 
 
 @Fragment
 func materialFragment(input: MaterialVertex, u: @Uniform(1) U3): Float4 {
-    fin p = input.local.xy
-    fin direction: Float = if u.color.r < 0.7 then -1.0 else 1.0
-    fin repeated = p.x * direction * 3.35 + 1.5
-    fin index = floor(repeated)
-    fin x = fract(repeated) - 0.5
-    fin stroke = abs(x + abs(p.y) * 0.84 - 0.12)
-    fin shape = (1.0 - smoothstep(0.10, 0.14, stroke)) * (1.0 - smoothstep(0.32, 0.38, abs(p.y)))
-    fin inside = if repeated >= 0.0 && repeated < 3.0 && abs(input.local.z) > 0.48 then 1.0 else 0.0
-    // A brighter pulse moves through the three chevrons. The lower output keeps the signs readable between pulses.
-    fin chase = pow(0.5 + 0.5 * cos(u.extra.y * 6.5 - index * 2.05), 2.0)
-    fin sign = Float3(1.0, mix(0.57, 0.90, chase), mix(0.055, 0.23, chase)) * (0.62 + 0.38 * chase)
-    return Float4(mix(Float3(0.037, 0.05, 0.071), sign, shape * inside), 1.0)
+    fin direction: Float = if u.color.r < 0.5 then -1.0 else 1.0
+    fin cell = (input.local.x * direction + 1.0) * 2.5
+    fin x = fract(cell) - 0.5
+    fin y = abs(input.local.y - 0.5)
+    fin stroke = abs(x + y*0.93 - 0.182) - 0.141
+    fin border = abs(max(stroke, y-0.372))
+    fin aa = clamp(abs(dpdx(cell)) + abs(dpdy(cell)),0.004,0.065)
+    fin pulse = pow(saturate(0.5 + 0.5*cos(u.color.g*7.7 - floor(cell)*1.256637)), 3.0)
+    fin line = 1.0-smoothstep(0.025,0.036+aa,border)
+    fin hot = 1.0-smoothstep(0.009,0.021+aa*0.74,border)
+    fin halo = 1.0-smoothstep(0.038,0.121,border)
+    fin tint = mix(Float3(1.0,0.79,0.008),Float3(1.0,1.0,0.91),pulse*hot)
+    fin glow = mix(Float3(0.045,0.046,0.018),Float3(1.0,0.83,0.02),pulse*0.55)
+    fin rail = 1.0-smoothstep(0.0,0.025,abs(y-0.476))
+    fin alpha = max(max(line,0.81*halo),0.66*rail)*u.color.b
+    if alpha < 0.01 then discardFragment()
+    return Float4(mix(glow,tint,max(line,rail)),alpha)
 }

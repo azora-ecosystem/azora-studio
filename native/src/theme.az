@@ -45,6 +45,22 @@ pack Theme derives Clone {
     var purple: Rgba = .(0.690, 0.435, 0.659, 1.0)
     var cyan: Rgba = .(0.404, 0.725, 0.773, 1.0)
 
+    // Button gradients and component category accents.
+    var primaryButtonTop: Rgba = .(0.564, 0.083, 0.757, 1.0)
+    var primaryButtonBottom: Rgba = .(0.426, 0.061, 0.682, 1.0)
+    var primaryButtonHoverTop: Rgba = .(0.645, 0.137, 0.826, 1.0)
+    var primaryButtonHoverBottom: Rgba = .(0.500, 0.082, 0.750, 1.0)
+    var primaryButtonBorderTop: Rgba = .(0.794, 0.204, 0.945, 1.0)
+    var primaryButtonBorderBottom: Rgba = .(0.520, 0.120, 0.780, 1.0)
+    var primaryButtonInk: Rgba = .(0.968, 0.966, 0.983, 1.0)
+    var secondaryButtonTop: Rgba = .(0.1569, 0.1529, 0.1922, 1.0)
+    var secondaryButtonBottom: Rgba = .(0.1137, 0.1137, 0.1490, 1.0)
+    var secondaryButtonHoverTop: Rgba = .(0.1922, 0.1843, 0.2353, 1.0)
+    var secondaryButtonHoverBottom: Rgba = .(0.1490, 0.1490, 0.1882, 1.0)
+    var secondaryButtonBorderTop: Rgba = .(0.2314, 0.2314, 0.2824, 1.0)
+    var secondaryButtonBorderBottom: Rgba = .(0.1725, 0.1725, 0.2196, 1.0)
+    var componentRendering: Rgba = .(0.753, 0.518, 0.973, 1.0)
+
     // The source editor (AZLS roles)
     var codeBackground: Rgba = .(0.102, 0.102, 0.102, 1.0)
     var codeText: Rgba = .(0.851, 0.855, 0.855, 1.0)
@@ -178,6 +194,20 @@ func dockStyle(): DockStyle {
     return style
 }
 
+/** The palette color used for a component category in the picker and inspector. */
+func componentCategoryColor(category: String): Rgba = when category {
+    "Rendering" -> studioTheme.componentRendering
+    "Lighting" -> studioTheme.blue
+    "Water" -> studioTheme.cyan
+    "Terrain", "Landscape" -> studioTheme.green
+    "Gameplay", "Vehicles" -> studioTheme.orange
+    "Physics" -> studioTheme.yellow
+    "Weather", "Atmosphere" -> studioTheme.teal
+    "Roads", "Paths", "2D" -> studioTheme.pink
+    "Effects", "World", "Plugins" -> studioTheme.purple
+    else -> studioTheme.muted
+}
+
 // ── Tokens as modifier links ────────────────────────────────────────────
 //
 // A constructor tree names a role - `.raised()`, `.mutedText()` - never a
@@ -210,6 +240,14 @@ func Modifier&.selected(): Modifier = self.fill(studioTheme.selection).hoverFill
 /** The primary call to action. */
 func Modifier&.accent(): Modifier = self.fill(studioTheme.accent.withAlpha(0.85)).hoverFill(studioTheme.accent)
 
+func Modifier&.primaryButton(): Modifier = self.gradient(studioTheme.primaryButtonTop, studioTheme.primaryButtonBottom)
+    .hoverGradient(studioTheme.primaryButtonHoverTop, studioTheme.primaryButtonHoverBottom)
+    .gradientOutline(1.0, studioTheme.primaryButtonBorderTop, studioTheme.primaryButtonBorderBottom)
+
+func Modifier&.secondaryButton(): Modifier = self.gradient(studioTheme.secondaryButtonTop, studioTheme.secondaryButtonBottom)
+    .hoverGradient(studioTheme.secondaryButtonHoverTop, studioTheme.secondaryButtonHoverBottom)
+    .gradientOutline(1.0, studioTheme.secondaryButtonBorderTop, studioTheme.secondaryButtonBorderBottom)
+
 /** Running something: the pastel green. */
 func Modifier&.go(): Modifier = self.fill(studioTheme.green.withAlpha(0.22)).hoverFill(studioTheme.green.withAlpha(0.34))
 
@@ -218,6 +256,10 @@ func Modifier&.bodyText(): Modifier = self.ink(studioTheme.text)
 func Modifier&.mutedText(): Modifier = self.ink(studioTheme.muted)
 
 func Modifier&.faintText(): Modifier = self.ink(studioTheme.faint)
+
+/** Centers visible interface lettering with the adjacent icons. */
+func Modifier&.controlText(size: Double, start: Double = 0.0, end: Double = 0.0): Modifier =
+    self.fontSize(size).padding(start: start, end: end).centerTextInk()
 
 /** A section caption: small, semibold, muted and set flush left. */
 func Modifier&.caption(): Modifier = self.mutedText().fontSize(11.0).semibold().textAlign(.Start)

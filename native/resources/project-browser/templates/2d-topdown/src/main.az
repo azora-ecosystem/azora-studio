@@ -6,7 +6,6 @@ import engine.landscape.staticcollision
 import engine.math
 import engine.scene
 
-fin game: GameConfig = .("2D Topdown", useSceneCamera: true)
 inline fin followPlayer = false
 
 func arenaBlocked(world: World!, position: Vec3&, size: Vec3&, flat: Bool): Bool {

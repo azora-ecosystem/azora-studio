@@ -1,3 +1,30 @@
-import engine.game
+import engine.core::System
+import engine.ecs::{query, QueryOf}
+import engine.game::Game
+import engine.input::{KeyCode, MouseButton}
+import engine.platform::App
+import engine.scene::Camera3d
 
-fin game: GameConfig = .("3D Empty", useSceneCamera: true)
+@System(phase: .Update)
+func Game!.updateFlyCamera(cameras: @query [Camera3d!])
+scope while cameras.hasNext() {
+    let row = cameras.next()
+    if !row.1.active then continue
+    self.flyCamera(row.1)
+    return
+}
+
+/** WASD flies along the view. Hold the right mouse button to look around. */
+func Game!.flyCamera(camera: Camera3d!) {
+    let window: App! = self.window
+    fin x = window.mouseX()
+    fin y = window.mouseY()
+    fin looking = window.mouseDown(.Right)
+    if looking && camera.pointerLooking then self.camera.look(x - camera.pointerX, y - camera.pointerY)
+    camera.pointerX = x
+    camera.pointerY = y
+    camera.pointerLooking = looking
+    fin forward: Double = (if window.keyDown(.W) then 1.0 else 0.0) - (if window.keyDown(.S) then 1.0 else 0.0)
+    fin right: Double = (if window.keyDown(.D) then 1.0 else 0.0) - (if window.keyDown(.A) then 1.0 else 0.0)
+    if forward != 0.0 || right != 0.0 then self.camera.fly(forward, right, 0.0, self.time.deltaSecs, window.keyDown(.Shift))
+}

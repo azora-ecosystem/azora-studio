@@ -35,6 +35,8 @@ int64_t azs_buffer_clone(int64_t buffer);
 int32_t azs_buffer_close(int64_t buffer);
 int32_t azs_buffer_size(int64_t buffer);
 int32_t azs_buffer_byte(int64_t buffer, int32_t offset);
+/* Byte offset of the next literal match at or after start, or -1. */
+int32_t azs_buffer_find(int64_t buffer, int64_t needle, int32_t start);
 const char *azs_buffer_text(int64_t buffer);
 /* Metadata identity of a confined regular file, or 0 if missing. */
 int64_t azs_project_file_stamp(int64_t project, const char *relative);

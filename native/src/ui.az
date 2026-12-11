@@ -51,6 +51,14 @@ impl pack Divider {
     scope return Shape(modifier: ::width(1.0).height(height).hairline(), :key)
 }
 
+/** A component's icon and category color shared by the picker and inspector. */
+impl pack ComponentIcon {
+    react ctor (_: Anchor!).(atlas: IconAtlas&, name: String, category: String, key: String = ""): Entity {
+        fin glyph = if atlas.names.contains(name) then name else "component"
+        return Icon(glyph, componentCategoryColor(category), size: studioTheme.iconSize, :key)
+    }
+}
+
 /** Text sized to fit itself, so a row can place what follows it. */
 impl pack Label {
     react ctor (anchor: Anchor!).(
@@ -61,6 +69,7 @@ impl pack Label {
         bold: Bool = false
         mono: Bool = false
         key: String = ""
+        centerInk: Bool = false
     ): Entity {
         fin font = when {
             bold -> uiFontSemibold
@@ -74,7 +83,7 @@ impl pack Label {
             mono -> look.monospace()
             else -> take look
         }
-        return Text(text, modifier: styled, :key)
+        return Text(text, modifier: if centerInk then styled.centerTextInk() else styled, :key)
     }
 }
 

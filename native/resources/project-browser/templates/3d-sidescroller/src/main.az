@@ -6,8 +6,6 @@ import engine.landscape.staticcollision
 import engine.math
 import engine.scene
 
-fin game: GameConfig = .("3D Sidescroller", useSceneCamera: true)
-
 @Component
 pack Platformer {
     var start: Vec3

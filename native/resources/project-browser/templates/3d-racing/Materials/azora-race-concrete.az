@@ -1,0 +1,47 @@
+@Execution("GPU")
+module project.materials.raceConcrete
+
+import engine.shaders.sceneUniforms
+import engine.material.surface
+
+// @Material {"albedo":[0.162, 0.166, 0.196],"textures":[]}
+
+@Vertex
+func materialVertex(id: @VertexIndex UInt, vertices: @ReadOnlyStorage(0) Float, u: @Uniform(1) U3): MaterialVertex =
+    materialMesh(id, vertices, u)
+
+// Limit the contrast of subpixel joints as the floor recedes.
+func panelJoint(uv: Float2, width: Float): Float {
+    fin edge = abs(fract(uv + 0.5) - 0.5)
+    fin pixel = max(abs(dpdx(uv)) + abs(dpdy(uv)), Float2(0.0001))
+    fin line = (1.0 - smoothstep(max(Float2(width) - pixel * 0.52, Float2(0.0)),
+        Float2(width) + pixel * 0.52, edge)) * min(1.0 / pixel * (width * 2.0), Float2(1.0))
+    return max(line.x, line.y)
+}
+
+@Fragment
+func materialFragment(
+    input: MaterialVertex
+    u: @Uniform(1) U3
+    photons: @ReadOnlyStorage(2) Float
+    baked: @ReadOnlyStorage(3) Float
+    detailLight: @Constant(4) Float4
+    spots: @Constant(5) Float4
+    env: @Constant(6) Float4
+    detail: @Texture(30) DepthTexture2D
+    clouds: @Texture(31) Texture2D
+): Float4 {
+    fin context = materialContext(input, u, photons, baked, detailLight, env, detail, clouds)
+    fin n = abs(normalize(input.normal))
+    fin plane = if n.y > max(n.x, n.z) then input.world.xz else
+        (if n.z > n.x then input.world.xy else input.world.zy)
+    fin radial = input.world.xz - Float2(17.1, -3.7)
+    fin angle = atan2(-radial.y, -radial.x)
+    fin curvedWall = Float2(angle * length(radial), input.world.y)
+    fin uv = if n.y < 0.5 && length(radial) < 27.0 && input.world.x < 17.1 && input.world.z > -29.0
+        then curvedWall else plane
+    fin joint = panelJoint(uv * 0.88, 0.012)
+    fin base = pow(u.color.rgb, Float3(2.2)) * (1.0 - joint * 0.28)
+    fin contact = 0.73 + 0.27 * smoothstep(0.1, 0.72, input.world.y)
+    return materialColor(slab(context, base * contact, 0.85, 0.0, 0.0), input, context, u, spots)
+}

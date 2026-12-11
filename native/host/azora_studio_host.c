@@ -25,7 +25,13 @@
 extern char **environ;
 #endif
 
-enum { SLOTS = 128, MAX_SOURCE = 16 * 1024 * 1024, MAX_OUTPUT = 1024 * 1024 };
+enum {
+    SLOT_INDEX_BITS = 16,
+    SLOTS_PER_PAGE = 128,
+    MAX_SLOT_PAGES = (1 << SLOT_INDEX_BITS) / SLOTS_PER_PAGE,
+    MAX_SOURCE = 16 * 1024 * 1024,
+    MAX_OUTPUT = 1024 * 1024
+};
 enum Kind { FREE, PROJECT, BUFFER, PROCESS };
 typedef struct {
     enum Kind kind;
@@ -36,7 +42,9 @@ typedef struct {
     pid_t pid;
     int status, done, independent;
 } Slot;
-static Slot slots[SLOTS];
+/* Pages keep Slot pointers valid while a buffer edit allocates another handle. */
+static Slot *slot_pages[MAX_SLOT_PAGES];
+static unsigned slot_page_count;
 static char last_error[256];
 static unsigned temp_sequence;
 
@@ -50,29 +58,36 @@ static int system_fail(const char *message) {
 }
 static Slot *get(int64_t handle, enum Kind kind) {
     uint64_t id = (uint64_t)handle;
-    unsigned index = (unsigned)(id & 255u);
-    uint32_t generation = (uint32_t)(id >> 8);
-    if (handle <= 0 || (id >> 8) > UINT32_MAX || index >= SLOTS || slots[index].kind != kind ||
-        slots[index].generation != generation) {
+    unsigned index = (unsigned)(id & ((1u << SLOT_INDEX_BITS) - 1));
+    unsigned page = index / SLOTS_PER_PAGE;
+    uint64_t generation = id >> SLOT_INDEX_BITS;
+    Slot *slot = page < slot_page_count ? &slot_pages[page][index % SLOTS_PER_PAGE] : NULL;
+    if (handle <= 0 || !slot || slot->kind != kind || slot->generation != generation) {
         fail("invalid, stale or closed native handle");
         return NULL;
     }
-    return &slots[index];
+    return slot;
+}
+static int64_t claim_slot(Slot *slot, unsigned index, enum Kind kind) {
+    uint32_t generation = slot->generation + 1;
+    *slot = (Slot){ .kind = kind, .generation = generation, .fd = -1 };
+    return (int64_t)(((uint64_t)generation << SLOT_INDEX_BITS) | index);
 }
 static int64_t allocate(enum Kind kind) {
-    for (unsigned i = 0; i < SLOTS; ++i) {
-        if (slots[i].kind != FREE) continue;
-        uint32_t generation = slots[i].generation + 1;
-        /* Retire a slot when its generation would wrap; stale IDs stay stale. */
-        if (!generation) continue;
-        memset(&slots[i], 0, sizeof slots[i]);
-        slots[i].generation = generation;
-        slots[i].kind = kind;
-        slots[i].fd = -1;
-        return (int64_t)(((uint64_t)generation << 8) | i);
+    for (unsigned page = 0; page < slot_page_count; ++page) {
+        for (unsigned i = 0; i < SLOTS_PER_PAGE; ++i) {
+            Slot *slot = &slot_pages[page][i];
+            /* A slot whose generation would wrap is retired. */
+            if (slot->kind == FREE && slot->generation < UINT32_MAX)
+                return claim_slot(slot, page * SLOTS_PER_PAGE + i, kind);
+        }
     }
-    fail("native handle capacity exhausted");
-    return 0;
+    if (slot_page_count == MAX_SLOT_PAGES) return fail("native handle capacity exhausted");
+    Slot *page = calloc(SLOTS_PER_PAGE, sizeof *page);
+    if (!page) return fail("out of memory");
+    unsigned index = slot_page_count * SLOTS_PER_PAGE;
+    slot_pages[slot_page_count++] = page;
+    return claim_slot(page, index, kind);
 }
 static void release(Slot *slot) {
     if (slot->fd >= 0) close(slot->fd);
@@ -246,7 +261,9 @@ int64_t azs_peak_memory_bytes(void) {
 const char *azs_error(void) { return last_error; }
 int32_t azs_live_handles(void) {
     int count = 0;
-    for (int i = 0; i < SLOTS; ++i) if (slots[i].kind != FREE) ++count;
+    for (unsigned page = 0; page < slot_page_count; ++page)
+        for (unsigned i = 0; i < SLOTS_PER_PAGE; ++i)
+            if (slot_pages[page][i].kind != FREE) ++count;
     return count;
 }
 
@@ -360,6 +377,12 @@ int32_t azs_buffer_byte(int64_t handle, int32_t offset) {
     if (!slot) return -1;
     if (offset < 0 || (size_t)offset >= slot->size) return -1;
     return (unsigned char)slot->text[offset];
+}
+int32_t azs_buffer_find(int64_t handle, int64_t needle, int32_t start) {
+    Slot *source = get(handle, BUFFER), *pattern = get(needle, BUFFER);
+    if (!source || !pattern || !pattern->size || start < 0 || (size_t)start >= source->size) return -1;
+    const char *match = strstr(source->text + start, pattern->text);
+    return match ? (int32_t)(match - source->text) : -1;
 }
 const char *azs_buffer_text(int64_t handle) {
     Slot *slot = get(handle, BUFFER);
@@ -723,7 +746,11 @@ static int64_t start_process(const char *program, const char *directory, const c
         close(pipefd[0]);
         if (dup2(pipefd[1], STDOUT_FILENO) < 0 || dup2(pipefd[1], STDERR_FILENO) < 0) _exit(126);
         close(pipefd[1]);
-        for (int i = 0; i < SLOTS; ++i) if (slots[i].fd >= 0) close(slots[i].fd);
+        for (unsigned page = 0; page < slot_page_count; ++page)
+            for (unsigned i = 0; i < SLOTS_PER_PAGE; ++i) {
+                Slot *slot = &slot_pages[page][i];
+                if (slot->kind != FREE && slot->fd >= 0) close(slot->fd);
+            }
         if (directory && *directory && chdir(directory) < 0) _exit(126);
         char *args[10] = {(char *)program};
         size_t at = 1;

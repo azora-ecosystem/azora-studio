@@ -104,6 +104,19 @@ pack FieldFocus derives Clone {
     var replace: Bool = false
 }
 
+/** Timing and distance shared by asset and source-editor double clicks. */
+inline fin doubleClickSeconds: Double = 0.5
+inline fin doubleClickSlop: Double = 5.0
+
+pack SourceFind {
+    var path: String = ""
+    var query: String = ""
+    var source: Long = 0
+    var offsets: Array<Int> = []
+    var byteCount: Int = 0
+    var current: Int = -1
+}
+
 pack FoliageBrush {
     var mode: Int = 0
     var radius: Double = 18.0
@@ -375,6 +388,8 @@ pack Studio {
     var statusKind: Int = 0
     var console: Long = 0
     var projectLabel: Long = 0
+    var sceneGame: Bool = false
+    var gameCamera: GameCameraPreference = .ProjectDefault
     var problems: Array<Diagnostic> = []
     var problemText: Array<Long> = []
     var problemsStale: Bool = false
@@ -389,6 +404,10 @@ pack Studio {
     var requestedTool: String = ""
 
     var sourceFocused: Bool = false
+    var sourceFind: SourceFind = .()
+    var sourceClickAt: Double = -1.0
+    var sourceClickX: Double = 0.0
+    var sourceClickY: Double = 0.0
     var cursor: Int = 0
     /** The selection's fixed end; -1 when nothing is selected. */
     var anchor: Int = -1
@@ -626,6 +645,7 @@ impl Studio {
         moveBuffers(next.future, self.editor.future)
         self.editor.dirty = next.dirty
         self.editor.typingEnd = next.typingEnd
+        self.sourceClickAt = -1.0
         fin size = azsBufferSize(next.source)
         self.cursor = if next.cursor > size then size else next.cursor
         self.anchor = if next.anchor > size then -1 else next.anchor
@@ -750,8 +770,16 @@ impl Studio {
         self.changed()
     }
 
-    /** Names the project after the last component of [root]. */
-    func !.nameProject(root: String) {
+    /** Uses the manifest name, falling back to the last component of [root]. */
+    func !.nameProject(root: String, name: String = "") {
+        if name != "" {
+            fin label = azsBufferNew(name)
+            if label == 0 then return
+            if self.projectLabel != 0 then azsBufferClose(self.projectLabel)
+            self.projectLabel = label
+            self.changed()
+            return
+        }
         fin path = azsBufferNew(root)
         if path == 0 then return
         var end = azsBufferSize(path)

@@ -6,6 +6,7 @@ import engine.platform
 import engine.gpu.draw
 import engine.input
 import engine.gizmos
+import engine.math
 import engine.ui.node
 import engine.ui.compose
 import engine.ui.docking
@@ -14,6 +15,7 @@ import studio.editor
 import studio.theme
 import studio.state
 import studio.ui
+import studio.fields
 import studio.panels
 import studio.problems
 
@@ -41,7 +43,7 @@ func isWordStart(value: Int): Bool = (value >= 65 && value <= 90) ||
     (value >= 97 && value <= 122) || value == 95 || value >= 192
 
 func isWordPart(value: Int): Bool = isWordStart(value) ||
-    isDigitByte(value) || isContinuation(value)
+    isDigitByte(value) || isContinuation(value) || value == 36
 
 /** The visual column [offset] reaches, starting from [start] at column 0. */
 func columnsBetween(source: Long, start: Int, offset: Int): Int {
@@ -68,7 +70,7 @@ func lineEndOf(source: Long, offset: Int): Int {
 }
 
 /** The byte offset on the line starting at [start] closest to visual [column]. */
-func offsetAtColumn(source: Long, start: Int, column: Int): Int {
+func offsetAtColumn(source: Long, start: Int, column: Int, nearest: Bool = true): Int {
     fin end: Int = lineEndOf(source, start)
     var offset: Int = start
     var current: Int = 0
@@ -78,7 +80,7 @@ func offsetAtColumn(source: Long, start: Int, column: Int): Int {
         while next < end && isContinuation(azsBufferByte(source, next)) then next = next + 1
         fin width = if value == 9 then 4 - current % 4 else 1
         if current + width > column {
-            return if column - current >= (width + 1) / 2 then next else offset
+            return if nearest && column - current >= (width + 1) / 2 then next else offset
         }
         current += width
         offset = next
@@ -114,21 +116,32 @@ func offsetAt(source: Long, row: Int, column: Int): Int {
     return offset
 }
 
-func isKeyword(word: String): Bool =
-    word == "func" || word == "fin" || word == "var" || word == "let" || word == "import" ||
-    word == "module" || word == "pack" || word == "impl" || word == "spec" || word == "enum" ||
-    word == "if" || word == "then" || word == "else" || word == "while" || word == "for" ||
-    word == "in" || word == "loop" || word == "return" || word == "break" || word == "continue" ||
-    word == "when" || word == "react" || word == "ctor" || word == "dtor" || word == "bridge" ||
-    word == "using" || word == "take" || word == "lend" || word == "alloc" || word == "purge" ||
-    word == "defer" || word == "derives" || word == "where" || word == "inline" || word == "is" ||
-    word == "async" || word == "await" || word == "true" || word == "false" || word == "null" ||
-    word == "self" || word == "Self" || word == "assert" || word == "panic" || word == "as"
+/** Reserved words from the Azora lexer, plus the editor's styling for self and Self. */
+func isKeyword(word: String): Bool = when word {
+    "annot", "assoc", "bind", "binds", "ctor", "dtor", "enum", "error", "fin", "func",
+    "graph", "impl", "import", "let", "macro", "module", "oper", "pack", "prop", "scope",
+    "spec", "test", "typealias", "union", "val", "var", "variant" -> true
+    "as", "assert", "await", "break", "by", "catch", "continue", "defer", "delay", "derives",
+    "else", "for", "if", "in", "includes", "is", "loop", "panic", "requires", "rescue",
+    "return", "seal", "then", "throw", "trace", "try", "using", "when", "where", "while", "with", "without" -> true
+    "async", "bridge", "confined", "deepinline", "derive", "direct", "escaping", "exposed",
+    "factory", "inline", "lazy", "noinline", "out", "protected", "react", "scoped", "solo", "threadlocal" -> true
+    "alloc", "inject", "lend", "preserve", "purge", "take", "unsafe", "effect", "remember", "retain" -> true
+    "__float", "__int", "__uint", "false", "null", "true", "self", "Self" -> true
+    else -> false
+}
+
+/** Some reserved tokens can also name members or module path segments. */
+func keywordCanNameMember(word: String): Bool = when word {
+    "alloc", "async", "error", "macro", "preserve", "prop", "purge", "remember", "retain", "take", "test", "then", "union" -> true
+    else -> false
+}
 
 /** Draws one source line with token colours, from byte [start] to [end]. */
 func drawSourceLine(app: App!, source: Long, start: Int, end: Int, x: Double, y: Double, advance: Double) {
     var offset = start
     var column = 0
+    var member = false
     while offset < end {
         fin value = azsBufferByte(source, offset)
         var stop = offset + 1
@@ -158,7 +171,8 @@ func drawSourceLine(app: App!, source: Long, start: Int, end: Int, x: Double, y:
             kind = 0
             fin word = azsBufferSlice(source, offset, stop)
             if word != 0 {
-                if isKeyword(azsBufferText(word)) { kind = 1 }
+                fin text = azsBufferText(word)
+                if isKeyword(text) && !(member && keywordCanNameMember(text)) { kind = 1 }
                 else if value >= 65 && value <= 90 { kind = 2 }
                 else if stop < end && azsBufferByte(source, stop) == 40 { kind = 7 }
                 azsBufferClose(word)
@@ -179,6 +193,9 @@ func drawSourceLine(app: App!, source: Long, start: Int, end: Int, x: Double, y:
                 )
                 azsBufferClose(run)
             }
+        }
+        if kind >= 0 {
+            member = value == 46 || (value == 58 && offset > start && azsBufferByte(source, offset - 1) == 58)
         }
         column += columnsBetween(source, offset, stop)
         offset = stop
@@ -219,7 +236,7 @@ func drawProblems(app: App!, source: Long, problems: Array<Diagnostic>&, stale: 
     }
 }
 
-func drawSource(app: App!, source: Long, cursor: Int, focused: Bool, rect: Rect&, scroll: Int, caretVisible: Bool, problems: Array<Diagnostic>&, stale: Bool, selectionStart: Int, selectionEnd: Int) {
+func drawSource(app: App!, source: Long, cursor: Int, focused: Bool, rect: Rect&, scroll: Int, caretVisible: Bool, problems: Array<Diagnostic>&, stale: Bool, selectionStart: Int, selectionEnd: Int, find: SourceFind&) {
     fin advance = app.uiTextWidthFont("0", sourceFontSize, uiFontMonospace)
     fin textHeight = app.uiTextHeight(sourceFontSize)
     fin cursorRow = sourceRow(source, cursor)
@@ -232,12 +249,23 @@ func drawSource(app: App!, source: Long, cursor: Int, focused: Bool, rect: Rect&
     var row = 0
     var y: Double = rect.y + sourceTop
     var offset = 0
+    var matchIndex = 0
     while offset <= size && y < rect.y + rect.height {
         if offset == size || azsBufferByte(source, offset) == 10 {
             if row >= scroll {
                 fin current = row == cursorRow
                 if current && focused && selectionStart == selectionEnd {
                     app.uiRect(rect.x + sourceGutter + 1.0, y, rect.width - sourceGutter - 1.0, sourceLineHeight, studioTheme.codeLine.r, studioTheme.codeLine.g, studioTheme.codeLine.b, studioTheme.codeLine.a)
+                }
+                while matchIndex < find.offsets.size && find.offsets[matchIndex] < start then matchIndex++
+                while matchIndex < find.offsets.size && find.offsets[matchIndex] < offset {
+                    fin from = find.offsets[matchIndex]
+                    fin column = columnsBetween(source, start, from)
+                    fin left = textX + (column as Double) * advance
+                    fin width = ((columnsBetween(source, start, from + find.byteCount) - column) as Double) * advance
+                    fin tint = studioTheme.warning
+                    app.uiRect(left, y, width, sourceLineHeight, tint.r, tint.g, tint.b, if matchIndex == find.current then 0.44 else 0.20)
+                    matchIndex++
                 }
                 // The selected part of this line, plus its line break when the
                 // selection continues past it.
@@ -269,7 +297,7 @@ func drawSource(app: App!, source: Long, cursor: Int, focused: Bool, rect: Rect&
 }
 
 /** The byte offset a click at ([x], [y]) lands on. */
-func sourceOffsetAt(app: App&, source: Long, x: Double, y: Double, rect: Rect&, scroll: Int): Int {
+func sourceOffsetAt(app: App&, source: Long, x: Double, y: Double, rect: Rect&, scroll: Int, nearest: Bool = true): Int {
     fin advance = app.uiTextWidthFont("0", sourceFontSize, uiFontMonospace)
     var wanted = ((y - rect.y - sourceTop) / sourceLineHeight) as Int
     if wanted < 0 then wanted = 0
@@ -281,9 +309,9 @@ func sourceOffsetAt(app: App&, source: Long, x: Double, y: Double, rect: Rect&, 
         if azsBufferByte(source, start) == 10 then row = row + 1
         start++
     }
-    var column = ((x - rect.x - sourceGutter - 10.0) / advance + 0.5) as Int
+    var column = ((x - rect.x - sourceGutter - 10.0) / advance + (if nearest then 0.5 else 0.0)) as Int
     if column < 0 then column = 0
-    return offsetAtColumn(source, start, column)
+    return offsetAtColumn(source, start, column, nearest)
 }
 
 // ── Console ─────────────────────────────────────────────────────────────
@@ -374,19 +402,19 @@ func clipboardKeys(app: App&, view: Studio!, injected: Int): Bool {
     if (pressedKey(app, injected, .C) || pressedKey(app, injected, .X)) && view.hasSelection() {
         fin start = view.selectionStart()
         fin copied = azsBufferSlice(view.editor.source, start, view.selectionEnd())
-        if copied != 0 {
-            app.setClipboardText(azsBufferText(copied))
-            azsBufferClose(copied)
-        }
+        if copied == 0 then return false
+        app.setClipboardText(azsBufferText(copied))
+        azsBufferClose(copied)
         return if pressedKey(app, injected, .X) then deleteSelection(view) else false
     }
     if pressedKey(app, injected, .V) {
         fin pasted = app.clipboardText()
         if pasted == "" then return false
-        deleteSelection(view)
-        fin inserted = view.editor.splice(view.cursor, 0, pasted)
+        fin start = view.selectionStart()
+        fin inserted = view.editor.splice(start, view.selectionEnd() - start, pasted)
         if inserted < 0 then return false
-        view.cursor += inserted
+        view.cursor = start + inserted
+        view.anchor = -1
         return true
     }
     return false
@@ -394,24 +422,32 @@ func clipboardKeys(app: App&, view: Studio!, injected: Int): Bool {
 
 func editKeys(app: App&, view: Studio!, typed: String, injected: Int, meta: Bool): Bool {
     if !view.sourceFocused then return false
+    fin left = pressedKey(app, injected, .Left)
+    fin right = pressedKey(app, injected, .Right)
+    fin extending = app.keyDown(.Shift)
+    if meta && (left || right) {
+        if extending && view.anchor < 0 then view.anchor = view.cursor
+        if !extending then view.anchor = -1
+        view.cursor = if left then lineStartOf(view.editor.source, view.cursor) else lineEndOf(view.editor.source, view.cursor)
+        return false
+    }
     if meta then return clipboardKeys(app, view, injected)
     if app.keyDown(.Control) then return false
     var changed = false
     fin source = view.editor.source
     // Movement extends the selection while Shift is held and drops it otherwise.
-    fin extending = app.keyDown(.Shift)
-    fin moving = pressedKey(app, injected, .Left) || pressedKey(app, injected, .Right) ||
+    fin moving = left || right ||
         pressedKey(app, injected, .Up) || pressedKey(app, injected, .Down) ||
         pressedKey(app, injected, .Home) || pressedKey(app, injected, .End)
     if moving {
         if extending && view.anchor < 0 then view.anchor = view.cursor
         if !extending then view.anchor = -1
     }
-    if pressedKey(app, injected, .Left) && view.cursor > 0 {
+    if left && view.cursor > 0 {
         view.cursor--
         while view.cursor > 0 && isContinuation(azsBufferByte(view.editor.source, view.cursor)) then view.cursor = view.cursor - 1
     }
-    if pressedKey(app, injected, .Right) && view.cursor < azsBufferSize(view.editor.source) {
+    if right && view.cursor < azsBufferSize(view.editor.source) {
         view.cursor++
         while view.cursor < azsBufferSize(view.editor.source) && isContinuation(azsBufferByte(view.editor.source, view.cursor)) { view.cursor = view.cursor + 1 }
     }
@@ -438,7 +474,6 @@ func editKeys(app: App&, view: Studio!, typed: String, injected: Int, meta: Bool
     if (typed != "" || pressedKey(app, injected, .Enter) || pressedKey(app, injected, .Tab)) && view.hasSelection() {
         if deleteSelection(view) then changed = true
     }
-    if !moving && view.anchor == view.cursor then view.anchor = -1
     if pressedKey(app, injected, .Backspace) && view.cursor > 0 {
         var start = view.cursor - 1
         while start > 0 && isContinuation(azsBufferByte(view.editor.source, start)) then start = start - 1
@@ -482,6 +517,100 @@ func editKeys(app: App&, view: Studio!, typed: String, injected: Int, meta: Bool
 }
 
 
+// ── Find in the current document ──────────────────────────────────────
+
+inline fin sourceFindField: String = "SourceFind"
+
+func revealSourceMatch(studio: Studio!) {
+    if studio.sourceFind.current < 0 then return
+    studio.cursor = studio.sourceFind.offsets[studio.sourceFind.current]
+    studio.anchor = -1
+    studio.revealCursor = true
+}
+
+/** Rebuilds the match offsets when the query or the editor buffer changes. */
+func refreshSourceFind(studio: Studio!, query: String, reveal: Bool = false) {
+    fin source = studio.editor.source
+    if studio.sourceFind.path != studio.editor.path then return
+    if studio.sourceFind.source == source && studio.sourceFind.query == query then return
+    studio.sourceFind.query = query
+    studio.sourceFind.source = source
+    studio.sourceFind.offsets.clear()
+    studio.sourceFind.byteCount = 0
+    studio.sourceFind.current = -1
+    if query != "" {
+        fin needle = azsBufferNew(query)
+        if needle != 0 {
+            defer { azsBufferClose(needle) }
+            fin length = azsBufferSize(needle)
+            fin selection = studio.selectionStart()
+            studio.sourceFind.byteCount = length
+            var match = azsBufferFind(source, needle, 0)
+            while match >= 0 {
+                if studio.sourceFind.current < 0 && match >= selection then studio.sourceFind.current = studio.sourceFind.offsets.size
+                studio.sourceFind.offsets.add(match)
+                match = azsBufferFind(source, needle, match + length)
+            }
+            if studio.sourceFind.current < 0 && studio.sourceFind.offsets.size > 0 then studio.sourceFind.current = 0
+        }
+    }
+    if reveal then revealSourceMatch(studio)
+    studio.changed()
+}
+
+func focusSourceFind(studio: Studio!, replace: Bool) {
+    studio.focus = FieldFocus(sourceFindField, "query", typing: true, text: studio.sourceFind.query, numeric: false, :replace)
+    studio.sourceFocused = true
+    studio.changed()
+}
+
+@Command(title: "Find…", menu: "Edit", group: 2, order: 0, key: "f")
+func sourceFindShow(studio: Studio!, call: Invocation&) {
+    if !studio.sourceFocused then return
+    var query = studio.sourceFind.query
+    fin start = studio.selectionStart()
+    fin end = studio.selectionEnd()
+    if start < end && end <= lineEndOf(studio.editor.source, start) {
+        fin selection = azsBufferSlice(studio.editor.source, start, end)
+        if selection != 0 {
+            fin selected = "${azsBufferText(selection)} "
+            query = substring(selected, 0, stringLength(selected) - 1)
+            azsBufferClose(selection)
+        }
+    }
+    studio.sourceFind.path = studio.editor.path
+    studio.sourceFind.source = 0
+    refreshSourceFind(studio, query, reveal: true)
+    focusSourceFind(studio, replace: true)
+}
+
+func stepSourceFind(studio: Studio!, direction: Int) {
+    if studio.sourceFind.path != studio.editor.path then return
+    refreshSourceFind(studio, studio.sourceFind.query)
+    fin count = studio.sourceFind.offsets.size
+    if count == 0 then return
+    studio.sourceFind.current = (studio.sourceFind.current + direction + count) % count
+    revealSourceMatch(studio)
+    studio.changed()
+}
+
+@Command(title: "Find Next", menu: "Edit", group: 2, order: 1, key: "g")
+func sourceFindNext(studio: Studio!, call: Invocation&) { stepSourceFind(studio, 1) }
+
+@Command(title: "Find Previous", menu: "Edit", group: 2, order: 2, key: "g", shift: true)
+func sourceFindPrevious(studio: Studio!, call: Invocation&) { stepSourceFind(studio, -1) }
+
+@Command
+func sourceFindClose(studio: Studio!, call: Invocation&) {
+    if studio.sourceFind.path == "" then return
+    studio.sourceFind.path = ""
+    studio.sourceFind.source = 0
+    studio.sourceFind.offsets.clear()
+    studio.sourceFind.current = -1
+    if studio.focus.component == sourceFindField then studio.focus = FieldFocus()
+    studio.changed()
+}
+
 // ── Panels ──────────────────────────────────────────────────────────────
 
 /** A text tab: [path]'s place in the project over the surface [panel] draws [path] into. */
@@ -494,6 +623,20 @@ impl pack SourceTab {
                 Spacer(key: "fill")
                 if path == studio.editor.path then Label("Ln ${studio.line}, Col ${studio.column}", app, studioTheme.faint, key: "position")
                 Label(if endsWith(path, ".az") then "Azora · UTF-8" else "UTF-8", app, studioTheme.faint, key: "encoding")
+            }
+            if studio.sourceFind.path == path {
+                PanelBar(key: "find") {
+                    Icon("search", studioTheme.muted, size: studioTheme.iconSmall, key: "search")
+                    TextField(sourceFindField, "query", studio.sourceFind.query, studio.focus, placeholder: "Find in file…", key: "query")
+                    fin count = studio.sourceFind.offsets.size
+                    if studio.sourceFind.query != "" {
+                        Label(if count == 0 then "No matches" else "${studio.sourceFind.current + 1} of ${count}",
+                            app, studioTheme.muted, size: 12.0, key: "matches")
+                    }
+                    BarButton("sourceFindPrevious", app, icon: "chevron-left", key: "previous")
+                    BarButton("sourceFindNext", app, icon: "chevron-right", key: "next")
+                    BarButton("sourceFindClose", app, icon: "x", key: "close")
+                }
             }
             Surface(panel, studioTheme.codeBackground)
         }
@@ -518,29 +661,48 @@ func drawDocument(app: App!, studio: Studio!, rect: ViewRect&, path: String) {
         fin caretVisible = idle < 0.6 || ((idle * 1.6) as Int) % 2 == 0
         // Problems come from checking the entry source.
         fin none: Array<Diagnostic> = []
-        drawSource(app, studio.editor.source, studio.cursor, studio.sourceFocused, area, studio.sourceScroll, caretVisible,
-            if path == studio.entrySource then studio.problems else none, studio.problemsStale, studio.selectionStart(), studio.selectionEnd())
+        drawSource(app, studio.editor.source, studio.cursor, studio.sourceFocused && studio.focus.component != sourceFindField,
+            area, studio.sourceScroll, caretVisible, if path == studio.entrySource then studio.problems else none,
+            studio.problemsStale, studio.selectionStart(), studio.selectionEnd(), studio.sourceFind)
     } else {
         fin at = studio.parkedFile(path)
         if at >= 0 {
             fin file = studio.documents[at].clone()
             fin none: Array<Diagnostic> = []
-            drawSource(app, file.source, file.cursor, false, area, file.scroll, false, none, false, file.cursor, file.cursor)
+            fin find: SourceFind = .()
+            drawSource(app, file.source, file.cursor, false, area, file.scroll, false, none, false, file.cursor, file.cursor, find)
         }
     }
     app.clearScissor()
 }
 
-/** The pointer over open file [path]'s surface: a press there makes it the edited file and places the caret. */
+/** Selects the identifier or number under the pointer, using byte offsets in the source. */
+func selectSourceWord(studio: Studio!, at: Int): Bool {
+    fin source = studio.editor.source
+    if !isWordPart(azsBufferByte(source, at)) then return false
+    var start = at
+    var end = at + 1
+    while start > 0 && isWordPart(azsBufferByte(source, start - 1)) then start--
+    while isWordPart(azsBufferByte(source, end)) then end++
+    studio.anchor = start
+    studio.cursor = end
+    return true
+}
+
+func nearSourceClick(studio: Studio&, input: FrameInput&): Bool =
+    absValue(input.x - studio.sourceClickX) < doubleClickSlop && absValue(input.y - studio.sourceClickY) < doubleClickSlop
+
+/** A press focuses [path]. Dragging selects text; double-click selects a word. */
 func documentPointer(app: App&, studio: Studio!, rect: ViewRect&, input: FrameInput&, path: String): Bool {
     fin area: Rect = .(rect.x, rect.y, rect.width, rect.height)
-    if studio.viewDrag == 4 {
-        if !input.down {
-            studio.viewDrag = 0
-            return true
-        }
+    if studio.viewDrag == 4 && !input.pressed {
+        if !nearSourceClick(studio, input) then studio.sourceClickAt = -1.0
         studio.cursor = sourceOffsetAt(app, studio.editor.source, input.x, input.y, area, studio.sourceScroll)
         studio.lastEdit = app.timeNow()
+        if !input.down {
+            studio.viewDrag = 0
+            if studio.anchor == studio.cursor then studio.anchor = -1
+        }
         return true
     }
     if !rect.contains(input.x, input.y) then return false
@@ -558,15 +720,32 @@ func documentPointer(app: App&, studio: Studio!, rect: ViewRect&, input: FrameIn
     }
     if !input.pressed then return false
     if !studio.editDocument(path) then return false
+    studio.viewDrag = 0
     studio.sourceFocused = true
     studio.focus = FieldFocus()
-    fin clicked = sourceOffsetAt(app, studio.editor.source, input.x, input.y, area, studio.sourceScroll)
-    if input.shift {
-        if studio.anchor < 0 then studio.anchor = studio.cursor
-    } else studio.anchor = clicked
-    studio.cursor = clicked
-    studio.viewDrag = 4
-    studio.lastEdit = app.timeNow()
+    fin source = studio.editor.source
+    fin now = app.timeNow()
+    fin clicked = sourceOffsetAt(app, source, input.x, input.y, area, studio.sourceScroll)
+    if input.x < rect.x + sourceGutter {
+        studio.sourceClickAt = -1.0
+        studio.anchor = lineStartOf(source, clicked)
+        fin end = lineEndOf(source, clicked)
+        studio.cursor = if end < azsBufferSize(source) then end + 1 else end
+    } else {
+        fin twice = !input.shift && studio.sourceClickAt >= 0.0 &&
+            now - studio.sourceClickAt < doubleClickSeconds && nearSourceClick(studio, input)
+        studio.sourceClickAt = if twice || input.shift then -1.0 else now
+        studio.sourceClickX = input.x
+        studio.sourceClickY = input.y
+        if !twice || !selectSourceWord(studio, sourceOffsetAt(app, source, input.x, input.y, area, studio.sourceScroll, nearest: false)) {
+            if input.shift {
+                if studio.anchor < 0 then studio.anchor = studio.cursor
+            } else studio.anchor = clicked
+            studio.cursor = clicked
+            studio.viewDrag = 4
+        }
+    }
+    studio.lastEdit = now
     studio.changed()
     return true
 }

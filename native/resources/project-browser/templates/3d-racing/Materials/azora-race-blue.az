@@ -4,7 +4,7 @@ module project.materials.raceBlue
 import engine.shaders.sceneUniforms
 import engine.material.surface
 
-// @Material {"albedo":[0.028,0.148,0.65],"textures":[]}
+// @Material {"albedo":[0.001, 0.139, 0.961],"textures":[]}
 
 @Vertex
 func materialVertex(id: @VertexIndex UInt, vertices: @ReadOnlyStorage(0) Float, u: @Uniform(1) U3): MaterialVertex =
@@ -23,6 +23,11 @@ func materialFragment(
     clouds: @Texture(31) Texture2D
 ): Float4 {
     fin context = materialContext(input, u, photons, baked, detailLight, env, detail, clouds)
-    fin surface1 = slab(context, Float3(0.028, 0.148, 0.65), 0.22, 0.18, 0.0)
-    return materialColor(surface1, input, context, u, spots)
+    // Use the authored paint colour for the entire shell.
+    fin paint = pow(u.color.rgb, Float3(2.2))
+    fin rim = pow(1.0 - context.nv, 3.0) * 0.055
+    var surface = slab(context, paint, 0.415, 0.32, 0.02)
+    surface.light *= 0.58 + 0.42 * smoothstep(-0.41, 0.26, input.local.y)
+    surface.light += rim * Float3(0.58, 0.74, 1.0)
+    return materialColor(surface, input, context, u, spots)
 }

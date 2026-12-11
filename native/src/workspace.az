@@ -220,7 +220,7 @@ impl pack ListItem {
 
 impl pack SceneHierarchy {
     react ctor (anchor: Anchor!).(selected: Int): Entity
-    scope return Column(modifier: ::fillMaxWidth().height(170.0).card(), key: "hierarchy") {
+    scope return Column(modifier: ::fillMaxWidth().height(170.0).rounded(studioTheme.radius).surface(), key: "hierarchy") {
         PanelHeader("HIERARCHY", "3 entities")
         Column(modifier: ::fillMaxWidth().weight(1.0).padding(start: 6.0, end: 6.0), spacing: 2.0, key: "entities") {
             for id in 0..<3 {
@@ -234,7 +234,7 @@ impl pack SceneHierarchy {
 
 impl pack ProjectBrowser {
     react ctor (anchor: Anchor!).(tab: Int, project: String): Entity
-    scope return Column(modifier: ::fillMaxWidth().weight(1.0).card(), key: "assets") {
+    scope return Column(modifier: ::fillMaxWidth().weight(1.0).rounded(studioTheme.radius).surface(), key: "assets") {
         PanelHeader("PROJECT", project)
         Column(modifier: ::fillMaxWidth().weight(1.0).padding(start: 6.0, end: 6.0), spacing: 2.0, key: "files") {
             ListItem("src / main.az", 13, tab == 1, 0.820, 0.306, 0.918, round: 2.0, key: "main")
@@ -251,7 +251,7 @@ impl pack ProjectBrowser {
 /** A tab on the centre dock. */
 impl pack DockTab {
     react ctor (anchor: Anchor!).(label: String, action: Int, active: Bool, key: String): Entity {
-        fin base = ::width(128.0).height(30.0).rounded(7.0)
+        fin base = Modifier::width(128.0).height(30.0).rounded(7.0)
         fin look = if active then base.raised() else base.ghost()
         return Button(modifier: look, :action, :key) {
             Text(label, modifier: if active then ::fontSize(13.0) else ::fontSize(13.0).mutedText())
@@ -280,7 +280,7 @@ impl pack CenterDock {
         fin detail = if view.tab == 0 {
             if scene.playing then if scene.paused then "Preview paused" else "Preview playing" else "2D scene · ECS world"
         } else { "Azora · UTF-8 · ${view.lineCount} lines" }
-        return Column(modifier: ::weight(1.0).fillMaxHeight().card().padding(start: 6.0, end: 6.0, bottom: 6.0), key: "center") {
+        return Column(modifier: ::weight(1.0).fillMaxHeight().rounded(studioTheme.radius).surface().padding(start: 6.0, end: 6.0, bottom: 6.0), key: "center") {
             Row(modifier: ::fillMaxWidth().height(42.0).padding(start: 2.0, end: 8.0), spacing: 4.0, verticalAlignment: .Center, key: "tabs") {
                 DockTab("Scene", 12, view.tab == 0, "scene-tab")
                 DockTab(if view.sourceDirty then "main.az  ●" else "main.az", 13, view.tab == 1, "source-tab")
@@ -307,7 +307,7 @@ impl pack PropertyInspector {
     react ctor (anchor: Anchor!).(scene: StudioScene&): Entity {
         fin value = scene.selectedTransform()
         fin kind = scene.selected
-        return Column(modifier: ::width(292.0).fillMaxHeight().card(), key: "inspector") {
+        return Column(modifier: ::width(292.0).fillMaxHeight().rounded(studioTheme.radius).surface(), key: "inspector") {
             PanelHeader("INSPECTOR")
             Row(modifier: ::fillMaxWidth().height(52.0).padding(start: 14.0, end: 12.0), spacing: 12.0, verticalAlignment: .Center, key: "identity") {
                 Shape(modifier: ::size(28.0, 28.0).rounded(if kind == 0 then 7.0 else 14.0).background(kindRed(kind), kindGreen(kind), kindBlue(kind)))
@@ -357,7 +357,7 @@ impl pack ConsolePanel {
             else if view.problemsStale { "Edited since the last check · ⌘S re-checks" }
             else { "Click a problem to open it in the editor" }
         } else { view.status }
-        return Column(modifier: ::fillMaxSize().card().padding(start: 6.0, end: 6.0, bottom: 6.0), key: "console") {
+        return Column(modifier: ::fillMaxSize().rounded(studioTheme.radius).surface().padding(start: 6.0, end: 6.0, bottom: 6.0), key: "console") {
             Row(modifier: ::fillMaxWidth().height(38.0).padding(start: 8.0, end: 8.0), spacing: 4.0, verticalAlignment: .Center, key: "console-tabs") {
                 Button(modifier: if view.dockTab == 0 then ::width(92.0).height(26.0).rounded(6.0).raised() else ::width(92.0).height(26.0).rounded(6.0).ghost(), action: 30, key: "console-tab") {
                     Text("Console", modifier: if view.dockTab == 0 then ::fontSize(12.0) else ::fontSize(12.0).mutedText())

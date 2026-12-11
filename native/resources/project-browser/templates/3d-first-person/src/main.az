@@ -9,8 +9,6 @@ import engine.landscape.staticcollision
 import engine.math
 import engine.scene
 
-fin game: GameConfig = .("3D First Person", useSceneCamera: true)
-
 @Component
 pack FirstPerson {
     var start: Vec3 = .(0.0, 0.0, 0.0)

@@ -1,0 +1,33 @@
+@Execution("GPU")
+module project.materials.raceFinish
+
+import engine.shaders.sceneUniforms
+import engine.material.surface
+
+// @Material {"albedo":[0.4,0.42,0.45],"textures":[]}
+
+@Vertex
+func materialVertex(id: @VertexIndex UInt, vertices: @ReadOnlyStorage(0) Float, u: @Uniform(1) U3): MaterialVertex =
+    materialMesh(id, vertices, u)
+
+@Fragment
+func materialFragment(
+    input: MaterialVertex
+    u: @Uniform(1) U3
+    photons: @ReadOnlyStorage(2) Float
+    baked: @ReadOnlyStorage(3) Float
+    detailLight: @Constant(4) Float4
+    spots: @Constant(5) Float4
+    env: @Constant(6) Float4
+    detail: @Texture(30) DepthTexture2D
+    clouds: @Texture(31) Texture2D
+): Float4 {
+    fin context = materialContext(input, u, photons, baked, detailLight, env, detail, clouds)
+    fin across = if abs(input.normal.y) > 0.5 then input.local.z else input.local.y
+    fin uv = (Float2(input.local.x, across) + 0.5) * Float2(24.0, 2.0)
+    fin tile = fract((floor(uv.x) + floor(uv.y)) * 0.5) * 2.0
+    fin footprint = length(dpdx(uv)) + length(dpdy(uv))
+    fin check = mix(tile, 0.5, smoothstep(0.55, 1.65, footprint))
+    fin base = mix(Float3(0.01, 0.014, 0.02), Float3(0.72, 0.77, 0.83), check)
+    return materialColor(slab(context, base, 0.76, 0.0, 0.0), input, context, u, spots)
+}

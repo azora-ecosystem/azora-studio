@@ -65,9 +65,11 @@ func placeForestGrove(studio: Studio!, call: Invocation&) {
 }
 
 func setRoadMaterial(studio: Studio!, road: Entity) {
-    fin asset = "Materials/asphalt.az"
-    if readProjectFile(studio.root,asset) != "" {
-        storageInsert<FusionMaterial>(ensureStorage(studio.scene),road,.(asset: asset))
+    for asset in ["Materials/asphalt.az","Materials/azora-race-asphalt.az"] {
+        if readProjectFile(studio.root,asset) != "" {
+            storageInsert<FusionMaterial>(ensureStorage(studio.scene),road,.(asset: asset))
+            return
+        }
     }
 }
 
@@ -233,6 +235,7 @@ func placeOnTerrain(app: App!, studio: Studio!, ray: Ray&) {
         storageInsert<PlayerStart>(ensureStorage(studio.scene),entity,.())
         storageInsert<PlayerController>(ensureStorage(studio.scene),entity,.())
         storageInsert<VehicleSetup>(ensureStorage(studio.scene),entity,.())
+        storageInsert<VehicleHandling>(ensureStorage(studio.scene),entity,.())
         studio.record(entity,"",-1,"add vehicle start")
         studio.select(entity)
         return
@@ -251,7 +254,8 @@ func placeOnTerrain(app: App!, studio: Studio!, ray: Ray&) {
     }
     fin entity = newWorldEntity(studio,label,hit.position)
     storageInsert<RoadJunction>(ensureStorage<RoadJunction>(studio.scene),entity,
-        RoadJunction(kind: mode-2,radius: if mode == 4 then 24.0 else 12.0))
+        RoadJunction(kind: mode-2,radius: if mode == 4 then 24.0 else 12.0,
+            crosswalks: mode != 4, trafficLights: mode != 4))
     setRoadMaterial(studio,entity)
     studio.record(entity,"",-1,"add road junction")
     studio.select(entity)

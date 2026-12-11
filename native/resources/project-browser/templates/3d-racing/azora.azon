@@ -8,7 +8,8 @@
     "targets": [
       "llvm"
     ],
-    "editorSceneCamera": true
+    "editorSceneCamera": true,
+    "useSceneCamera": true
   },
   "dependencies": {
     "azora-game": {},

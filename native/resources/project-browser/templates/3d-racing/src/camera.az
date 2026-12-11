@@ -1,0 +1,95 @@
+module racing.camera
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.game
+import engine.input
+import engine.landscape
+import engine.math
+import engine.roads
+import engine.scene
+import engine.scene.transforms
+import engine.vehicles
+import racing::{course, festival}
+
+func setCabin(world: World!, race: RaceRun&, interior: Bool, steer: Double) {
+    if !world.isAlive(race.cockpit) then return
+    let visible = ensureStorage<Visibility>(world)
+    if storageGetOrDefault<Visibility>(visible,race.cockpit,.()).visible != interior {
+        storageInsert<Visibility>(visible,race.cockpit,.(visible: interior))
+        if world.isAlive(race.windows) then storageInsert<Visibility>(visible,race.windows,.(visible: !interior))
+    }
+    if interior && world.isAlive(race.steering) {
+        storageInsert<Transform>(ensureStorage(world),race.steering,.(rotation: .(0.0,0.0,-steer*112.0)))
+    }
+}
+
+// Anchor to the interpolated chassis, keeping the instruments fixed relative
+// to the driver's eye even between physics ticks. The horizon stays level.
+func mountedView(view: EditorCamera!, world: World!, race: RaceRun&) {
+    fin pose = worldMatrix(world,race.car)
+    fin driver = race.cameraMode == 2
+    fin hood = race.cameraMode == 3
+    fin mount = if driver then Vec3(-0.234,0.655,0.17) else if hood then
+        Vec3(0.0,1.005,-0.70) else Vec3(0.0,0.12,-2.16)
+    fin eye = meshPoint(pose,mount)
+    view.yaw = atan2(pose.m02,pose.m22)/degreesToRadians
+    view.pitch = asin(clampValue(-pose.m12,-1.0,1.0))/degreesToRadians -
+        (if driver then 6.8 else if hood then 10.0 else 2.5)
+    view.fov = if driver then 66.0 else if hood then 61.0 else 65.0
+    view.near = 0.035
+    view.distance = 6.0
+    view.target = eye.add(view.forward().scale(view.distance))
+}
+
+@System(phase: .PostUpdate)
+func raceCamera(frame: Game!, races: @query [RaceRun!]) {
+    let world: World! = frame.world
+    races.unpack { _, race ->
+        presentVehicle(world, race.car, frame.interpolation)
+        fin vehicle = storageGet<Vehicle>(ensureStorage(world), race.car)
+        fin position = presentedPosition(world, race.car)
+        fin cockpit = race.cameraMode == 2 && race.finishedAt < 0.0
+        setCabin(world,race,cockpit,vehicle.steer)
+        frame.camera.near = race.opening.near
+        frame.camera.far = race.opening.far
+        celebrate(world,race,frame.time.deltaSecs)
+        // Ease out of the authored frame, then turn along the shortest arc.
+        fin delta = vehicle.yaw - race.heading
+        race.heading += atan2(sin(delta), cos(delta)) * (1.0 - exp(-8.0 * frame.time.deltaSecs))
+        fin t = clampValue(race.clock / 2.4, 0.0, 1.0)
+        fin blend = t*t*(3.0 - 2.0*t)
+        fin speed = clampValue(absValue(vehicle.speed) / 42.0, 0.0, 1.0)
+        fin view = race.opening.&
+        // Hold V for a closer three-quarter view of the front and sides.
+        fin inspect: Double = if race.clock >= countdownSeconds && frame.window.keyDown(.V) then 1.0 else 0.0
+        race.inspection += (inspect - race.inspection) * (1.0 - exp(-6.0 * frame.time.deltaSecs))
+        fin heading = race.heading + race.inspection * 2.48
+        fin angle = heading - view.yaw * degreesToRadians
+        fin forward = vehicleForward(heading)
+        fin farView = race.cameraMode == 1
+        fin boom: Double = if farView then 12.2 else 7.8
+        fin distance = boom + (5.05-boom)*race.inspection
+        race.slope += (vehicle.pitch - race.slope) * (1.0 - exp(-5.0 * frame.time.deltaSecs))
+        // Retract the camera before a barrier can pass between it and the car.
+        // Look down more steeply in tight spaces and ease back out afterwards.
+        fin hit = sweepSceneCollision(world, position, v3scale(forward, -distance), 0.24, 0.65)
+        fin limit = if hit.hit then clampValue(hit.t * distance - 0.65, 1.25, distance) else distance
+        race.clearance = clampValue(race.clearance + frame.time.deltaSecs * 9.0, 1.25, limit)
+        fin lift = 1.75 + (if farView then 1.96 else 0.0)*(1.0-race.inspection) + 0.48 * race.inspection + 0.42 * (distance - race.clearance)
+        fin ahead = race.clearance * 0.15 * (1.0 - race.inspection)
+        fin range = race.clearance + ahead
+        fin pitch = atan2(lift, range) - race.slope * cos(race.inspection * 2.48) * 0.74
+        fin focus = v3add(position, v3add(Vec3(0.0, 0.69 - race.inspection * 0.56, 0.0), v3scale(forward, ahead)))
+        frame.camera.yaw = view.yaw + atan2(sin(angle), cos(angle)) * blend / degreesToRadians
+        frame.camera.pitch = view.pitch + (-pitch / degreesToRadians - view.pitch) * blend
+        frame.camera.fov = view.fov + (49.0 + 5.0 * speed - view.fov) * blend
+        frame.camera.distance = view.distance + (sqrt(range*range + lift*lift) - view.distance) * blend
+        frame.camera.target = roadLerp(view.target, focus, blend)
+        if race.cameraMode >= 2 && race.finishedAt < 0.0 && race.inspection < 0.02 {
+            mountedView(frame.camera,world,race)
+        }
+        if race.finishedAt >= 0.0 then victoryView(frame.camera,race)
+    }
+}

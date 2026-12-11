@@ -1,0 +1,126 @@
+module racing.festival
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.game
+import engine.math
+import engine.render.skinning
+import engine.scene
+import engine.scene.transforms
+import racing.course
+
+@Component
+pack Spectator {
+    fin speed: Double
+    fin phase: Double
+}
+
+// Orient the grandstands from the last part of the actual spline. Each
+// spectator shares one compact Sam mesh, atlas and clap clip on the GPU.
+func buildStands(world: World!, route: RaceRoute&) {
+    fin path = route.line.&
+    var spacing: Double = 3.8
+    var fan = 0
+    var i = path.size-1
+    while i > 0 && fan < 22 {
+        fin a = path[i].&
+        fin b = path[i-1].&
+        fin length = a.distanceTo(b)
+        if length > 0.01 {
+            fin back = b.subtract(a).scale(1.0/length)
+            fin right = Vec3(back.z,0.0,-back.x)
+            while spacing < length && fan < 22 {
+                fin center = a.add(back.scale(spacing))
+                for side: Int in 0..<2 {
+                    fin sign: Double = if side == 0 then -1.0 else 1.0
+                    fin into = right.scale(-sign)
+                    fin yaw = atan2(into.x,into.z)/degreesToRadians
+                    fin position = center.add(right.scale(sign*(route.finish.halfWidth+2.32)))
+                    fin step = world.spawn()
+                    storageInsert<Transform>(ensureStorage(world),step,.(position.clone(),.(0.0,yaw,0.0),.(1.34,1.14,1.62)))
+                    storageInsert<Mesh3d>(ensureStorage(world),step,.())
+                    storageInsert<StandardMaterial>(ensureStorage(world),step,.(color: .(0.23,0.29,0.38,1.0)))
+                    fin phase = ((fan*13+side*7)%23) as Double
+                    fin size = 1.00 + 0.095*sin(phase)
+                    fin person = world.spawn()
+                    storageInsert<Transform>(ensureStorage(world),person,
+                        .(position.add(.(0.0,0.57,0.0)),.(0.0,yaw+sign*13.0+sin(phase)*11.0,0.0),.(size,size,size)))
+                    storageInsert<Spectator>(ensureStorage(world),person,.(0.91+0.18*cos(phase),phase*0.086))
+                    storageInsert<SkinnedMesh>(ensureStorage(world),person,
+                        .("Characters/applause.azskin","Characters/sam.png",SkinClip(0,24,53.0)))
+                    storageInsert<Visibility>(ensureStorage(world),person,.(visible: false))
+                }
+                spacing += 1.18
+                fan++
+            }
+            spacing -= length
+        }
+        i--
+    }
+}
+
+func applause(world: World!, race: RaceRun&, distance: Double) {
+    let fans = ensureStorage<Spectator>(world)
+    let skins = ensureStorage<SkinnedMesh>(world)
+    let visibility = ensureStorage<Visibility>(world)
+    for i: Int in 0..<storageLength<Spectator>(fans) {
+        fin person = storageEntityAt<Spectator>(fans,i)
+        fin near = distance < 145.0 || race.finishedAt >= 0.0
+        if storageGet<Visibility>(visibility,person).visible != near then storageInsert<Visibility>(visibility,person,.(visible: near))
+        if !near then continue
+        fin fan = fans.values[i].&
+        let skin: SkinnedMesh! = skins.values[storageIndexOf<SkinnedMesh>(skins,person)]
+        skin.playhead = (race.clock+introSeconds)*fan.speed+fan.phase
+    }
+}
+
+// Stagger the fireworks over both verges. Emit each group once, then let
+// Azora Particles carry the luminous trails down under gravity.
+func celebrate(world: World!, race: RaceRun!, dt: Double) {
+    fin finish = race.course.finish.&
+    fin distance = finish.center.distanceTo(vehiclePosition(world,race.car))
+    applause(world,race,distance)
+    fin won = race.finishedAt >= 0.0
+    fin approaching = race.lap == raceLaps && race.gate == race.course.gates.size && distance < 54.0
+    for burst in race.fireworks {
+        let emitters = ensureStorage<ParticleEmitter>(world)
+        fin at = storageIndexOf<ParticleEmitter>(emitters,burst)
+        if at >= 0 then emitters.values[at].rate = 0.0
+    }
+    if !won && !approaching then return
+    if won && race.clock-countdownSeconds-race.finishedAt > 10.0 {
+        for burst in race.fireworks then world.despawn(burst)
+        race.fireworks.clear()
+        return
+    }
+    if race.clock < race.nextShow || race.volleys >= 28 || dt <= 0.0 then return
+    fin colors = [Rgba(1.0,0.66,0.07,1.0),Rgba(0.05,0.62,1.0,1.0),Rgba(1.0,0.16,0.48,1.0),Rgba(0.08,1.0,0.56,1.0)]
+    fin count = race.volleys
+    fin right = Vec3(-finish.forward.z,0.0,finish.forward.x)
+    fin side: Double = if count % 2 == 0 then -1.0 else 1.0
+    fin pos = finish.center.add(right.scale(side*(9.3+1.65*sin(count as Double))))
+        .add(finish.forward.scale(1.5+((count*7)%9) as Double)).add(.(0.0,6.6+((count*5)%4) as Double,0.0))
+    fin burst = world.spawn()
+    storageInsert<Transform>(ensureStorage(world),burst,.(translation: pos.clone()))
+    storageInsert<ParticleEmitter>(ensureStorage(world),burst,.(capacity: 180,rate: 182.0/dt,lifeMin: 0.74,lifeMax: 1.58,
+        velocity: .(0.0,1.2,0.0),spread: 6.8,gravity: 5.3,drag: 0.58,wind: 0.0,sizeStart: 0.173,sizeEnd: 0.044,
+        colorStart: colors[count%4].clone(),colorEnd: .(1.0,0.78,0.32,0.0),shape: 1,streak: 0.105,lit: 0.0))
+    race.fireworks.add(burst)
+    race.volleys++
+    race.nextShow = race.clock + (if won then 0.38 else 0.63)
+}
+
+func victoryView(view: EditorCamera!, race: RaceRun&) {
+    fin age = race.clock-countdownSeconds-race.finishedAt
+    fin t = clampValue(age/1.1,0.0,1.0)
+    fin blend = t*t*(3.0-2.0*t)
+    fin finish = race.course.finish.&
+    fin angle = atan2(-finish.forward.x,-finish.forward.z) + 0.14*sin(age*0.57)
+    fin turn = angle-view.yaw*degreesToRadians
+    view.yaw += atan2(sin(turn),cos(turn))*blend/degreesToRadians
+    view.pitch += (-5.0-view.pitch)*blend
+    view.fov += (55.0-view.fov)*blend
+    view.distance += (19.8-view.distance)*blend
+    view.target = view.target.add(finish.center.add(.(0.0,3.8,0.0)).subtract(view.target).scale(blend))
+}

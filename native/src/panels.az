@@ -192,7 +192,7 @@ react func (anchor: Anchor!).treeRows(studio: Studio&, app: App&, entity: Entity
     }
 }
 
-@Panel(title: "Scene Tree", icon: "list-tree", area: .Right, stack: 0, order: 0)
+@Panel(title: "Scene Tree", icon: "list-tree", area: .Left, order: 0)
 impl pack SceneTreePanel {
     react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
         return Column(modifier: ::fillMaxSize(), key: "scene-tree") {
@@ -250,7 +250,8 @@ react func (anchor: Anchor!).componentCards(studio: Studio&, app: App&, entity: 
                     spacing: 2.0, key: "card-${name}") {
                     Press("componentToggle", modifier: ::fillMaxWidth().height(30.0), text: name, spacing: 6.0, key: "head") {
                         Icon(if open then "chevron-down" else "chevron-right", studioTheme.muted, size: studioTheme.iconSmall, key: "chevron")
-                        Icon(reflect<C>.annotMeta<Inspectable>.icon, studioTheme.accent, size: studioTheme.iconSize, key: "icon")
+                        ComponentIcon(studio.icons, reflect<C>.annotMeta<Inspectable>.icon,
+                            reflect<C>.annotMeta<Inspectable>.category, key: "icon")
                         Label(title, app, studioTheme.text, bold: true, key: "title")
                         Spacer(key: "fill")
                         if reflect<C>.annotMeta<Inspectable>.removable {
@@ -304,8 +305,9 @@ react func (anchor: Anchor!).componentCards(studio: Studio&, app: App&, entity: 
                                     inline if f.typeName == "Bool" {
                                         FieldLine(fieldLabel(f.name), key: "line-${f.name}") {
                                             Press("fieldToggle", modifier: ::size(36.0, 20.0).rounded(10.0).fill(if value.${f.name} { studioTheme.accent.withAlpha(0.85) } else { studioTheme.sunken })
-                                                .outline(1.0, studioTheme.hairline), target: entity.id, text: "${name}.${f.name}", key: "toggle") {
-                                                if value.${f.name} { Gap(16.0, key: "pad") }
+                                                .outline(1.0, studioTheme.hairline).padding(start: 2.0, end: 2.0),
+                                                target: entity.id, text: "${name}.${f.name}", key: "toggle") {
+                                                if value.${f.name} { Spacer(key: "lead") }
                                                 Shape(modifier: ::size(16.0, 16.0).rounded(8.0).fill(studioTheme.text), key: "knob")
                                             }
                                             Spacer(key: "fill")
@@ -332,7 +334,7 @@ react func (anchor: Anchor!).externalComponentCards(studio: Studio&, app: App&, 
         if content != "" {
             Column(modifier: ::fillMaxWidth().rounded(6.0).raised().padding(all: 6.0), spacing: 5.0, key: entry.id) {
                 Row(modifier: ::fillMaxWidth().height(22.0), spacing: 6.0, key: "heading") {
-                    Icon(entry.icon, studioTheme.accent, size: studioTheme.iconSize, key: "icon")
+                    ComponentIcon(studio.icons, entry.icon, "Plugins", key: "icon")
                     Label(entry.label, app, studioTheme.text, bold: true, key: "label")
                     Spacer(key: "spacer")
                     Press("componentRemove", modifier: ::size(22.0,22.0).ghost().rounded(4.0), text: entry.id, center: true, key: "remove") {
@@ -345,7 +347,7 @@ react func (anchor: Anchor!).externalComponentCards(studio: Studio&, app: App&, 
     }
 }
 
-@Panel(title: "Components", icon: "sliders-horizontal", area: .Right, stack: 1, order: 0)
+@Panel(title: "Components", icon: "sliders-horizontal", area: .Right, order: 0)
 impl pack InspectorPanel {
     react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
         fin entity = selectedEntity(studio)
@@ -522,6 +524,21 @@ react func (anchor: Anchor!).preferenceCheckbox(command: String, title: String, 
 impl pack PreferencesPanel {
     react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
         return ScrollColumn(modifier: ::fillMaxSize().padding(all: 16.0), spacing: 12.0, key: "preferences") {
+            Column(modifier: ::width(322.0).padding(all: 8.0), spacing: 6.0, key: "project") {
+                FieldCaption("Project", key: "heading")
+                Row(modifier: ::fillMaxWidth().height(28.0), spacing: 8.0, key: "name") {
+                    Label("Name", app, studioTheme.text, key: "label")
+                    TextField("ProjectName", "name", studio.projectName(), studio.focus, key: "field")
+                }
+            }
+            if studio.sceneGame {
+                Column(modifier: ::width(322.0).padding(all: 8.0), spacing: 3.0, key: "game-camera") {
+                    FieldCaption("Game Startup Camera", key: "heading")
+                    renderPreference("preferencesGameCamera", "scene", "Use scene camera", studio.gameCamera == .Scene, app)
+                    renderPreference("preferencesGameCamera", "engine", "Use engine default view", studio.gameCamera == .Engine, app)
+                    renderPreference("preferencesGameCamera", "default", "Project default", studio.gameCamera == .ProjectDefault, app)
+                }
+            }
             Column(modifier: ::width(322.0).padding(all: 8.0), spacing: 3.0, key: "indirect") {
                 FieldCaption("Game Global Illumination", key: "heading")
                 renderPreference("preferencesLighting", "photon", "Photon Field", studio.indirectLighting, app)

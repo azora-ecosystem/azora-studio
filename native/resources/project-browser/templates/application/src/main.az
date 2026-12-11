@@ -4,8 +4,6 @@ import engine.ecs
 import engine.input
 import engine.scene
 
-fin game: GameConfig = .("Application", useSceneCamera: true)
-
 /** Selects a sidebar item. The dashboard and its palette are editable in the scene. */
 @System(phase: .Update)
 func selectNavigation(frame: Game!, nav: @query [Name&, StandardMaterial!]) {

@@ -4,14 +4,11 @@ import std.serializer
 import std.container.list
 import studio.host
 
-/** Copies the template's package configuration and names its project after the destination. */
-func namedManifest(root: String, project: Long): String {
-    fin manifest = azsProjectRead(project, "azora.azon")
-    if manifest == 0 then return ""
-    defer { azsBufferClose(manifest) }
-    fin path = split(root, "/")
-    fin name = path[path.size - 1]
-    fin data = decodeSerialValue(azsBufferText(manifest), serializerOptions()) catch SerialValue.Null
+/** Changes one project setting, preserving the other manifest members. Null clears an override. */
+func projectManifestWithSetting(source: String, key: String, value: SerialValue): String {
+    var options = serializerOptions()
+    options.pretty = true
+    fin data = decodeSerialValue(source, options) catch SerialValue.Null
     var fields = arrayListOf<SerialField>()
     var details = arrayListOf<SerialField>()
     when data {
@@ -19,17 +16,26 @@ func namedManifest(root: String, project: Long): String {
             for member in members {
                 if member.name == "project" {
                     when member.value {
-                        .Object(original) -> { for field in original { if field.name != "name" then details.add(take field) } }
-                        else -> { }
+                        .Object(original) -> { for field in original { if field.name != key then details.add(take field) } }
+                        else -> return ""
                     }
                 } else { fields.add(take member) }
             }
         }
         else -> return ""
     }
-    details.add(SerialField("name", SerialValue.Text(name)))
+    if value != .Null then details.add(SerialField(key, take value))
     fields.add(SerialField("project", SerialValue.Object(take details)))
-    return encodeSerialValue(SerialValue.Object(take fields), serializerOptions()) catch ""
+    return encodeSerialValue(SerialValue.Object(take fields), options) catch ""
+}
+
+/** Copies the template's package configuration and names its project after the destination. */
+func namedManifest(root: String, project: Long): String {
+    fin manifest = azsProjectRead(project, "azora.azon")
+    if manifest == 0 then return ""
+    defer { azsBufferClose(manifest) }
+    fin path = split(root, "/")
+    return projectManifestWithSetting(azsBufferText(manifest), "name", .Text(path[path.size - 1]))
 }
 
 func createNativeProject(root: String, template: String = ""): Bool {
@@ -94,12 +100,16 @@ pack OpenFile derives Clone {
 /** The entry source of a project whose azora.azon names none. */
 inline fin defaultEntrySource: String = "src/main.az"
 
+enum GameCameraPreference { ProjectDefault, Scene, Engine }
+
 /** The entry files and display name from the project's manifest. */
 pack ProjectFiles {
     fin source: String
     fin scene: String = "scene.azscene"
     fin name: String = ""
     fin editorSceneCamera: Bool = false
+    fin sceneGame: Bool = false
+    fin gameCamera: GameCameraPreference = .ProjectDefault
 }
 
 func isProjectScenePath(path: String): Bool = endsWith(path, ".azscene") &&
@@ -116,6 +126,8 @@ func projectFiles(project: Long): ProjectFiles {
     var scene = "scene.azscene"
     var name = ""
     var editorSceneCamera = false
+    var sceneGame = false
+    var gameCamera: GameCameraPreference = .ProjectDefault
     when data {
         .Object(members) -> {
             for member in members {
@@ -130,11 +142,19 @@ func projectFiles(project: Long): ProjectFiles {
                                         if field.name == "scene" && isProjectScenePath(text) then scene = text
                                         if field.name == "name" then name = trim(text)
                                     }
-                                    .Bool(enabled) -> { if field.name == "editorSceneCamera" then editorSceneCamera = enabled }
+                                    .Bool(enabled) -> {
+                                        if field.name == "editorSceneCamera" then editorSceneCamera = enabled
+                                        if field.name == "useSceneCamera" then gameCamera = if enabled then .Scene else .Engine
+                                    }
                                     else -> { }
                                 }
                             }
                         }
+                        else -> { }
+                    }
+                } else if member.name == "dependencies" {
+                    when member.value {
+                        .Object(fields) -> { for field in fields { if field.name == "azora-game" then sceneGame = true } }
                         else -> { }
                     }
                 }
@@ -142,7 +162,7 @@ func projectFiles(project: Long): ProjectFiles {
         }
         else -> { }
     }
-    return .("${folder}/${entry}", "${scene}", name, editorSceneCamera)
+    return .("${folder}/${entry}", "${scene}", name, editorSceneCamera, sceneGame, gameCamera)
 }
 
 /** What starts the dock panel name of a tab editing another project file. */

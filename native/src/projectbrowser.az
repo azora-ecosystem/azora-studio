@@ -93,7 +93,7 @@ fin browserHighlight: Rgba = .(0.794, 0.204, 0.945, 1.0)
 
 impl pack BrowserButton {
     react ctor (anchor: Anchor!).(label: String, action: Int, modifier: Modifier&, scale: Double,
-        primary: Bool = false, glyph: String = "", trailing: String = ""): Entity {
+        primary: Bool = false, glyph: String = ""): Entity {
         fin base = modifier.rounded(12.0 * scale)
         fin look = if primary then base.gradient(.(0.564, 0.083, 0.757, 1.0), browserPurple)
             .hoverGradient(.(0.645, 0.137, 0.826, 1.0), .(0.50, 0.082, 0.75, 1.0))
@@ -103,13 +103,12 @@ impl pack BrowserButton {
                 .gradientOutline(1.4 * scale, browserBorder, .(0.173, 0.173, 0.219, 1.0))
         return Button(modifier: look, :action, key: label) {
             if glyph == "" {
-                Text(label, modifier: ::fontSize(20.0 * scale).ink(browserText))
+                Text(label, modifier: ::fillMaxSize().controlText(20.0 * scale).ink(browserText))
             } else {
                 Row(modifier: ::fillMaxSize().padding(start: 19.0 * scale, end: 18.0 * scale),
                     verticalAlignment: .Center, spacing: 22.0 * scale) {
                     Icon(glyph, if primary then browserText else browserMuted, size: 25.0 * scale)
-                    Text(label, modifier: ::weight(1.0).fillMaxHeight().fontSize(20.0 * scale).ink(browserText).textAlign(.Start))
-                    if trailing != "" then Icon(trailing, browserMuted, size: 20.0 * scale)
+                    Text(label, modifier: ::weight(1.0).fillMaxHeight().controlText(20.0 * scale).ink(browserText).textAlign(.Start))
                 }
             }
         }
@@ -135,7 +134,7 @@ impl pack TemplateCard {
                 Row(modifier: ::fillMaxWidth().height(64.0 * scale).padding(start: 17.0 * scale, end: 5.0 * scale),
                     spacing: 16.0 * scale, verticalAlignment: .Center) {
                     Icon(item.icon, tint, size: 34.0 * scale)
-                    Text(item.title, modifier: ::weight(1.0).fillMaxHeight().fontSize(20.0 * scale).semibold().ink(browserText).textAlign(.Start))
+                    Text(item.title, modifier: ::weight(1.0).fillMaxHeight().controlText(20.0 * scale).semibold().ink(browserText).textAlign(.Start))
                 }
             }
         }
@@ -358,7 +357,16 @@ impl pack StudioProjectBrowser {
                     Column(modifier: ::fillMaxWidth().padding(start: 7.0 * scale, end: 4.0 * scale, bottom: 28.0 * scale), spacing: 7.0 * scale, key: "destination") {
                         Text("Project location", modifier: ::fillMaxWidth().height(29.0 * scale).fontSize(20.0 * scale).ink(browserMuted).textAlign(.Start))
                         Row(modifier: ::fillMaxWidth().height(55.0 * scale), spacing: 20.0 * scale, verticalAlignment: .Center) {
-                            BrowserButton(location, 7, Modifier::weight(1.0).fillMaxHeight(), scale, glyph: "folder", trailing: "chevron-down")
+                            Row(modifier: ::weight(1.0).fillMaxHeight().rounded(12.0 * scale)
+                                .gradient(.(0.155, 0.153, 0.194, 1.0), browserCard)
+                                .gradientOutline(1.4 * scale, browserBorder, .(0.173, 0.173, 0.219, 1.0))
+                                .padding(start: 19.0 * scale, end: 18.0 * scale),
+                                spacing: 22.0 * scale, verticalAlignment: .Center, key: "location") {
+                                Icon("folder", browserMuted, size: 25.0 * scale)
+                                Row(modifier: ::weight(1.0).fillMaxHeight().clip()) {
+                                    Text(location, modifier: ::fillMaxSize().controlText(20.0 * scale).ink(browserText).textAlign(.Start))
+                                }
+                            }
                             BrowserButton("Browse…", 7, Modifier::size(146.0 * scale, 55.0 * scale), scale)
                             if catalogue.size > 0 then BrowserButton("Create project", 1, Modifier::size(228.0 * scale, 55.0 * scale), scale, true)
                         }

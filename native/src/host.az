@@ -26,6 +26,7 @@ bridge .C {
     func @foreignName("azs_buffer_close")(buffer: Long): Int
     func @foreignName("azs_buffer_size")(buffer: Long): Int
     func @foreignName("azs_buffer_byte")(buffer: Long, offset: Int): Int
+    func @foreignName("azs_buffer_find")(buffer: Long, needle: Long, start: Int): Int
     func @foreignName("azs_buffer_text")(buffer: Long): String
     func @foreignName("azs_project_file_stamp")(project: Long, relative: String): Long
     func @foreignName("azs_project_read")(project: Long, relative: String): Long

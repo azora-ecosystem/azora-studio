@@ -15,6 +15,6 @@
         "shapes", "globe", "component", "cuboid", "axis-3d", "orbit", "monitor-play", "wrench",
         "circle-dashed", "move-3d", "rotate-cw", "circle-x", "palette", "tag", "refresh-cw", "trees",
         "sprout", "cloud", "cloud-fog", "cloud-rain", "cloud-sun", "droplets", "route", "snowflake", "volume-2",
-        "wind", "zap"
+        "wind", "zap", "anchor", "plane", "square-dashed", "waves"
     ]
 }

@@ -14,6 +14,7 @@ import engine.ui.docking
 import studio.host
 import studio.editor
 import studio.state
+import studio.code
 import engine.material.fusion
 import engine.lighting.photon
 import engine.scene.terrain
@@ -173,9 +174,11 @@ func fileRevert(studio: Studio!, call: Invocation&): Unit {
 
 @Command(title: "Undo", menu: "Edit", group: 0, order: 0, key: "z")
 func editUndo(studio: Studio!, call: Invocation&): Unit {
+    if studio.focus.component == sourceFindField then return
     if studio.sourceFocused {
         if studio.editor.undo() {
             if studio.cursor > azsBufferSize(studio.editor.source) then studio.cursor = azsBufferSize(studio.editor.source)
+            studio.anchor = -1
             studio.message("Undo")
         }
         return
@@ -185,9 +188,11 @@ func editUndo(studio: Studio!, call: Invocation&): Unit {
 
 @Command(title: "Redo", menu: "Edit", group: 0, order: 1, key: "z", shift: true)
 func editRedo(studio: Studio!, call: Invocation&): Unit {
+    if studio.focus.component == sourceFindField then return
     if studio.sourceFocused {
         if studio.editor.redo() {
             if studio.cursor > azsBufferSize(studio.editor.source) then studio.cursor = azsBufferSize(studio.editor.source)
+            studio.anchor = -1
             studio.message("Redo")
         }
         return
@@ -214,6 +219,15 @@ func editDuplicate(studio: Studio!, call: Invocation&): Unit {
 
 @Command(title: "Delete", menu: "Edit", group: 1, order: 1, key: "backspace", hotkey: "backspace")
 func editDelete(studio: Studio!, call: Invocation&): Unit {
+    if studio.focus.component == sourceFindField then return
+    if studio.sourceFocused {
+        if deleteSelection(studio) {
+            studio.revealCursor = true
+            studio.problemsStale = true
+            studio.changed()
+        }
+        return
+    }
     fin selected = studio.selected()
     if !studio.scene.isAlive(selected) then return
     if storageHas<PluginObject>(ensureStorage(studio.scene), selected) {
@@ -582,6 +596,71 @@ func saveRenderPreferences(studio: Studio!) {
 
 @Command
 func preferencesShow(studio: Studio!, call: Invocation&) { studio.showPanel = "PreferencesPanel" }
+
+/** Updates this project's manifest and synchronizes its editor tab when open. */
+func writeProjectPreference(studio: Studio!, key: String, value: SerialValue): Bool {
+    fin path = "azora.azon"
+    fin current = studio.editor.path
+    fin parked = studio.parkedFile(path)
+    fin dirty = studio.documentDirty(path)
+    fin project = studio.editor.project
+    fin source = if dirty then (if current == path then studio.editor.source else studio.documents[parked].source)
+        else azsProjectRead(project, path)
+    defer { if !dirty && source != 0 then azsBufferClose(source) }
+    if source == 0 && azsProjectFileStamp(project, path) != 0 {
+        studio.notify("${azsError()}", 3)
+        return false
+    }
+    fin text = projectManifestWithSetting(if source == 0 then "{}" else azsBufferText(source), key, take value)
+    if text == "" {
+        studio.notify("Fix the project manifest before changing its preferences", 3)
+        return false
+    }
+    fin buffer = azsBufferNew("${text}\n")
+    if buffer == 0 || azsProjectWrite(project, path, buffer) == 0 {
+        studio.notify("${azsError()}", 3)
+        if buffer != 0 then azsBufferClose(buffer)
+        return false
+    }
+    if (current == path || parked >= 0) && studio.editDocument(path) {
+        studio.editor.commit(buffer)
+        studio.editor.dirty = false
+        studio.cursor = 0
+        studio.anchor = -1
+        studio.sourceScroll = 0
+        if current != path then studio.editDocument(current)
+    } else {
+        azsBufferClose(buffer)
+    }
+    return true
+}
+
+func setProjectName(studio: Studio!, text: String) {
+    fin name = trim(text)
+    if name == "" {
+        studio.notify("Enter a project name", 3)
+        return
+    }
+    if name != studio.projectName() && writeProjectPreference(studio, "name", .Text(name)) {
+        studio.nameProject(studio.root, name)
+        studio.notify("Project name saved", 2)
+    }
+}
+
+@Command
+func preferencesGameCamera(studio: Studio!, call: Invocation&) {
+    fin mode: GameCameraPreference = when call.text {
+        "scene" -> .Scene
+        "engine" -> .Engine
+        else -> .ProjectDefault
+    }
+    if !studio.sceneGame || mode == studio.gameCamera then return
+    fin value: SerialValue = if mode == .ProjectDefault then .Null else .Bool(mode == .Scene)
+    if writeProjectPreference(studio, "useSceneCamera", take value) {
+        studio.gameCamera = mode
+        studio.notify("Game startup camera saved", 2)
+    }
+}
 
 @Command
 func preferencesLighting(studio: Studio!, call: Invocation&) {

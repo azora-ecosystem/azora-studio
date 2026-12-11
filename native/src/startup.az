@@ -10,10 +10,18 @@ import studio.host
 import studio.theme
 
 impl pack StartupButton {
-    react ctor (anchor: Anchor!).(label: String, action: Int, width: Double, primary: Bool = false): Entity {
+    react ctor (anchor: Anchor!).(label: String, action: Int, width: Double, primary: Bool = false, gradient: Bool = false): Entity {
         fin base = Modifier::width(width).height(36.0).rounded(8.0)
-        return Button(modifier: if primary then base.background(0.561, 0.180, 0.706).hover(0.663, 0.235, 0.820) else base.raised().hoverable(), :action, key: label) {
-            Text(label, modifier: ::fontSize(13.0))
+        fin look = if gradient {
+            if primary then base.primaryButton() else base.secondaryButton()
+        } else if primary {
+            base.background(0.561, 0.180, 0.706).hover(0.663, 0.235, 0.820)
+        } else {
+            base.raised().hoverable()
+        }
+        return Button(modifier: look, :action, key: label) {
+            fin text = Modifier::fillMaxSize().controlText(13.0)
+            Text(label, modifier: if gradient then text.ink(studioTheme.primaryButtonInk) else text)
         }
     }
 }
