@@ -6,7 +6,7 @@ import engine.scene
 import engine.lifeforge
 
 func samExpressions(world: World!, actor: Entity) {
-    storageInsert<Speech>(ensureStorage(world),actor,.(text: "Bună, mă bucur să te văd!",voice: "Ioana"))
+    storageInsert<Speech>(ensureStorage(world),actor,.(text: "Hey! It's good to see you.",voice: .AmericanMale))
     fin face = lifeNode(world,actor,"Expressions",.(0.0,0.0,0.0),false)
     fin jaw = sculptControl(world,face,"Lower lip",.(0.0,1.574,0.159),.(0.033,0.017,0.032))
     expressionArc(world,jaw,50,78,105,-0.0025)

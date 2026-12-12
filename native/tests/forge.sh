@@ -17,6 +17,8 @@ wait 6; command createLife; wait 4; command editRig effector; command editRig ik
 command editUndo; command editRedo; command editRig copyPose; command editRig face;\
 command editRig shift; command editRig pastePose; command editUndo; command editRedo;\
 command editRig shift; command editRig play; wait 14; command editRig stop;\
+command editRig wind; wait 9; command editRig body; command editRig walk; wait 12;\
+command editRig run; wait 14; command editRig stop; command editRig wind;\
 command showVehicles; command showAssistant invalid test scene; command askAssistant;\
 wait 95; command applyAssistant; command showAssistant test scene; command askAssistant;\
 wait 95; command applyAssistant; command editUndo; command editRedo; command fileSave; wait 8; quit"
@@ -37,6 +39,13 @@ assert scene[names.index('Shirt')]['parent'] == names.index('Spine')
 assert scene[names.index('Sleeve')]['parent'] == names.index('Arm 2 L')
 assert scene[names.index('Car')]['components']['VehicleSetup']['wheels'] == 6
 assert scene[names.index('Head')]['parent'] == names.index('Spine')
+head = scene[names.index('Head')]['components']
+assert head['Speech']['voice'] == 'AmericanFemale' and not head['Speech']['onStart']
+assert head['SecondaryMotion']['part'] == 'Hair'
+assert scene[names.index('Shirt')]['components']['SecondaryMotion']['part'] == 'Cloth'
+assert scene[names.index('Human')]['components']['LifeRig']['clip'] == 2
+assert all(not {'Speaker','SpeechPose','HairPose','FlexState','InstanceGeometry'} & e['components'].keys() for e in scene)
+assert sum('FaceTrack' in e['components'] for e in scene) == 9
 def poses(name):
     rows = scene[names.index(name)]['components']['RigTrack']['keys'].split(';')
     return {int(row.split(',')[1]): [float(n) for n in row.split(',')[2:]]

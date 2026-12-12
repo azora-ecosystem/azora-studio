@@ -506,7 +506,7 @@ func commitField(studio: Studio!) {
         if !focus.replace then setPhysicsRate(studio, focus.text)
     } else if focus.component == "CameraSpeed" {
         if !focus.replace then setViewportCameraSpeed(studio, focus.text)
-    } else if studio.scene.isAlive(entity) {
+    } else if studio.scene.isAlive(entity) && !focus.replace {
         if focus.numeric {
             fin number = parseNumber(focus.text, fieldNumber(studio.scene, entity, focus.component, focus.field, focus.axis))
             studio.rebaseSkyClock(entity, focus.component, focus.field)
@@ -985,6 +985,7 @@ react func main() {
                 } else {
                     // A click without a drag types into the field.
                     studio.focus.typing = true
+                    studio.focus.replace = true
                     studio.focus.text = formatDecimal(fieldNumber(studio.scene, entity, studio.focus.component, studio.focus.field, studio.focus.axis), 4)
                 }
                 studio.changed()
@@ -1048,8 +1049,10 @@ react func main() {
                     scrubMoved = false
                 } else {
                     fin current = if binding.component == "Name" then studio.nameOf(entity)
-                        else if binding.component == "PluginComponent" then externalComponentText(studio.scene, entity, binding.field) else ""
-                    studio.focus = FieldFocus(binding.component, binding.field, 0, true, false, current, input.x, 0.0, 0.0, studio.snapshot(entity), false)
+                        else if binding.component == "PluginComponent" then externalComponentText(studio.scene, entity, binding.field)
+                        else fieldText(studio.scene, entity, binding.component, binding.field)
+                    studio.focus = FieldFocus(binding.component, binding.field, 0, true, false, current, input.x, 0.0, 0.0, studio.snapshot(entity), false,
+                        binding.component != "Name" && binding.component != "PluginComponent")
                 }
                 studio.changed()
                 consumed = true
@@ -1326,6 +1329,7 @@ react func main() {
     }
     saveLayout(studio, pass.world)
     player.close()
+    studio.editorAudio.close()
     closeAssistant(studio)
     studio.pluginProcess.cancel()
     for plugin: Int in 0..<studio.plugins.size then studio.unloadPlugin(app, plugin)

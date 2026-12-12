@@ -16,6 +16,12 @@ actor['LifeRig']['clip'] = 0
 head, = [c for c in components if 'Portrait' in c]
 head['Speech']['onStart'] = True
 for c in components:
+    # A matte backdrop just behind the actor keeps the portrait free of grid lines.
+    if c.get('Name',{}).get('value') == 'Back wall':
+        c.pop('FusionMaterial', None)
+        c['Name']['value'] = 'Portrait backdrop'
+        c['Transform'].update(translation=[x,3,z-3.1], scale=[26,6,.2])
+        c['StandardMaterial'].update(color=[.85,.83,.80,1], emission=.49)
     slot = c.get('WardrobePart',{}).get('slot')
     if slot in ('Button','Coat'):
         c['Visibility']['visible'] = True

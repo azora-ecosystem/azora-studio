@@ -817,6 +817,7 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     // The engine's editor systems on the edited scene, as the game runs them: its weather, water, plants and roads.
     if studio.editorMatrices == 0 then studio.editorMatrices = azAlloc(sceneViewMatrixBytes)
     var overlay = Composition::of(studio.editorUi, "editor-systems")
+    if storageLength<Speaker>(ensureStorage(studio.scene)) > 0 && studio.editorAudio.mix == 0 then studio.editorAudio = audioOutputOpen()
     var frame: Game = .(studio.scene, app, overlay, studio.editorAudio)
     frame.camera = studio.camera.clone()
     frame.time.elapsedSecs = studio.editorTime.elapsedSecs
@@ -833,11 +834,23 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     dispatchEditor(studio.systems, .PreUpdate, frame, paused: frame.paused)
     dispatchEditor(studio.systems, .Update, frame, paused: frame.paused)
     dispatchEditor(studio.systems, .PostUpdate, frame, paused: frame.paused)
-    if studio.tracing && studio.editorFrames % 10 == 0 {
-        let voices = ensureStorage<Speaker>(studio.scene)
-        for i: Int in 0..<storageLength<Speaker>(voices) {
-            fin playing = voices.values[i].audio.&
+    if storageLength<Speaker>(ensureStorage(studio.scene)) > 0 && studio.editorAudio.engine != 0 && studio.editorAudio.beginBlock() > 0 {
+        mixSpeech(studio.scene,studio.editorAudio)
+        studio.editorAudio.endBlock()
+    }
+    let voices = ensureStorage<Speaker>(studio.scene)
+    var voiceIndex = storageLength<Speaker>(voices)
+    while voiceIndex > 0 {
+        voiceIndex--
+        fin playing = voices.values[voiceIndex].audio.&
+        fin ended = playing.phase == .Failed || playing.phase == .Finished || studio.editorAudio.engine == 0
+        if studio.tracing && (ended || studio.editorFrames % 10 == 0) {
             println("speech phase=${playing.phase.value} time=${playing.elapsed} jaw=${playing.sample.open} round=${playing.sample.round}")
+        }
+        if ended {
+            if playing.phase != .Finished then studio.notify("Could not synthesize the line or open audio output.",1)
+            storageRemove<Speaker>(voices,storageEntityAt<Speaker>(voices,voiceIndex))
+            studio.changed()
         }
     }
     fin skyEntity = sceneSkyLight(studio.scene)

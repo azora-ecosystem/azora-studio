@@ -48,7 +48,8 @@ done
 cp "$AZORA_ENGINE_HOME"/tools/{azon.py,azpm.py,build.sh,import-standard-materials.sh} "$ENGINE/tools/"
 cp "$AZORA_ENGINE_HOME/tools/shader-cook.sh" "$ENGINE/tools/shader-cook-source.sh"
 cp "$ROOT/tools/cook-bundled-shaders.sh" "$ENGINE/tools/shader-cook.sh"
-cp "$CONTENTS/MacOS/libazora_runtime.dylib" "$ENGINE/native/macos/"
+cp "$CONTENTS/MacOS/libazora_runtime.dylib" "$RUNTIME/libazora_voice.a" "$ENGINE/native/macos/"
+cp "$AZORA_ENGINE_HOME/runtime/voice/FLITE-LICENSE.txt" "$ENGINE/"
 printf '%s\n' "$VERSION" > "$RESOURCES/studio-version"
 /usr/libexec/PlistBuddy \
     -c "Set :CFBundleName Azora Studio $VERSION" \

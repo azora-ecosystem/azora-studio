@@ -90,7 +90,7 @@ func createLife(studio: Studio!, call: Invocation&) {
     fin at = forgePosition(studio)
     fin root = buildLife(studio.scene,at,studio.anatomy,studioPortrait(studio))
     fin source = voiceSource(studio.scene,root)
-    storageInsert<Speech>(ensureStorage(studio.scene),source,.(text: "Bună, mă bucur să te văd. Bine ai venit în Azora!",voice: "Ioana"))
+    storageInsert<Speech>(ensureStorage(studio.scene),source,.(text: "Hi, it's good to see you. Welcome to Azora!",voice: .AmericanFemale))
     recordAssembly(studio,root,"Create character")
     studio.poseRig = root
     studio.poseMode = 0
@@ -384,12 +384,23 @@ func editRig(studio: Studio!, call: Invocation&) {
         studio.changed()
         return
     }
+    if call.text == "dialogue" && owner.isValid {
+        fin source = voiceSource(studio.scene,node)
+        if !storageHas<Speech>(ensureStorage(studio.scene),source) {
+            fin before = studio.snapshot(source)
+            storageInsert<Speech>(ensureStorage(studio.scene),source,.())
+            studio.record(source,before,studio.scene.getParent(source).id,"Add speech")
+        }
+        studio.select(source)
+        studio.changed()
+        return
+    }
     if call.text == "speak" || call.text == "silence" {
         fin source = voiceSource(studio.scene,node)
         if call.text == "silence" then stopSpeaking(studio.scene,source)
         else {
             fin line = storageGetOrDefault<Speech>(ensureStorage(studio.scene),source,.())
-            if !speak(studio.scene,source,line.text,line.voice,line.wordsPerMinute) then studio.notify("Enter a line and choose an installed voice in Speech",1)
+            if !speakLine(studio.scene,source,line) then studio.notify("Enter a line of up to 1,600 characters",1)
         }
         studio.changed()
         return
@@ -735,13 +746,51 @@ impl pack LifePanel {
             fin selectedRig = inspectedRig(studio.scene,node)
             fin head = studio.portraitPreview
             fin portrait = selectedRig.isValid && studio.scene.isAlive(head) && storageHas<Portrait>(storageOf(studio.scene),head)
+            if selectedRig.isValid && !storageHas<Speech>(storageOf(studio.scene),node) {
+                Row(modifier: ::fillMaxWidth().height(26.0),spacing: 4.0,key: "dialogue") {
+                    rigButton(app,"Speak","speak",0,key: "speak")
+                    rigButton(app,"Stop voice","silence",0,key: "stop")
+                    rigButton(app,"Edit line","dialogue",0,key: "line")
+                }
+            }
             if selectedRig.isValid && storageHas<Speech>(storageOf(studio.scene),node) {
                 fin line = storageGet<Speech>(storageOf(studio.scene),node)
-                TextField("Speech","text",line.text,studio.focus,placeholder: "Enter dialogue…",key: "line")
+                FieldCaption("SPEECH  •  ENGLISH",key: "speech-heading")
+                Row(modifier: ::fillMaxWidth().height(24.0),key: "utterance") {
+                    TextField("Speech","text",line.text,studio.focus,placeholder: "Enter dialogue…",key: "line")
+                }
+                Row(modifier: ::fillMaxWidth().height(26.0),spacing: 4.0,key: "voice-picker") {
+                    fin preset = when line.voice {
+                        .AmericanFemale -> "American • Female"
+                        .AmericanMale -> "American • Male"
+                        .ScottishMale -> "Scottish • Male"
+                    }
+                    Press("fieldCycle",modifier: ::weight(1.0).height(25.0).sunken().rounded(4.0).hoverable(),
+                        target: node.id,text: "Speech.voice",center: true,key: "speaker") {
+                        Label(preset,app,studioTheme.text,11.5,key: "preset")
+                        Icon("chevron-down",studioTheme.muted,size: studioTheme.iconSmall,key: "next")
+                    }
+                    Press("fieldToggle",modifier: ::width(78.0).height(25.0).raised().rounded(4.0).hoverable(),
+                        target: node.id,text: "Speech.onStart",center: true,key: "auto") {
+                        Label(if line.onStart then "Auto on" else "Auto off",app,if line.onStart then studioTheme.accent else studioTheme.muted,11.5)
+                    }
+                }
+                Row(modifier: ::fillMaxWidth().height(16.0),spacing: 4.0,key: "voice-captions") {
+                    for label in ["WPM","Pitch","Volume"] {
+                        Row(modifier: ::weight(1.0).height(16.0),key: label) {
+                            Label(label,app,studioTheme.muted,10.5)
+                        }
+                    }
+                }
+                Row(modifier: ::fillMaxWidth().height(24.0),spacing: 4.0,key: "delivery") {
+                    NumberField("Speech","wordsPerMinute",0,line.wordsPerMinute as Double,studio.focus,key: "rate")
+                    NumberField("Speech","pitch",0,line.pitch,studio.focus,key: "pitch")
+                    NumberField("Speech","volume",0,line.volume,studio.focus,key: "volume")
+                }
                 Row(modifier: ::fillMaxWidth().height(26.0),spacing: 4.0,key: "voice") {
                     rigButton(app,"Speak","speak",0,key: "speak")
                     rigButton(app,"Stop voice","silence",0,key: "silence")
-                    Label(if line.voice == "" then "System" else line.voice,app,studioTheme.muted,11.0,key: "name")
+                    if storageHas<Speaker>(storageOf(studio.scene),node) then Label("●",app,studioTheme.accent,11.0,key: "active")
                 }
             }
             if portrait {

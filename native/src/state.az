@@ -1195,6 +1195,20 @@ func setFieldFlag(world: World!, entity: Entity, component: String, field: Strin
     }
 }
 
+func fieldText(world: World!, entity: Entity, component: String, field: String): String {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if component == reflect<C>.declName && storageHas<C>(ensureStorage(world),entity) {
+            fin value = storageGet<C>(ensureStorage(world),entity)
+            inline for f in reflect<C>.fields {
+                inline if f.typeName == "String" {
+                    if field == f.name then return value.${f.name}
+                }
+            }
+        }
+    }
+    return ""
+}
+
 func setFieldText(world: World!, entity: Entity, component: String, field: String, text: String) {
     inline for C in reflect<*>.withAnnot<Inspectable> {
         if component == reflect<C>.declName && storageHas<C>(ensureStorage(world), entity) {

@@ -14,6 +14,9 @@ if [[ -z "${AZORA_ENGINE_RUNTIME_DIR:-}" && ( ! -f "$RUNTIME/libazora_runtime.dy
     "$ENGINE/runtime/src/ffi/az_ffi.c" -nt "$RUNTIME/libazora_runtime.dylib" ) ]]; then
     bash "$ENGINE/runtime/build.sh" "$RUNTIME"
 fi
+if [[ -z "${AZORA_ENGINE_RUNTIME_DIR:-}" && -f "$ENGINE/runtime/voice/build.sh" ]]; then
+    bash "$ENGINE/runtime/voice/build.sh" "$RUNTIME"
+fi
 MODE="${1:-studio}"
 case "$MODE" in
     studio) ENTRY=window ;;
@@ -71,6 +74,9 @@ EXPORTS=()
     ${FLAGS[@]+"${FLAGS[@]}"} -o "$BUILD/azora-$MODE.next"
 APP="$BUILD/Azora $MODE Development.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+if [ -f "$ENGINE/runtime/voice/FLITE-LICENSE.txt" ]; then
+    cp "$ENGINE/runtime/voice/FLITE-LICENSE.txt" "$APP/Contents/Resources/"
+fi
 cp "$RUNTIME/libazora_runtime.dylib" "$BUILD/"
 cp "$BUILD/libazora_runtime.dylib" "$APP/Contents/MacOS/"
 cat > "$APP/Contents/Info.plist" <<EOF

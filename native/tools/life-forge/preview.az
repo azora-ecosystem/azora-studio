@@ -13,7 +13,7 @@ import engine.weather.wind
 func portraitControls(frame: Game!, actors: @query [LifeRig!,Transform&], lines: @query [Speech&], winds: @query [Wind!]) {
     let app: App! = frame.window
     if app.keyJustPressed(.Space) {
-        lines.unpack { actor, line -> speak(frame.world,actor,line.text,line.voice,line.wordsPerMinute) }
+        lines.unpack { actor, line -> speak(frame.world,actor,line.text) }
     }
     if app.keyJustPressed(.W) {
         winds.unpack { _, breeze -> breeze.enabled = !breeze.enabled }
