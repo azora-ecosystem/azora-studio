@@ -89,6 +89,8 @@ func createLife(studio: Studio!, call: Invocation&) {
     if studio.anatomy.kind == .Human && studio.humanStyle == .Portrait && !importPortrait(studio) then return
     fin at = forgePosition(studio)
     fin root = buildLife(studio.scene,at,studio.anatomy,studioPortrait(studio))
+    fin source = voiceSource(studio.scene,root)
+    storageInsert<Speech>(ensureStorage(studio.scene),source,.(text: "Bună, mă bucur să te văd. Bine ai venit în Azora!",voice: "Ioana"))
     recordAssembly(studio,root,"Create character")
     studio.poseRig = root
     studio.poseMode = 0
@@ -377,6 +379,21 @@ func editRig(studio: Studio!, call: Invocation&) {
     fin previewing = studio.poseMode != 0
     fin at = studio.poseFrame
     studio.poseRig = owner
+    if call.text == "wind" && owner.isValid {
+        studio.breezeRig = if studio.breezeRig == owner then Entity::invalid else owner
+        studio.changed()
+        return
+    }
+    if call.text == "speak" || call.text == "silence" {
+        fin source = voiceSource(studio.scene,node)
+        if call.text == "silence" then stopSpeaking(studio.scene,source)
+        else {
+            fin line = storageGetOrDefault<Speech>(ensureStorage(studio.scene),source,.())
+            if !speak(studio.scene,source,line.text,line.voice,line.wordsPerMinute) then studio.notify("Enter a line and choose an installed voice in Speech",1)
+        }
+        studio.changed()
+        return
+    }
     if studio.scene.isAlive(studio.portraitPreview) {
         if call.text == "front" || call.text == "angle" || call.text == "profile" {
             studio.camera.yaw = if call.text == "front" then 0.0 else if call.text == "angle" then -30.0 else -80.0
@@ -507,14 +524,15 @@ func editRig(studio: Studio!, call: Invocation&) {
         studio.changed()
         return
     }
-    if call.text == "clip" && owner.isValid {
+    if (call.text == "clip" || call.text == "run" || call.text == "walk") && owner.isValid {
+        fin mode = if call.text == "walk" then 1 else if call.text == "run" then 2 else call.arg
         fin before = studio.snapshot(owner)
         var settings = rig.clone()
-        settings.clip = call.arg
+        settings.clip = mode
         if storageHas<LifeSkin>(ensureStorage(studio.scene),owner) {
             var skin = storageGet<LifeSkin>(ensureStorage(studio.scene),owner).clone()
-            skin.first = if call.arg == 0 then 0 else if call.arg == 1 then 180 else if call.arg == 2 then 240 else 280
-            skin.count = if call.arg == 0 then 180 else if call.arg == 1 then 60 else if call.arg == 2 then 40 else 28
+            skin.first = if mode == 0 then 0 else if mode == 1 then 180 else if mode == 2 then 240 else 280
+            skin.count = if mode == 0 then 180 else if mode == 1 then 60 else if mode == 2 then 40 else 28
             settings.frames = skin.count
             storageInsert<LifeSkin>(ensureStorage(studio.scene),owner,take skin)
         }
@@ -717,10 +735,20 @@ impl pack LifePanel {
             fin selectedRig = inspectedRig(studio.scene,node)
             fin head = studio.portraitPreview
             fin portrait = selectedRig.isValid && studio.scene.isAlive(head) && storageHas<Portrait>(storageOf(studio.scene),head)
+            if selectedRig.isValid && storageHas<Speech>(storageOf(studio.scene),node) {
+                fin line = storageGet<Speech>(storageOf(studio.scene),node)
+                TextField("Speech","text",line.text,studio.focus,placeholder: "Enter dialogue…",key: "line")
+                Row(modifier: ::fillMaxWidth().height(26.0),spacing: 4.0,key: "voice") {
+                    rigButton(app,"Speak","speak",0,key: "speak")
+                    rigButton(app,"Stop voice","silence",0,key: "silence")
+                    Label(if line.voice == "" then "System" else line.voice,app,studioTheme.muted,11.0,key: "name")
+                }
+            }
             if portrait {
                 fin mat = storageGet<Portrait>(storageOf(studio.scene),head)
                 Row(modifier: ::fillMaxWidth().height(26.0),spacing: 8.0,key: "portrait-header") {
                     Label("Portrait",app,studioTheme.text,14.0,bold: true,key: "title")
+                    rigButton(app,if studio.breezeRig == selectedRig then "Wind on" else "Test wind","wind",0,key: "wind")
                     rigButton(app,"Full body","body",0,key: "exit")
                 }
                 Row(modifier: ::fillMaxWidth().height(26.0),spacing: 3.0,key: "lens") {
@@ -746,7 +774,9 @@ impl pack LifePanel {
                 }
                 fin channelList = storageOf<FaceTrack>(studio.scene)
                 fin activeClip = storageGet<LifeRig>(storageOf(studio.scene),selectedRig).clip
-                for index: Int in 0..<storageLength<FaceTrack>(channelList) {
+                for slot: Int in 0..<9 {
+                  for index: Int in 0..<storageLength<FaceTrack>(channelList) {
+                    if channelList.values[index].channel.value != slot then continue
                     fin part = storageEntityAt<FaceTrack>(channelList,index)
                     if studio.scene.getParent(part) == head && storageHas<Transform>(storageOf(studio.scene),part) &&
                         storageHas<RigTrack>(storageOf(studio.scene),part) {
@@ -754,8 +784,10 @@ impl pack LifePanel {
                         fin rest = storageGet<Transform>(storageOf(studio.scene),part)
                         fin pct = if studio.poseMode == 0 then rest.translation.y*10000.0 else
                             sampleKeys(readKeys(track.keys),activeClip,studio.poseFrame as Double,track.interpolation,rest).translation.y*10000.0
-                        forgeStep(app,"${entityName(studio,part)} %",40+channelList.values[index].channel.value,pct,0,key: "channel-${index}")
+                        forgeStep(app,"${entityName(studio,part)} %",40+slot,pct,0,key: "channel-${slot}")
+                        break
                     }
+                  }
                 }
             } else {
                 Row(modifier: ::fillMaxWidth().height(22.0),key: "header-row") {
@@ -828,13 +860,14 @@ impl pack LifePanel {
                         Row(modifier: ::fillMaxWidth().height(25.0),spacing: 3.0,key: "frame-view") {
                             rigButton(app,"Focus face","face",0,key: "face")
                             rigButton(app,"Full body","body",0,key: "body")
+                            if !sam then rigButton(app,if studio.breezeRig == owner then "Wind on" else "Test wind","wind",0,key: "wind")
                         }
                         Row(modifier: ::fillMaxWidth().height(26.0),spacing: 3.0,key: "clips") {
                             Label("Clip ${clip}",app,studioTheme.muted,11.0,key: "clip")
                             rigButton(app,"Idle","clip",0,key: "idle")
                             rigButton(app,"Walk","clip",1,key: "walk")
+                            rigButton(app,"Run","clip",2,key: "run")
                             if sam {
-                                rigButton(app,"Run","clip",2,key: "run")
                                 rigButton(app,"Jump","clip",3,key: "jump")
                             }
                         }

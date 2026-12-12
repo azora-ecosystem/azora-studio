@@ -170,8 +170,8 @@ blush = gauss((abs(x)-39)/24, (y+23)/17)*smooth(42, 85, z)
 brow_u = np.clip((abs(x)-12)/44, 0, 1)
 brow_y = 16.9+5*np.sin(brow_u*2.98)-brow_u**4*4
 brow = (1-smooth(.6, 4.7, abs(y-brow_y)))*smooth(10, 18, abs(x))*(1-smooth(48, 57, abs(x)))*smooth(46, 64, z)
-scalp = np.clip(smooth(44, 56, y)+smooth(66, 84, -z), 0, 1)
-hair_shadow = smooth(24, 63, -x)*smooth(28, 82, z)
+scalp = np.clip(smooth(58, 76, y)+smooth(66, 84, -z), 0, 1)
+hair_shadow = smooth(20, 66, -x)*smooth(28, 82, z)
 mouth = (st[:, 1] > .89) & (z > 20)
 masks = np.c_[blush, brow, scalp, hair_shadow]
 emit(v[p], n[p], st, 0, np.c_[ao[p], lips, mouth],
@@ -200,7 +200,7 @@ def strips(curve, width, facing, material, seed, shade, move=None):
 for side in [-1, 1]:
     count = 570
     u = rng.uniform(0, 1, count)
-    w = rng.normal(0, 1, count)
+    w = np.clip(rng.normal(0, 1, count),-1.6,1.65)
     h = np.clip(np.sin(u*np.pi)*2.1+1.15, .3, 3.2)
     cx = 12+u*42
     cy = 16+5*np.sin(u*np.pi*.95)-u**4*4+w*h*.49
@@ -253,7 +253,7 @@ def ellipsoid(center, size, material, detail, rings=32, columns=64):
     q = np.arange(len(vec)).reshape(rings+1, columns+1)[:-1, :-1, None]+[0, 1, columns+2, columns+1]
     if material == 4:
         # Rounded incisal edges and a curved dental arch, behind the inner lip.
-        vec = np.sign(vec)*abs(vec)**.34
+        vec = np.sign(vec)*abs(vec)**.26
     pos = center+size*vec
     if material == 4:
         pos[:, 2] -= .031*pos[:, 0]**2
@@ -265,7 +265,7 @@ for sign in [-1, 1]:
 # Tooth crowns are separate surfaces behind the lips.
 for i in range(-3, 3):
     x = (i+.5)*7.0
-    ellipsoid([x, -58.4+.004*x*x, 90.9], [3.46, 5.25, 2.2], 4, [0, 0, 0], 10, 12)
+    ellipsoid([x, -58.4+.001*x*x, 90.9], [3.53, 5.6, 2.2], 4, [0, 0, 0], 10, 12)
 
 
 def cubic(a, b, c, d, t):
@@ -278,24 +278,24 @@ for side in [-1, 1]:
     u = np.linspace(0, 1, count)**1.39
     flyaway = rng.uniform(0, 1, count) < .24
     lift = 2.8+1.4*np.sin(u*56)+rng.uniform(0, 1.7, count)+flyaway*rng.normal(3.2, 1.6, count)
-    z = 96-199*u
+    z = 89-192*u
     rad = np.sqrt(np.maximum(.012, 1-((z-3)/102)**2))
-    part = 24*(1-u) + rng.uniform(-1.9,1.9,count) + 1.8*np.sin(56*u)
+    part = 26*(1-u) + rng.uniform(-3.1,3.1,count) + 2.8*np.sin(43*u)
     side_extent = side*rad*89
-    height = rad*119+lift
+    height = rad*119+lift+4*np.exp(-u*16)
     ripple = np.sin(u*48)*1.3+rng.normal(0, .8, count)
     front = np.exp(-u*8)
-    hem = -96+rng.normal(0, 1.4, count)-np.sin(u*5)*4+front*11+flyaway*rng.normal(1, 4, count)
+    hem = -99+rng.normal(0, 1.15, count)+np.sin(u*5)*4-front*4+flyaway*rng.normal(1, 2.5, count)
     def row(x, y, z):
         return np.stack(np.broadcast_arrays(x, y, z), axis=1)[:, None, :]
     start = row(part, height+1, z)
-    mid = row(side_extent+side*(4+lift+front*(-3 if side==-1 else 35)), 12+1*front, z+front*(6 if side==-1 else -42))
-    end = row(side_extent+side*(front*23+lift+7), hem, z-front*(12 if side==-1 else 45))
+    mid = row(side_extent+side*(5+lift+front*(-8 if side==-1 else 25)), 12+front, z+front*(13 if side==-1 else -48))
+    end = row(side_extent+side*(front*16+lift-6), hem, z-front*(17 if side==-1 else 49))
     t = np.linspace(0, 1, 21)[None, :, None]
-    top = cubic(start, row(part+side*rad*82, height+17, z+front*12),
-                row(side_extent+side*(lift+front*9), height*.80-4*front, z+front*24), mid, t)
+    top = cubic(start, row(part+side*rad*68, height+25-8*front, z+front*14),
+                row(side_extent+side*(lift+front*5), height*.77-17*front, z+front*21), mid, t)
     bottom = cubic(mid, row(side_extent+side*(8+lift+front*(1 if side==-1 else 31)), -26, z-front*(9 if side==-1 else 76)),
-                   row(side_extent+side*(lift+10+front*19), -85, z-front*(9 if side==-1 else 53)), end, t)
+                   row(side_extent+side*(lift+12+front*17), -82, z-front*(8 if side==-1 else 49)), end, t)
     paths = np.concatenate([top[:, :-1], bottom], axis=1)
     # Smooth the tangent through the shoulder of each arc.
     for _ in range(25):
@@ -303,10 +303,25 @@ for side in [-1, 1]:
     t = np.linspace(0, 1, paths.shape[1])[None, :]
     paths[:, :, 0] += ripple[:, None]*np.sin(t*7)+side*np.sin(u*19)[:, None]*3*t
     paths[:, :, 2] += ripple[:, None]*np.sin(t*4)+3*np.sin(u[:,None]*36)*np.sin(t*7)
-    width = np.where(flyaway, rng.uniform(.08, .20, count), rng.uniform(.8, 2.0, count))
+    # Retain volume at the part, roll in toward the nape, then let a few fine
+    # strands fall forward. Smooth strand groups preserve a coherent silhouette.
+    phase = np.sin(u[:,None]*38)
+    paths[:, :, 0] += 3*phase*np.sin(t*np.pi*1.6)**2
+    paths[:, :, 0] += side*flyaway[:,None]*np.sin(t*5+u[:,None]*115)*3.2
+    paths[:, :, 2] += side*flyaway[:,None]*np.sin(t*9+u[:,None]*132)*3.5
+    width = np.where(flyaway, rng.uniform(.10, .29, count), rng.uniform(.65, 1.58, count))
     facing = unit((paths-[0, 0, 0])*[1, 1, .84])
     shade = rng.uniform(.83, 1.18, count)+.115*np.sin(47*u)+.1*np.sin(34*u)
-    strips(paths, width[:, None]*(1-.96*t**14), facing, 3, rng.random(count), shade)
+    strips(paths, width[:, None]*(1-.98*t**11), facing, 3, rng.random(count), shade)
+    # Wisps sweep over the outer temple and follow the cheek.
+    front_paths = paths[:135:2].copy()
+    a = rng.uniform(0, 1, (len(front_paths),1))
+    fall = np.sin(t*np.pi)*a
+    front_paths[:, :, 0] -= side*fall*(13 if side == -1 else 7)
+    front_paths[:, :, 2] += fall*(9 if side == -1 else 6)
+    front_paths[:, :, 1] -= np.sin(t*np.pi*1.3)*a*7
+    strips(front_paths, (.13+.33*a)*(1-.99*t**6), unit(front_paths), 3,
+           rng.random(len(a)), rng.uniform(.95,1.4,len(a)))
 
 # The rear curtain connects the combs behind the ears. A few front
 # wisps break up the hairline, with a different overshoot on each side.
@@ -316,8 +331,8 @@ for side in [-1, 1]:
     a = side*u*1.1
     t = np.linspace(0, 1, 20)[None, :]
     envelope = .68+.32*np.sin(np.minimum(1.0, t*2.7)*np.pi/2)
-    paths = np.stack([np.sin(a)[:, None]*(91+3*np.sin(t*np.pi))*envelope,
-                      50-t*(148+rng.normal(0, 3, (count, 1))),
+    paths = np.stack([np.sin(a)[:, None]*(83+10*np.sin(t*np.pi))*envelope,
+                      50-t*(147+rng.normal(0, 1.3, (count, 1))),
                       -(103+4*np.sin(t*np.pi))*np.cos(a)[:, None]*envelope], axis=2)
     strips(paths, np.ones((count, 1))*2.4*(1-.98*t**10), unit(paths*[1, 0, 1]), 3,
            rng.random(count), rng.uniform(.72, 1.17, count))

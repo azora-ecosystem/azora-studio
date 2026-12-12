@@ -833,6 +833,13 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     dispatchEditor(studio.systems, .PreUpdate, frame, paused: frame.paused)
     dispatchEditor(studio.systems, .Update, frame, paused: frame.paused)
     dispatchEditor(studio.systems, .PostUpdate, frame, paused: frame.paused)
+    if studio.tracing && studio.editorFrames % 10 == 0 {
+        let voices = ensureStorage<Speaker>(studio.scene)
+        for i: Int in 0..<storageLength<Speaker>(voices) {
+            fin playing = voices.values[i].audio.&
+            println("speech phase=${playing.phase.value} time=${playing.elapsed} jaw=${playing.sample.open} round=${playing.sample.round}")
+        }
+    }
     fin skyEntity = sceneSkyLight(studio.scene)
     fin drawnSky = !portrait && drawPhysicalSky(app,studio,rect,skyTime)
     if portrait {
@@ -878,6 +885,9 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
             limbPreview = solveEditorLimb(studio,studio.poseRig,studio.draggedLimb,settings.clip,studio.limbDelta.clone(),true)
         }
     }
+    fin previewWind = studio.scene.isAlive(studio.breezeRig)
+    fin secondaryDelta = if studio.poseMode == 2 || previewWind then clampValue(app.deltaTime(),0.0,0.1) else delta
+    simulateSecondary(studio.scene,studio.editorTime.elapsedSecs,secondaryDelta,studio.breezeRig)
     if portrait {
         app.setLightDirection(0.86,0.48,0.27)
     } else if lit {

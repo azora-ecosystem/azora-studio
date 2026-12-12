@@ -1,0 +1,45 @@
+// Portrait demo. All voice, wind, wardrobe and animation settings live in the scene.
+import engine.core
+import engine.ecs
+import engine.game
+import engine.gpu.draw
+import engine.input
+import engine.lifeforge
+import engine.math
+import engine.scene
+import engine.weather.wind
+
+@System(phase: .PreUpdate)
+func portraitControls(frame: Game!, actors: @query [LifeRig!,Transform&], lines: @query [Speech&], winds: @query [Wind!]) {
+    let app: App! = frame.window
+    if app.keyJustPressed(.Space) {
+        lines.unpack { actor, line -> speak(frame.world,actor,line.text,line.voice,line.wordsPerMinute) }
+    }
+    if app.keyJustPressed(.W) {
+        winds.unpack { _, breeze -> breeze.enabled = !breeze.enabled }
+    }
+    actors.unpack { _, rig, root ->
+        if app.keyJustPressed(.Digit1) then rig.clip = 0
+        if app.keyJustPressed(.Digit2) then rig.clip = 1
+        if app.keyJustPressed(.Digit3) then rig.clip = 2
+        if app.keyJustPressed(.Digit1) || app.keyJustPressed(.Digit2) || app.keyJustPressed(.Digit3) {
+            fin portrait = rig.clip == 0
+            frame.camera.target = root.translation.add(.(0.0,if portrait then 1.63 else 0.94,0.0))
+            frame.camera.distance = if portrait then 0.98 else 3.65
+            frame.camera.fov = if portrait then 18.0 else 34.0
+            frame.camera.yaw = if portrait then 4.0 else -35.0
+            frame.camera.pitch = 0.0
+        }
+    }
+}
+
+@System(phase: .Render)
+func portraitLegend(window: App!, winds: @query [Wind!]) {
+    winds.unpack { _, breeze ->
+        fin wind = if breeze.enabled then "Wind on" else "Wind off"
+        fin text = "1   Portrait      2   Walk      3   Run      Space   Speak      W   ${wind}"
+        fin width = window.uiTextWidthFont(text,14.0,uiFontSemibold)+32.0
+        window.uiRoundRect(18.0,18.0,width,36.0,10.0,0.04,0.06,0.11,0.86)
+        window.uiTextFont(text,34.0,27.0,14.0,0.96,0.96,0.97,uiFontSemibold)
+    }
+}

@@ -552,6 +552,7 @@ pack Studio {
     var poseFrame: Int = 0
     var poseMode: Int = 0
     var poseRig: Entity = ::invalid
+    var breezeRig: Entity = ::invalid
     var portraitPreview: Entity = ::invalid
     var copiedRig: Entity = ::invalid
     var copiedPose: Array<CopiedJoint> = []
@@ -770,6 +771,7 @@ impl Studio {
         self.foliageBrush = .()
         self.poseMode = 0
         self.poseRig = ::invalid
+        self.breezeRig = ::invalid
         self.portraitPreview = ::invalid
         self.copiedRig = ::invalid
         self.copiedPose = []
