@@ -3,6 +3,7 @@ import std.string
 import engine.core
 import engine.ecs
 import engine.game
+import engine.game.motion
 import engine.gpu.draw
 import engine.input
 import engine.landscape.staticcollision
@@ -17,6 +18,9 @@ pack FirstPerson {
     var mouseX: Double = 0.0
     var mouseY: Double = 0.0
     var looking: Bool = false
+    var walk: Double = 0.0
+    var slide: Double = 0.0
+    var stride: Double = 0.0
 }
 
 @System(phase: .Startup)
@@ -35,6 +39,7 @@ func blocked(world: World!, position: Vec3&): Bool {
     let colliders = ensureStorage<Collision>(world)
     let poses = ensureStorage<Transform>(world)
     for i: Int in 0..<storageLength<Collision>(colliders) {
+        if !colliders.values[i].enabled then continue
         fin index = storageIndexOf<Transform>(poses, storageEntityAt<Collision>(colliders, i))
         if index < 0 then continue
         fin box = poses.values[index].&
@@ -105,19 +110,32 @@ func playFirstPerson(frame: Game!, players: @query [FirstPerson!, Transform!]) {
         if window.keyDown(.Right) then frame.camera.yaw -= dt * 85.0
         if window.keyJustPressed(.R) {
             pose.translation = player.start.clone()
+            player.walk = 0.0
+            player.slide = 0.0
+            player.stride = 0.0
             frame.camera.yaw = 0.0
             frame.camera.pitch = -3.5
             resetTargets(world)
         }
         fin yaw = frame.camera.yaw * degreesToRadians
-        fin forward = (if window.keyDown(.W) then 1.0 else 0.0) - (if window.keyDown(.S) then 1.0 else 0.0)
-        fin strafe = (if window.keyDown(.D) then 1.0 else 0.0) - (if window.keyDown(.A) then 1.0 else 0.0)
-        fin speed = dt * (if window.keyDown(.Shift) then 7.0 else 4.5)
+        fin forward: Double = (if window.keyDown(.W) then 1.0 else 0.0) - (if window.keyDown(.S) then 1.0 else 0.0)
+        fin strafe: Double = (if window.keyDown(.D) then 1.0 else 0.0) - (if window.keyDown(.A) then 1.0 else 0.0)
+        fin speed = axisScale(strafe,forward)*(if window.keyDown(.Shift) then 7.0 else 4.5)
+        player.walk = dampSpeed(player.walk,forward*speed,18.0,dt)
+        player.slide = dampSpeed(player.slide,strafe*speed,18.0,dt)
         var eye = pose.translation.clone()
-        eye.x = clampValue(eye.x + (strafe * cos(yaw) - forward * sin(yaw)) * speed, -15.0, 15.0)
-        if blocked(world, eye) then eye.x = pose.translation.x
-        eye.z = clampValue(eye.z - (strafe * sin(yaw) + forward * cos(yaw)) * speed, -17.0, 17.0)
-        if blocked(world, eye) then eye.z = pose.translation.z
+        fin steps = (ceil(dt*100.0) as Int)+1
+        fin step = dt/(steps as Double)
+        for i: Int in 0..<steps {
+            fin last = eye.clone()
+            eye.x = clampValue(eye.x+(player.slide*cos(yaw)-player.walk*sin(yaw))*step,-15.0,15.0)
+            if blocked(world,eye) then eye.x = last.x
+            eye.z = clampValue(eye.z-(player.slide*sin(yaw)+player.walk*cos(yaw))*step,-17.0,17.0)
+            if blocked(world,eye) then eye.z = last.z
+        }
+        fin distance = eye.distanceTo(pose.translation)
+        player.stride += distance*2.9
+        eye.y = player.start.y+sin(player.stride*2.0)*clampValue(distance,0.0,0.055)*0.32
         pose.translation = eye.clone()
         pose.rotation.x = frame.camera.pitch
         pose.rotation.y = frame.camera.yaw

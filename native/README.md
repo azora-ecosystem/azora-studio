@@ -5,6 +5,8 @@ The native compiler is the existing semantic pipeline compiled with Kotlin/Nativ
 it needs no JVM at runtime. This remains a development build with open product
 qualification gates, recorded in `NATIVE_ARCHITECTURE.md`.
 
+See the [Life Forge, Vehicle Workshop and ChatGPT guide](FORGE.md) for editor controls, code examples and the scene enum migration.
+
 ## Run it
 
 ```sh

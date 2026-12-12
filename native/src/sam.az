@@ -1,0 +1,71 @@
+module studio.sam
+
+import engine.ecs
+import engine.math
+import engine.scene
+import engine.lifeforge
+
+func samExpressions(world: World!, actor: Entity) {
+    fin face = lifeNode(world,actor,"Expressions",.(0.0,0.0,0.0),false)
+    fin jaw = sculptControl(world,face,"Lower lip",.(0.0,1.574,0.159),.(0.033,0.017,0.032))
+    expressionArc(world,jaw,50,78,105,-0.0025)
+    sculptControl(world,face,"Chin",.(0.0,1.55,0.15),.(0.054,0.043,0.045))
+    sculptControl(world,face,"Nose tip",.(0.0,1.615,0.171),.(0.019,0.022,0.027))
+    for side: Int in 0..<2 {
+        fin sign: Double = if side == 0 then 1.0 else -1.0
+        fin suffix = if side == 0 then "L" else "R"
+        fin brow = sculptControl(world,face,"Brow ${suffix}",.(0.032*sign,1.666,0.153),.(0.034,0.021,0.032))
+        expressionArc(world,brow,36+side*2,53+side*2,80,if side == 0 then 0.0035 else 0.002)
+        fin corner = sculptControl(world,face,"Smile ${suffix}",.(0.025*sign,1.582,0.153),.(0.022,0.022,0.033))
+        expressionArc(world,corner,25,76+side*4,144,0.0048)
+        fin cheek = sculptControl(world,face,"Cheek ${suffix}",.(0.041*sign,1.614,0.143),.(0.032,0.029,0.03))
+        expressionArc(world,cheek,36,74,129,0.0025)
+        fin upper = sculptControl(world,face,"Upper lid ${suffix}",.(0.031*sign,1.654,0.147),.(0.021,0.010,0.018))
+        fin lower = sculptControl(world,face,"Lower lid ${suffix}",.(0.031*sign,1.643,0.147),.(0.021,0.010,0.018))
+        for first in [32,146] {
+            expressionArc(world,upper,first,first+3,first+7,-0.0058)
+            expressionArc(world,lower,first,first+3,first+7,0.0029)
+        }
+    }
+}
+
+/** Control map for the bundled AZS1 Sam mesh. Pivots are expressed in metres.
+ * The file has baked joint palettes and no hierarchy or joint names. */
+func rigSam(world: World!, actor: Entity) {
+    samExpressions(world,actor)
+    fin pelvis = skinJoint(world,actor,"Sam • Pelvis",5,.(0.0,0.94,0.0))
+    fin lower = skinJoint(world,pelvis,"Sam • Lumbar",6,.(0.0,1.015,0.0))
+    fin spine = skinJoint(world,lower,"Sam • Spine",7,.(0.0,1.13,0.012))
+    fin chest = skinJoint(world,spine,"Sam • Chest",8,.(0.0,1.29,0.015))
+    fin neck = skinJoint(world,chest,"Sam • Neck",50,.(0.0,1.50,0.02))
+    fin head = skinJoint(world,neck,"Sam • Head",51,.(0.0,1.565,0.035))
+    lifeKey(world,head,0,.(0.0,0.0,0.0))
+    lifeKey(world,head,58,.(1.0,8.0,-2.0))
+    lifeKey(world,head,104,.(-2.0,-5.0,1.0))
+    lifeKey(world,head,180,.(0.0,0.0,0.0))
+    for side: Int in 0..<2 {
+        fin sign: Double = if side == 0 then 1.0 else -1.0
+        fin suffix = if side == 0 then "L" else "R"
+        fin arm = 9+side*20
+        fin clavicle = skinJoint(world,chest,"Clavicle ${suffix}",arm,.(0.044*sign,1.46,0.02))
+        fin shoulder = skinJoint(world,clavicle,"Shoulder ${suffix}",arm+1,.(0.164*sign,1.44,0.02))
+        fin elbow = skinJoint(world,shoulder,"Elbow ${suffix}",arm+2,.(0.35*sign,1.225,0.025))
+        skinJoint(world,elbow,"Forearm twist ${suffix}",28+side*21,.(0.42*sign,1.16,0.11))
+        fin wrist = skinJoint(world,elbow,"Wrist ${suffix}",arm+3,.(0.49*sign,1.09,0.195))
+        for digit: Int in 0..<5 {
+            fin label = when digit {
+                0 -> "Index"
+                1 -> "Middle"
+                2 -> "Little"
+                3 -> "Ring"
+                else -> "Thumb"
+            }
+            fin x: Double = if digit == 4 then 0.49 else 0.53+0.009*(digit as Double)
+            fin z: Double = if digit == 4 then 0.25 else if digit == 2 then 0.249 else if digit == 3 then 0.268 else 0.306-0.017*(digit as Double)
+            skinJoint(world,wrist,"${label} ${suffix}",13+side*21+digit*3,.(x*sign,1.035,z),3)
+        }
+        fin hip = skinJoint(world,pelvis,"Hip ${suffix}",52+side*2,.(0.091*sign,0.94,0.01))
+        fin knee = skinJoint(world,hip,"Knee ${suffix}",53+side*2,.(0.144*sign,0.51,0.03))
+        skinJoint(world,knee,"Ankle ${suffix}",side*2,.(0.195*sign,0.10,0.005),2)
+    }
+}

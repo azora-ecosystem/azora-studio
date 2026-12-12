@@ -1,0 +1,402 @@
+module studio.assistant
+
+import std.container.list
+import std.serializer
+import std.math
+import std.string
+import engine.core
+import engine.ecs
+import engine.io
+import engine.math
+import engine.objc
+import engine.scene
+import engine.scene.io
+import engine.gizmos
+import engine.vehicles
+import engine.vehicles.workshop
+import engine.lifeforge
+import studio.state
+import studio.host
+import studio.ui
+import studio.commands
+import studio.os
+import studio.forge
+
+// A native panel. AppKit owns text input, selection, clipboard and scrollback.
+// Its actions are routed through the same command table as the main menu.
+func chatView(owner: Long, name: String, x: Double, y: Double, w: Double, h: Double): Long {
+    fin node = azSendQuad(send0(cls(name),sel("alloc")),sel("initWithFrame:"),x,y,w,h)
+    send1(owner,sel("addSubview:"),node)
+    send0(node,sel("release"))
+    return node
+}
+
+func chatLabel(owner: Long, label: String, y: Double, w: Double): Long {
+    fin view = chatView(owner,"NSTextField",18.0,y,w,23.0)
+    send1(view,sel("setEditable:"),0)
+    send1(view,sel("setBordered:"),0)
+    send1(view,sel("setDrawsBackground:"),0)
+    send1(view,sel("setStringValue:"),nsString(label))
+    return view
+}
+
+func chatAction(studio: Studio!, view: Long, command: String) {
+    send1(view,sel("setTarget:"),studio.chat.target)
+    send1(view,sel("setAction:"),sel("studioMenuChosen:"))
+    send1(view,sel("setTag:"),studio.menuEntries.size as Long)
+    studio.menuEntries.add(MenuEntry("","",0,0,"",false,command,""))
+}
+
+func chatButton(studio: Studio!, owner: Long, title: String, command: String, x: Double, y: Double, width: Double): Long {
+    fin button = chatView(owner,"NSButton",x,y,width,32.0)
+    send1(button,sel("setTitle:"),nsString(title))
+    send1(button,sel("setBezelStyle:"),1)
+    chatAction(studio,button,command)
+    return button
+}
+
+func chatStatus(chat: AssistantSession&, message: String) {
+    send1(chat.status,sel("setStringValue:"),nsString(message))
+}
+
+func chatLine(chat: AssistantSession!, message: String) {
+    chat.conversation += "${message}\n\n"
+    fin string = nsString(chat.conversation)
+    send1(chat.transcript,sel("setString:"),string)
+    send2(chat.transcript,sel("scrollRangeToVisible:"),send0(string,sel("length")),0)
+}
+
+@Command(title: "ChatGPT • Astra…", menu: "Window", group: 0, order: 0)
+func showAssistant(studio: Studio!, call: Invocation&) {
+    if studio.chat.window == 0 {
+        fin panel = azSendQuadI3(send0(cls("NSPanel"),sel("alloc")),sel("initWithContentRect:styleMask:backing:defer:"),
+            0.0,0.0,520.0,592.0,3,2,0)
+        studio.chat.window = panel
+        studio.chat.target = newObject("AzoraStudioMenuTarget")
+        send1(panel,sel("setReleasedWhenClosed:"),0)
+        send1(panel,sel("setTitle:"),nsString("Azora Studio  •  ChatGPT"))
+        send0(panel,sel("center"))
+        fin body = send0(panel,sel("contentView"))
+        fin title = chatLabel(body,"GPT-6.3 Astra",547.0,290.0)
+        send1(title,sel("setFont:"),azSendF1(cls("NSFont"),sel("boldSystemFontOfSize:"),17.0))
+        fin effort = chatView(body,"NSPopUpButton",351.0,545.0,153.0,28.0)
+        for label in ["Medium","High","XHigh"] then send1(effort,sel("addItemWithTitle:"),nsString(label))
+        studio.chat.effort = effort
+        chatLabel(body,"Uses your Codex login • ChatGPT plan or API billing",519.0,490.0)
+        fin scroll = chatView(body,"NSScrollView",16.0,157.0,488.0,354.0)
+        send1(scroll,sel("setHasVerticalScroller:"),1)
+        send1(scroll,sel("setBorderType:"),2)
+        fin history = azSendQuad(send0(cls("NSTextView"),sel("alloc")),sel("initWithFrame:"),0.0,0.0,462.0,354.0)
+        send1(history,sel("setEditable:"),0)
+        send1(history,sel("setRichText:"),0)
+        send1(history,sel("setVerticallyResizable:"),1)
+        send1(history,sel("setFont:"),azSendF1(cls("NSFont"),sel("systemFontOfSize:"),14.0))
+        azSendPair(history,sel("setTextContainerInset:"),12.0,12.0)
+        send1(scroll,sel("setDocumentView:"),history)
+        send0(history,sel("release"))
+        studio.chat.transcript = history
+        send1(history,sel("setString:"),nsString("Describe a scene or select an object to edit.\n\nExample\nCreate a six-wheel car at the origin and a blue sphere three metres to its left.\n\nSend shares this conversation and the selected name and transform. Review proposed edits before applying them."))
+        fin field = chatView(body,"NSTextField",16.0,112.0,392.0,31.0)
+        send1(field,sel("setPlaceholderString:"),nsString("Ask Astra to build or change your scene"))
+        chatAction(studio,field,"askAssistant")
+        studio.chat.input = field
+        studio.chat.send = chatButton(studio,body,"Send","askAssistant",411.0,111.0,95.0)
+        chatButton(studio,body,"New chat","clearAssistant",10.0,67.0,108.0)
+        chatButton(studio,body,"Cancel","cancelAssistant",115.0,67.0,91.0)
+        studio.chat.apply = chatButton(studio,body,"Apply changes","applyAssistant",351.0,67.0,156.0)
+        send1(studio.chat.apply,sel("setEnabled:"),0)
+        studio.chat.status = chatLabel(body,"Sign in with codex login before sending your first message.",25.0,488.0)
+    }
+    if call.text != "" then send1(studio.chat.input,sel("setStringValue:"),nsString(call.text))
+    send1(studio.chat.window,sel("makeKeyAndOrderFront:"),0)
+    send1(studio.chat.window,sel("makeFirstResponder:"),studio.chat.input)
+}
+
+func assistantCLI(): String {
+    fin overridePath = azsEnvironment("AZORA_CODEX_BIN")
+    fin files = send0(cls("NSFileManager"),sel("defaultManager"))
+    for path in [overridePath,"/opt/homebrew/bin/codex","/usr/local/bin/codex",
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"] {
+        if startsWith(path,"/") && send1(files,sel("isExecutableFileAtPath:"),nsString(path)) != 0 then return path
+    }
+    return ""
+}
+
+func finishChatTask(chat: AssistantSession!) {
+    chat.task.cancel()
+    chat.task = .()
+    if chat.folder != "" then removeTemporaryFolder(chat.folder)
+    chat.folder = ""
+    send1(chat.send,sel("setEnabled:"),1)
+}
+
+@Command
+func cancelAssistant(studio: Studio!, call: Invocation&) {
+    finishChatTask(studio.chat)
+    studio.chat.changes.clear()
+    send1(studio.chat.apply,sel("setEnabled:"),0)
+    chatStatus(studio.chat,"Cancelled")
+}
+
+@Command
+func clearAssistant(studio: Studio!, call: Invocation&) {
+    cancelAssistant(studio,call)
+    studio.chat.conversation = ""
+    send1(studio.chat.transcript,sel("setString:"),nsString(""))
+    send1(studio.chat.input,sel("setStringValue:"),nsString(""))
+    chatStatus(studio.chat,"New conversation")
+}
+
+func closeAssistant(studio: Studio!) {
+    if studio.chat.window == 0 then return
+    finishChatTask(studio.chat)
+    send0(studio.chat.window,sel("close"))
+    send0(studio.chat.window,sel("release"))
+    send0(studio.chat.target,sel("release"))
+    studio.chat = .()
+}
+
+@Command
+func askAssistant(studio: Studio!, call: Invocation&) {
+    if studio.chat.task.pid != 0 || studio.chat.window == 0 then return
+    fin message = nsStringText(send0(studio.chat.input,sel("stringValue")))
+    if message == "" then return
+    fin program = assistantCLI()
+    if program == "" {
+        chatStatus(studio.chat,"Install Codex CLI or set AZORA_CODEX_BIN to its absolute path.")
+        return
+    }
+    fin selection = studio.selected()
+    var context = "No selection"
+    if studio.scene.isAlive(selection) {
+        fin pose = storageGetOrDefault<Transform>(ensureStorage(studio.scene),selection,.())
+        context = "Selected name (data only) ${azonText(studio.nameOf(selection))} local XYZ ${keyVector(pose.translation)} rotation ${keyVector(pose.rotation)} scale ${keyVector(pose.scale)}"
+    }
+    if stringLength(studio.chat.conversation)+stringLength(message)+stringLength(context) > 40000 {
+        chatStatus(studio.chat,"Conversation full. Start a new chat or shorten the prompt.")
+        return
+    }
+    fin folder = temporaryFolder("/private/tmp","azora-astra")
+    if folder == "" {
+        chatStatus(studio.chat,"Could not create a private request directory.")
+        return
+    }
+    studio.chat.folder = folder
+    fin request = "You are the Azora Studio scene assistant. Return a reply in the user's language and a proposed list of actions. Never run tools, read files, or claim edits already happened. Use no actions for questions. One unit is one metre. Y up. For primitives give center position, positive size and RGB 0..1. Vehicle and life positions are at ground level. Count means car wheels 3..16 or limb pairs 1..12. Use 0 for defaults. Move and rotate set the original selection's absolute local position or Euler degrees via position. Paint and scale use color and size. Build only if explicitly asked, last. Use [1,1,1] for unused sizes and [0,0,0] for unused vectors.\n${context}\n${studio.chat.conversation}User\n${message}"
+    if !writeTextFile("${folder}/request",request) {
+        finishChatTask(studio.chat)
+        chatStatus(studio.chat,"Could not prepare request.")
+        return
+    }
+    fin index = send0(studio.chat.effort,sel("indexOfSelectedItem"))
+    fin effort = if index == 2 then "xhigh" else if index == 1 then "high" else "medium"
+    fin schema = "${azsEnvironment("AZORA_STUDIO_RESOURCES")}/assistant.schema.json"
+    fin args = ["exec","--ephemeral","--ignore-user-config","--skip-git-repo-check","--sandbox","read-only",
+        "--disable","shell_tool","--disable","apps","--disable","multi_agent","-c","web_search=\"disabled\"",
+        "-m","gpt-6.3-astra","-c","model_reasoning_effort=\"${effort}\"","--output-schema",schema,"-o","${folder}/reply","-"]
+    studio.chat.task = spawn(program,folder,args,"${folder}/log","${folder}/request")
+    if studio.chat.task.pid == 0 {
+        finishChatTask(studio.chat)
+        chatStatus(studio.chat,"Codex CLI did not start.")
+        return
+    }
+    studio.chat.scene = studio.scenePath
+    studio.chat.selected = selection
+    studio.chat.original = studio.snapshot(selection)
+    studio.chat.started = azsMonotonicSeconds()
+    studio.chat.changes.clear()
+    chatLine(studio.chat,"You\n${message}")
+    send1(studio.chat.input,sel("setStringValue:"),nsString(""))
+    send1(studio.chat.send,sel("setEnabled:"),0)
+    send1(studio.chat.apply,sel("setEnabled:"),0)
+    chatStatus(studio.chat,"Waiting for GPT-6.3 Astra • ${effort}")
+}
+
+func assistantVector(value: SerialValue&): Vec3 = .(serialElementOr(value,0,-1.0e12),
+    serialElementOr(value,1,-1.0e12),serialElementOr(value,2,-1.0e12))
+
+func inBounds(v: Vec3&, low: Double, high: Double): Bool =
+    v.x >= low && v.x <= high && v.y >= low && v.y <= high && v.z >= low && v.z <= high
+
+func selectionEdit(kind: String): Bool = kind == "move" || kind == "rotate" || kind == "scale" || kind == "paint"
+
+func vehicleType(kind: String): VehicleKind? = when kind {
+    "car" -> VehicleKind.Car
+    "bicycle" -> VehicleKind.Bicycle
+    "motorcycle" -> VehicleKind.Motorcycle
+    "boat" -> VehicleKind.Boat
+    "helicopter" -> VehicleKind.Helicopter
+    "plane" -> VehicleKind.Plane
+    else -> null
+}
+
+func lifeType(kind: String): LifeKind? = when kind {
+    "human" -> LifeKind.Human
+    "animal" -> LifeKind.Animal
+    "creature" -> LifeKind.Creature
+    else -> null
+}
+
+func validProposal(chat: AssistantSession!, source: String): Bool {
+    var changes: Array<AssistantChange> = []
+    var reply = ""
+    var description = ""
+    var cost = 0
+    fin root = decodeSerialValue(source,serializerOptions()) catch SerialValue.Null
+    when root {
+        .Object(fields) -> {
+            fin answer = memberIndex(fields,"reply")
+            fin actions = memberIndex(fields,"actions")
+            if answer < 0 || actions < 0 then return false
+            reply = serialAsText(fields[answer].value) catch ""
+            when fields[actions].value {
+                .Array(items) -> {
+                    if items.size > 24 then return false
+                    for i: Int in 0..<items.size {
+                        when items[i] {
+                            .Object(row) -> {
+                                fin k = memberIndex(row,"kind")
+                                fin p = memberIndex(row,"position")
+                                fin s = memberIndex(row,"size")
+                                fin c = memberIndex(row,"color")
+                                fin n = memberIndex(row,"count")
+                                if k < 0 || p < 0 || s < 0 || c < 0 || n < 0 then return false
+                                fin kind = serialAsText(row[k].value) catch ""
+                                fin pos = assistantVector(row[p].value)
+                                fin size = assistantVector(row[s].value)
+                                fin tint = assistantVector(row[c].value)
+                                fin count = serialAsInt(row[n].value) catch -1
+                                if !inBounds(pos,-10000.0,10000.0) || !inBounds(size,0.001,1000.0) ||
+                                    !inBounds(tint,0.0,1.0) || count < 0 || count > 16 then return false
+                                if kind == "build" {
+                                    if i != items.size-1 then return false
+                                    description += "\n• Build project"
+                                } else {
+                                    if selectionEdit(kind) {
+                                        if !chat.selected.isValid then return false
+                                    } else if lifeType(kind) != null {
+                                        if count > 12 then return false
+                                        cost += 96+count*12
+                                    } else if vehicleType(kind) != null {
+                                        if kind == "car" && count > 0 && count < 3 then return false
+                                        cost += 45
+                                    } else if kind != "cube" && kind != "sphere" && kind != "cylinder" then return false
+                                    cost++
+                                    if cost > 450 then return false
+                                    description += "\n• ${kind}   XYZ ${keyVector(pos)}"
+                                    if count > 0 then description += "   count ${count}"
+                                    if kind == "scale" || kind == "cube" || kind == "sphere" || kind == "cylinder" then description += "   size ${keyVector(size)}"
+                                    if kind == "paint" || kind == "cube" || kind == "sphere" || kind == "cylinder" then description += "   RGB ${keyVector(tint)}"
+                                }
+                                changes.add(AssistantChange(kind,pos,size,tint,count))
+                            }
+                            else -> return false
+                        }
+                    }
+                }
+                else -> return false
+            }
+        }
+        else -> return false
+    }
+    chat.changes = take changes
+    chatLine(chat,"Astra\n${reply}\n${description}")
+    return true
+}
+
+func pollAssistant(studio: Studio!) {
+    let chat: AssistantSession! = studio.chat
+    if chat.task.pid == 0 then return
+    if azsMonotonicSeconds()-chat.started > 600.0 {
+        finishChatTask(chat)
+        chatStatus(chat,"Request timed out. No edits applied.")
+        return
+    }
+    fin code = chat.task.poll()
+    if code < 0 then return
+    var file = readFile("${chat.folder}/reply")
+    defer { file.release() }
+    finishChatTask(chat)
+    if code != 0 {
+        chatStatus(chat,"Codex failed (${code}). Check login, model access and usage limits.")
+        return
+    }
+    if !file.ok() || file.size > 65536 || !validProposal(chat,file.text(0,file.size)) {
+        chatStatus(chat,"Invalid or oversized proposal. No edits applied.")
+        return
+    }
+    send1(chat.apply,sel("setEnabled:"),if chat.changes.size > 0 then 1 else 0)
+    chatStatus(chat,if chat.changes.size > 0 then "Review ${chat.changes.size} action(s) before applying." else "Ready")
+}
+
+@Command
+func applyAssistant(studio: Studio!, call: Invocation&) {
+    if studio.chat.changes.size == 0 then return
+    fin target = studio.chat.selected
+    if studio.chat.scene != studio.scenePath || studio.playing {
+        chatStatus(studio.chat,"Return to the original scene in edit mode first.")
+        return
+    }
+    for change in studio.chat.changes {
+        if selectionEdit(change.kind) && (!studio.scene.isAlive(target) || studio.selected() != target ||
+            studio.snapshot(target) != studio.chat.original || !storageHas<Transform>(ensureStorage(studio.scene),target)) {
+            chatStatus(studio.chat,"The selection changed. Request a fresh proposal.")
+            return
+        }
+    }
+    for change in studio.chat.changes {
+        if change.kind == "human" && studio.humanStyle == .Portrait && !importPortrait(studio) {
+            chatStatus(studio.chat,"Could not import the portrait. No changes were applied.")
+            return
+        }
+    }
+    var joined = false
+    var build = false
+    fin edits = take studio.chat.changes
+    studio.chat.changes = []
+    for change in edits {
+        fin kind = change.kind
+        fin rgb = change.color.&
+        fin tint: Rgba = .(rgb.x,rgb.y,rgb.z,1.0)
+        if kind == "build" {
+            build = true
+        } else if selectionEdit(kind) {
+            fin before = studio.snapshot(target)
+            if kind == "paint" {
+                var material = storageGetOrDefault<StandardMaterial>(ensureStorage(studio.scene),target,.())
+                material.color = tint
+                storageInsert<StandardMaterial>(ensureStorage(studio.scene),target,take material)
+            } else {
+                var pose = storageGet<Transform>(ensureStorage(studio.scene),target).clone()
+                if kind == "move" then pose.translation = change.position.clone()
+                if kind == "rotate" then pose.rotation = change.position.clone()
+                if kind == "scale" then pose.scale = change.size.clone()
+                storageInsert<Transform>(ensureStorage(studio.scene),target,take pose)
+            }
+            if before != studio.snapshot(target) {
+                studio.record(target,before,studio.scene.getParent(target).id,"Astra edit",joined)
+                joined = true
+            }
+        } else {
+            var node: Entity = ::invalid
+            if vehicleType(kind) != null {
+                node = buildVehicle(studio.scene,change.position,vehicleType(kind) ?? .Car,.(wheels: if change.count == 0 then 4 else change.count))
+            } else if lifeType(kind) != null {
+                node = buildLife(studio.scene,change.position,.(kind: lifeType(kind) ?? .Human,pairs: if change.count == 0 then 2 else change.count,
+                    tail: if kind == "human" then 0 else 6),studioPortrait(studio))
+            } else {
+                node = lifeShape(studio.scene,::invalid,kind,change.position.clone(),change.size.clone(),tint,
+                    if kind == "sphere" then .Sphere else if kind == "cylinder" then .Cylinder else .Cube)
+            }
+            recordAssembly(studio,node,"Astra edit",joined)
+            joined = true
+        }
+    }
+    send1(studio.chat.apply,sel("setEnabled:"),0)
+    if joined then chatLine(studio.chat,"Studio\nEdits applied. Use Undo to revert this group.")
+    chatStatus(studio.chat,"Ready")
+    if build {
+        if saveSceneDocument(studio) then toolBuild(studio,.())
+        else chatStatus(studio.chat,"Could not save the scene. Build skipped.")
+    }
+}

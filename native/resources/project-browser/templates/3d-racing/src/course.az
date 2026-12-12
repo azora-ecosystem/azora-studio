@@ -56,6 +56,7 @@ pack RaceRun {
     var lapStart: Double = 0.0
     var lastLap: Double = 0.0
     var bestLap: Double = 0.0
+    var sessionBest: Double = 0.0
     var gate: Int = 0
     var passedAt: Double = -1.0
     var wideMap: Bool = false
@@ -139,6 +140,7 @@ func advanceRace(race: RaceRun!, before: Vec3&, after: Vec3&) {
         fin elapsed = race.clock - countdownSeconds
         race.lastLap = elapsed - race.lapStart
         if race.bestLap == 0.0 || race.lastLap < race.bestLap then race.bestLap = race.lastLap
+        if race.sessionBest == 0.0 || race.lastLap < race.sessionBest then race.sessionBest = race.lastLap
         if race.lap == raceLaps {
             race.finishedAt = elapsed
         } else {

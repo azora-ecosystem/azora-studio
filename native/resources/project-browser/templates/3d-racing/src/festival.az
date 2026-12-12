@@ -105,7 +105,7 @@ func celebrate(world: World!, race: RaceRun!, dt: Double) {
     storageInsert<Transform>(ensureStorage(world),burst,.(translation: pos.clone()))
     storageInsert<ParticleEmitter>(ensureStorage(world),burst,.(capacity: 180,rate: 182.0/dt,lifeMin: 0.74,lifeMax: 1.58,
         velocity: .(0.0,1.2,0.0),spread: 6.8,gravity: 5.3,drag: 0.58,wind: 0.0,sizeStart: 0.173,sizeEnd: 0.044,
-        colorStart: colors[count%4].clone(),colorEnd: .(1.0,0.78,0.32,0.0),shape: 1,streak: 0.105,lit: 0.0))
+        colorStart: colors[count%4].clone(),colorEnd: .(1.0,0.78,0.32,0.0),shape: .Streak,streak: 0.105,lit: 0.0))
     race.fireworks.add(burst)
     race.volleys++
     race.nextShow = race.clock + (if won then 0.38 else 0.63)

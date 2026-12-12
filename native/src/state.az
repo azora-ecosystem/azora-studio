@@ -22,6 +22,8 @@ import engine.render.scene
 import engine.render.geometry
 
 import engine.vehicles.bodywork
+import engine.vehicles
+import engine.lifeforge
 import engine.ui.docking
 import engine.ui.node
 import studio.host
@@ -85,6 +87,14 @@ pack SceneEdit derives Clone {
     var parentBefore: Int = -1
     var parentAfter: Int = -1
     var label: String = ""
+    var joined: Bool = false
+}
+
+enum HumanStyle: Int { Sculpted(0) Portrait(1) }
+
+pack CopiedJoint {
+    var node: Entity
+    var pose: Transform
 }
 
 /** The value being dragged or typed into an inspector field. */
@@ -371,6 +381,33 @@ func gpuDocument(path: String, source: Long): Bool =
     endsWith(path, ".az") && (startsWith(path, "Materials/") || contains(azsBufferText(source), "@Execution(\"GPU\")"))
 
 
+pack AssistantChange derives Clone {
+    var kind: String = ""
+    var position: Vec3 = .(0.0,0.0,0.0)
+    var size: Vec3 = .(1.0,1.0,1.0)
+    var color: Vec3 = .(0.5,0.5,0.5)
+    var count: Int = 0
+}
+
+pack AssistantSession {
+    var window: Long = 0
+    var target: Long = 0
+    var transcript: Long = 0
+    var input: Long = 0
+    var effort: Long = 0
+    var send: Long = 0
+    var apply: Long = 0
+    var status: Long = 0
+    var task: Spawned = .()
+    var folder: String = ""
+    var started: Double = 0.0
+    var conversation: String = ""
+    var changes: Array<AssistantChange> = []
+    var scene: String = ""
+    var selected: Entity = ::invalid
+    var original: String = ""
+}
+
 pack Studio {
     var root: String = ""
     var editor: Editor
@@ -428,6 +465,9 @@ pack Studio {
     var tracing: Bool = false
     var gizmoStart: Transform = .()
     var gizmoBefore: String = ""
+    var draggedLimb: Entity = ::invalid
+    var limbBasis: Mat4 = mat4Identity()
+    var limbDelta: Vec3 = .(0.0,0.0,0.0)
     /** How the Assets panel shows each kind of file (resources/file-types.azon). */
     var fileKinds: Array<FileKind> = []
     /** The Azora mark the top bar shows (resources/azora-logo.png); 0 when missing. */
@@ -503,6 +543,18 @@ pack Studio {
     var roadTarget: Entity = ::invalid
     var roadPlacement: Int = 0
     var foliageBrush: FoliageBrush = .()
+    var vehicleKind: VehicleKind = .Car
+    var vehicleTune: VehicleSetup = .()
+    var humanStyle: HumanStyle = .Portrait
+    var anatomy: Anatomy = .(iris: .(0.39,0.28,0.16,1.0),hairColor: .(0.36,0.245,0.155,1.0))
+    var poseTime: Double = 0.0
+    var chat: AssistantSession = .()
+    var poseFrame: Int = 0
+    var poseMode: Int = 0
+    var poseRig: Entity = ::invalid
+    var portraitPreview: Entity = ::invalid
+    var copiedRig: Entity = ::invalid
+    var copiedPose: Array<CopiedJoint> = []
     var atmosphere: AetherRenderer = .()
     /**
      * The engine and project's editor systems run on the edited scene through
@@ -711,10 +763,16 @@ impl Studio {
         self.sourceFocused = false
         self.popup = Popup()
         self.gizmo.active = 0
+        self.draggedLimb = ::invalid
         self.viewDrag = 0
         self.roadTarget = ::invalid
         self.roadPlacement = 0
         self.foliageBrush = .()
+        self.poseMode = 0
+        self.poseRig = ::invalid
+        self.portraitPreview = ::invalid
+        self.copiedRig = ::invalid
+        self.copiedPose = []
         self.atmosphereOwner = ::invalid
         self.atmosphere.cloudFrames = 0
         self.recomputeShadows = true
@@ -869,6 +927,8 @@ impl Studio {
     }
 
     func !.select(entity: Entity) {
+        if self.portraitPreview.isValid && entity != self.portraitPreview &&
+            self.scene.getParent(entity) != self.portraitPreview then self.portraitPreview = ::invalid
         while storageLength<Selected>(ensureStorage(self.scene)) > 0 {
             storageRemove<Selected>(ensureStorage(self.scene), storageEntityAt(ensureStorage<Selected>(self.scene), 0))
         }
@@ -897,12 +957,16 @@ impl Studio {
         if !self.scene.isAlive(entity) then "" else componentsAzon(self.scene, entity)
 
     /** Records a change to [entity] that began from [before]. */
-    func !.record(entity: Entity, before: String, parentBefore: Int, label: String) {
+    func !.record(entity: Entity, before: String, parentBefore: Int, label: String, joined: Bool = false) {
         fin after = self.snapshot(entity)
         if before == after && parentBefore == self.scene.getParent(entity).id then return
         while self.history.size > self.historyAt then self.history.removeLast()
-        self.history.add(SceneEdit(entity.id, before, after, parentBefore, self.scene.getParent(entity).id, label))
-        if self.history.size > 512 then self.history.removeAt(0)
+        self.history.add(SceneEdit(entity.id, before, after, parentBefore, self.scene.getParent(entity).id, label, joined))
+        // Evict whole actions, never half a rig.
+        if self.history.size > 512 && !joined {
+            self.history.removeAt(0)
+            while self.history.size > 1 && self.history[0].joined then self.history.removeAt(0)
+        }
         self.historyAt = self.history.size
         self.sceneDirty = true
         self.changed()
@@ -920,6 +984,8 @@ impl Studio {
             // The entity comes back under a new id; every later edit names it by that.
             for i: Int in 0..<self.history.size {
                 if self.history[i].entity == id then self.history[i].entity = entity.id
+                if self.history[i].parentBefore == id then self.history[i].parentBefore = entity.id
+                if self.history[i].parentAfter == id then self.history[i].parentAfter = entity.id
             }
         }
         clearComponents(self.scene, entity)
@@ -937,6 +1003,11 @@ impl Studio {
         self.historyAt--
         fin edit = self.history[self.historyAt].clone()
         self.restore(edit.entity, edit.before, edit.parentBefore)
+        while self.historyAt > 0 && self.history[self.historyAt].joined {
+            self.historyAt--
+            fin previous = self.history[self.historyAt].clone()
+            self.restore(previous.entity,previous.before,previous.parentBefore)
+        }
         self.sceneDirty = true
         self.message("Undid ${edit.label}")
         return true
@@ -947,6 +1018,11 @@ impl Studio {
         fin edit = self.history[self.historyAt].clone()
         self.historyAt++
         self.restore(edit.entity, edit.after, edit.parentAfter)
+        while self.historyAt < self.history.size && self.history[self.historyAt].joined {
+            fin next = self.history[self.historyAt].clone()
+            self.historyAt++
+            self.restore(next.entity,next.after,next.parentAfter)
+        }
         self.sceneDirty = true
         self.message("Redid ${edit.label}")
         return true
@@ -1012,6 +1088,9 @@ func fieldNumber(world: World!, entity: Entity, component: String, field: String
             inline for f in reflect<C>.fields {
                 if field == f.name {
                     inline if f.typeName == "Double" { return value.${f.name} }
+                    inline for E in reflect<*>.withAnnot<SceneEnum> {
+                        inline if f.typeName == reflect<E>.declName { return value.${f.name}.value as Double }
+                    }
                     inline if f.typeName == "Int" { return value.${f.name} as Double }
                     inline if f.typeName == "Vec3" {
                         return when axis {
@@ -1056,6 +1135,11 @@ func setFieldNumber(world: World!, entity: Entity, component: String, field: Str
                 if field == f.name {
                     fin bounded = clampTo(number, reflect<f>.annotMeta<Range>.min, reflect<f>.annotMeta<Range>.max)
                     inline if f.typeName == "Double" { value.${f.name} = bounded }
+                    inline for E in reflect<*>.withAnnot<SceneEnum> {
+                        inline if f.typeName == reflect<E>.declName {
+                            value.${f.name} = (bounded as Int) as? E ?? (0 as? E ?? value.${f.name})
+                        }
+                    }
                     inline if f.typeName == "Int" { value.${f.name} = bounded as Int }
                     inline if f.typeName == "Vec3" {
                         when axis {
@@ -1121,35 +1205,6 @@ func setFieldText(world: World!, entity: Entity, component: String, field: Strin
             storageInsert<C>(ensureStorage(world), entity, take value)
         }
     }
-}
-
-/** How many choices an `@Choice` field offers. */
-func choiceCount(options: String): Int {
-    if stringLength(options) == 0 then return 0
-    var count = 1
-    var index = 0
-    while index < stringLength(options) {
-        if charAt(options, index) == '|' then count = count + 1
-        index++
-    }
-    return count
-}
-
-/** Choice [index] of the `|`-separated [options]. */
-func choiceAt(options: String, index: Int): String {
-    var current = 0
-    var start = 0
-    var at = 0
-    fin length = stringLength(options)
-    while at <= length {
-        if at == length || charAt(options, at) == '|' {
-            if current == index then return substring(options, start, at)
-            current++
-            start = at + 1
-        }
-        at++
-    }
-    return "${index}"
 }
 
 // ── The scene file ──────────────────────────────────────────────────────

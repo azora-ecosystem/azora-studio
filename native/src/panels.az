@@ -287,19 +287,20 @@ react func (anchor: Anchor!).componentCards(studio: Studio&, app: App&, entity: 
                                             NumberField(name, f.name, 0, value.${f.name}, studio.focus, key: "value")
                                         }
                                     }
-                                    inline if f.typeName == "Int" {
-                                        inline if reflect<f>.hasAnnot<Choice> {
+                                    inline for E in reflect<*>.withAnnot<SceneEnum> {
+                                        inline if f.typeName == reflect<E>.declName {
                                             FieldLine(fieldLabel(f.name), key: "line-${f.name}") {
                                                 Press("fieldCycle", modifier: ::weight(1.0).height(24.0).sunken().rounded(5.0).padding(start: 8.0, end: 8.0).hoverable(),
-                                                    target: entity.id, arg: choiceCount(reflect<f>.annotMeta<Choice>.options), text: "${name}.${f.name}", key: "choice") {
-                                                    Text(choiceAt(reflect<f>.annotMeta<Choice>.options, value.${f.name}), modifier: ::weight(1.0).fontSize(12.0).bodyText().textAlign(.Start), key: "value")
+                                                    target: entity.id, text: "${name}.${f.name}", key: "choice") {
+                                                    Text(sceneCaseName("${value.${f.name}}"), modifier: ::weight(1.0).fontSize(12.0).bodyText().textAlign(.Start), key: "value")
                                                     Icon("chevron-down", studioTheme.muted, size: studioTheme.iconSmall, key: "mark")
                                                 }
                                             }
-                                        } else {
-                                            FieldLine(fieldLabel(f.name), key: "line-${f.name}") {
-                                                NumberField(name, f.name, 0, value.${f.name} as Double, studio.focus, key: "value")
-                                            }
+                                        }
+                                    }
+                                    inline if f.typeName == "Int" {
+                                        FieldLine(fieldLabel(f.name), key: "line-${f.name}") {
+                                            NumberField(name, f.name, 0, value.${f.name} as Double, studio.focus, key: "value")
                                         }
                                     }
                                     inline if f.typeName == "Bool" {

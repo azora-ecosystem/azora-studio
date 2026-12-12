@@ -1,1 +1,28 @@
+import std.math
+import engine.core
 import engine.game
+import engine.game.motion
+import engine.input
+import engine.math
+import engine.scene
+
+// Fly over the canvas with WASD. The scroll wheel zooms about the cursor.
+@System(phase: .Update)
+func canvasControls(frame: Game!) {
+    let app: App! = frame.window
+    let camera: EditorCamera! = frame.camera
+    if app.keyJustPressed(.R) {
+        frameSceneCamera(frame.world,camera)
+        return
+    }
+    fin x = pilotAxis(app.keyDown(.D),app.keyDown(.A))
+    fin y = pilotAxis(app.keyDown(.W),app.keyDown(.S))
+    camera.fly(y,x,0.0,frame.time.deltaSecs*axisScale(x,y),app.keyDown(.Shift))
+    fin height = app.height() as Double
+    if height <= 0.0 then return
+    fin previous = camera.halfHeight
+    camera.halfHeight = clampValue(previous*exp(-app.scrollY()*0.03),0.25,250.0)
+    fin scale = 2.0*(previous-camera.halfHeight)/height
+    camera.target.x += (app.mouseX()-(app.width() as Double)*0.5)*scale
+    camera.target.y += (height*0.5-app.mouseY())*scale
+}

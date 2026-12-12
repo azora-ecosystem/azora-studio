@@ -5,6 +5,8 @@ import std.traits
 import engine.core
 import engine.ecs
 import engine.math
+import engine.math.mat
+import engine.scene.transforms
 import engine.platform
 import engine.objc
 import engine.gpu
@@ -13,10 +15,13 @@ import engine.scene
 import engine.scene.terrain
 import engine.lighting.photon
 import studio.fields
+import studio.forge
 import engine.atmosphere
 import studio.host
 import engine.render.scene
+import engine.render.skinning
 import engine.game
+import engine.lifeforge
 import engine.audio.output
 import engine.atmosphere.view
 import engine.world.partition
@@ -242,8 +247,8 @@ func pickMesh(app: App!, studio: Studio!, ray: Ray&): Entity {
             fin local = rayIntoEntity(studio.scene, entity, ray)
             fin half = mesh.size * 0.5
             fin t = when mesh.shape {
-                1 -> rayOriginSphere(local, half)
-                3 -> rayBox(local, .(-half, -0.02, -half), .(half, 0.02, half))
+                .Sphere -> rayOriginSphere(local, half)
+                .Plane -> rayBox(local, .(-half, -0.02, -half), .(half, 0.02, half))
                 else -> rayBox(local, .(-half, -half, -half), .(half, half, half))
             }
             if t >= 0.0 && t < bestDistance {
@@ -315,8 +320,28 @@ func pickMarker(studio: Studio!, viewProj: Mat4&, rect: ViewRect&, x: Double, y:
 
 // ── Pointer ─────────────────────────────────────────────────────────────
 
+/** Previewed transforms are temporary. Only the IK move handle writes
+ * animation keys. Other tools edit transforms at rest. */
+func hasPoseHandles(studio: Studio!, node: Entity): Bool {
+    if studio.foliageBrush.mode != 0 || studio.pluginTool != "" || studio.tool == 0 || !studio.scene.isAlive(node) then return false
+    if studio.poseMode == 0 || !studio.poseRig.isValid || rigOwner(studio.scene,node) != studio.poseRig then return true
+    return studio.poseMode == 1 && studio.tool == 1 && storageHas<LimbIK>(ensureStorage(studio.scene),node)
+}
+
+func isLimbHandle(studio: Studio!, node: Entity): Bool =
+    studio.poseMode == 1 && studio.poseRig.isValid && studio.tool == 1 &&
+    storageHas<LimbIK>(ensureStorage(studio.scene),node) && rigOwner(studio.scene,node) == studio.poseRig
+
 /** Applies a handle drag to the selected entity's transform. */
 func applyGizmo(studio: Studio!, entity: Entity, rect: ViewRect&, input: FrameInput&) {
+    if studio.draggedLimb.isValid {
+        fin d = studio.gizmo.translation(studio.camera,rect,input.x,input.y)
+        fin b = studio.limbBasis.&
+        studio.limbDelta = .(b.m00*d.x+b.m01*d.y+b.m02*d.z,
+                             b.m10*d.x+b.m11*d.y+b.m12*d.z,
+                             b.m20*d.x+b.m21*d.y+b.m22*d.z)
+        return
+    }
     var transform = Transform(.(studio.gizmoStart.translation.x, studio.gizmoStart.translation.y, studio.gizmoStart.translation.z),
         Vec3(studio.gizmoStart.rotation.x, studio.gizmoStart.rotation.y, studio.gizmoStart.rotation.z)
         Vec3(studio.gizmoStart.scale.x, studio.gizmoStart.scale.y, studio.gizmoStart.scale.z))
@@ -459,6 +484,14 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
             }
             studio.gizmo.end()
             studio.viewDrag = 0
+            if studio.draggedLimb.isValid {
+                if selected == studio.draggedLimb && studio.scene.isAlive(selected) && isLimbHandle(studio,selected) && studio.limbDelta.length > 0.000001 {
+                    fin clip = storageGet<LifeRig>(ensureStorage(studio.scene),studio.poseRig).clip
+                    solveEditorLimb(studio,studio.poseRig,selected,clip,studio.limbDelta.clone(),false)
+                }
+                studio.draggedLimb = ::invalid
+                return true
+            }
             if studio.scene.isAlive(selected) {
                 studio.record(selected, studio.gizmoBefore, studio.scene.getParent(selected).id,
                     when studio.gizmo.mode {
@@ -472,6 +505,13 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
         else -> { }
     }
     if !rect.contains(input.x, input.y) then return false
+    if studio.scene.isAlive(studio.portraitPreview) {
+        if input.pressed then studio.viewDrag = 5
+        if input.rightDown then studio.camera.orbit(input.dx,input.dy)
+        if input.pinch != 0.0 then studio.camera.zoom(input.pinch*6.0)
+        if input.scrollY != 0.0 then studio.camera.zoom(input.scrollY*0.10)
+        return true
+    }
     if input.pinch != 0.0 then studio.camera.zoom(input.pinch * 6.0)
     if input.scrollX != 0.0 || input.scrollY != 0.0 {
         when {
@@ -480,10 +520,20 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
             else -> studio.camera.orbit(input.scrollX, input.scrollY)
         }
     }
-    fin hasHandles = studio.foliageBrush.mode == 0 && studio.pluginTool == "" && studio.tool != 0 && studio.scene.isAlive(selected)
+    fin hasHandles = hasPoseHandles(studio,selected)
     if hasHandles {
         studio.gizmo.mode = studio.tool - 1
-        studio.gizmo.origin = worldPosition(studio.scene, selected)
+        if isLimbHandle(studio,selected) {
+            fin saved = poseRigs(studio.scene,0.0,true,studio.poseRig,studio.poseFrame as Double)
+            studio.gizmo.origin = worldPosition(studio.scene,selected)
+            if input.pressed {
+                fin middle = studio.scene.getParent(selected)
+                fin base = studio.scene.getParent(middle)
+                fin space = studio.scene.getParent(base)
+                studio.limbBasis = if studio.scene.isAlive(space) then mat4Inverse(worldMatrix(studio.scene,space)) else mat4Identity()
+            }
+            restoreRigPreview(studio.scene,saved)
+        } else studio.gizmo.origin = worldPosition(studio.scene, selected)
         fin hover = studio.gizmo.pick(studio.camera, rect, input.x, input.y)
         if hover != studio.gizmo.hover then studio.gizmo.hover = hover
     }
@@ -534,6 +584,8 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
         return true
     }
     if hasHandles && studio.gizmo.hover != 0 {
+        studio.draggedLimb = if isLimbHandle(studio,selected) then selected else ::invalid
+        studio.limbDelta = .(0.0,0.0,0.0)
         studio.gizmoBefore = studio.snapshot(selected)
         studio.gizmoStart = storageGetOrDefault<Transform>(ensureStorage(studio.scene), selected, .())
         studio.gizmo.begin(studio.gizmo.hover, studio.camera, rect, input.x, input.y)
@@ -556,7 +608,7 @@ func boundsLines(app: App!, studio: Studio!, entity: Entity, viewProj: Mat4&, re
     fin mesh = storageGet<Mesh3d>(ensureStorage(studio.scene), entity).clone()
     fin m = worldMatrix(studio.scene, entity)
     fin half = mesh.size * 0.5
-    fin flat = mesh.shape == 3
+    fin flat = mesh.shape == .Plane
     fin low = if flat then 0.0 else -half
     fin high = if flat then 0.0 else half
     var corners: Array<Vec3> = []
@@ -722,7 +774,15 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     // A cell that came in or went changes what the Scene Tree lists.
     if streamWorldAround(studio.scene, studio.root, studio.camera.position()) > 0 then studio.changed()
     fin colors = gizmoColors()
-    fin viewProj = studio.camera.viewProj(rect.aspect())
+    if !storageHas<Portrait>(ensureStorage(studio.scene),studio.portraitPreview) then studio.portraitPreview = ::invalid
+    fin portrait = studio.scene.isAlive(studio.portraitPreview)
+    var lens = studio.camera.clone()
+    if portrait {
+        lens.fov = 16.4
+        lens.orthographic = false
+        lens.near = 0.005
+    }
+    fin viewProj = lens.viewProj(rect.aspect())
     app.setScissor(rect.x, rect.y, rect.width, rect.height)
     fin firstFrame = studio.editorFrames == 0
     fin delta = if studio.viewportSimulations && !firstFrame then clampValue(app.deltaTime(), 0.0, 0.1) else 0.0
@@ -744,13 +804,13 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     fin reflectWater = app.gpu.reflectWater
     fin offscreen = app.gpu.offscreenScene
     fin detailOnly = app.gpu.detailShadowsOnly
-    app.gpu.upscale = studio.viewMode != 2 && studio.viewportUpscaling
+    app.gpu.upscale = !portrait && studio.viewMode != 2 && studio.viewportUpscaling
     app.gpu.upscaleFactor = if quality == .Low then 0.375 else 0.5
     app.gpu.nativeTemporal = cinematic && !app.gpu.upscale
     app.gpu.filmGrade = if cinematic then 1.4 else 0.0
     app.gpu.resolveSharpness = if cinematic then 0.3 else 0.0
     app.gpu.reflectWater = cinematic && studio.mode3d
-    fin water = studio.mode3d && (storageLength<Ocean>(ensureStorage(studio.scene)) > 0 ||
+    fin water = !portrait && studio.mode3d && (storageLength<Ocean>(ensureStorage(studio.scene)) > 0 ||
         storageLength<WaterSurface>(ensureStorage(studio.scene)) > 0)
     app.gpu.offscreenScene = water
     app.beginScenePass()
@@ -774,8 +834,10 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     dispatchEditor(studio.systems, .Update, frame, paused: frame.paused)
     dispatchEditor(studio.systems, .PostUpdate, frame, paused: frame.paused)
     fin skyEntity = sceneSkyLight(studio.scene)
-    fin drawnSky = drawPhysicalSky(app,studio,rect,skyTime)
-    if !drawnSky && studio.mode3d && studio.scene.isAlive(skyEntity) {
+    fin drawnSky = !portrait && drawPhysicalSky(app,studio,rect,skyTime)
+    if portrait {
+        app.uiRect(rect.x,rect.y,rect.width,rect.height,0.785,0.782,0.77,1.0)
+    } else if !drawnSky && studio.mode3d && studio.scene.isAlive(skyEntity) {
         fin sky = sampleSky(storageGet<SkyEnvironment>(ensureStorage(studio.scene), skyEntity), skyTime)
         app.drawSkyView(rect.x, rect.y, rect.width, rect.height, sky,
             studio.camera.forward(), studio.camera.right(), studio.camera.up(), tan(studio.camera.fov*degreesToRadians*0.5))
@@ -789,7 +851,36 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     app.gpu.indirectLighting = lit && (quality == .High || quality == .Ultra)
     app.gpu.virtualShadows = quality != .Medium
     app.gpu.detailShadowsOnly = quality == .Low
-    if lit {
+    // The light pass caches world matrices for the rest of the frame.
+    // Sample keys before it so the lit mesh, shadows and IK handle agree.
+    var preview: Array<RigPreview> = []
+    var limbPreview: Array<RigPreview> = []
+    if studio.poseMode != 0 && studio.scene.isAlive(studio.poseRig) {
+        fin settings = storageGetOrDefault<LifeRig>(ensureStorage(studio.scene),studio.poseRig,.())
+        if studio.poseMode == 2 {
+            studio.poseTime += clampValue(app.deltaTime(),0.0,0.1)
+            fin currentFrame = rigFrame(settings,studio.poseTime) as Int
+            if currentFrame != studio.poseFrame then studio.changed()
+            studio.poseFrame = currentFrame
+        }
+        let skins = ensureStorage<SkinnedMesh>(studio.scene)
+        for row: Int in 0..<storageLength<SkinnedMesh>(skins) {
+            fin actor = storageEntityAt<SkinnedMesh>(skins,row)
+            if rigOwner(studio.scene,actor) == studio.poseRig {
+                fin clip = skins.values[row].clip
+                fin cursor = if studio.poseMode == 2 then rigFrame(settings,studio.poseTime) else studio.poseFrame as Double
+                skins.values[row].playhead = clampValue(cursor,0.0,(clip.count-1) as Double)/clampValue(clip.rate,1.0,240.0)
+            }
+        }
+        preview = poseRigs(studio.scene,studio.poseTime,true,studio.poseRig,
+            if studio.poseMode == 1 then studio.poseFrame as Double else -1.0)
+        if studio.scene.isAlive(studio.draggedLimb) && isLimbHandle(studio,studio.draggedLimb) && studio.limbDelta.length > 0.000001 {
+            limbPreview = solveEditorLimb(studio,studio.poseRig,studio.draggedLimb,settings.clip,studio.limbDelta.clone(),true)
+        }
+    }
+    if portrait {
+        app.setLightDirection(0.86,0.48,0.27)
+    } else if lit {
         if studio.recomputeShadows {
             discardStaticShadows(app.gpu)
             studio.recomputeShadows = false
@@ -804,19 +895,27 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     }
     if studio.viewMode == 2 then send1(app.gpu.enc, sel("setTriangleFillMode:"), 1)
     // The built-in scene with the editor systems' shadow casters and opaque draws, as in the game.
-    app.prepareSceneDraw(studio.scene)
+    if !portrait then app.prepareSceneDraw(studio.scene)
     var cascade = app.beginSunCascade()
     if cascade.open {
         app.drawSceneCasters(studio.scene, studio.meshes)
         dispatchEditor(studio.systems, .RenderShadow, frame)
         app.endSunCascade(cascade)
     }
-    app.drawSceneOpaque(studio.scene, studio.meshes, false)
-    frame.view.encoder = app.gpu.enc
-    dispatchEditor(studio.systems, .RenderOpaque, frame)
+    if portrait then app.drawSkinnedMeshes(studio.scene,app.gpu.fusion.root,studio.portraitPreview)
+    else {
+        app.drawSceneOpaque(studio.scene, studio.meshes, false)
+        frame.view.encoder = app.gpu.enc
+        dispatchEditor(studio.systems, .RenderOpaque, frame)
+    }
+    fin handle = studio.selected()
+    fin posedHandle = studio.scene.isAlive(handle) && isLimbHandle(studio,handle)
+    fin handleAt = if posedHandle then worldPosition(studio.scene,handle) else vec3Zero()
+    if limbPreview.size > 0 then restoreRigPreview(studio.scene,limbPreview)
+    if preview.size > 0 then restoreRigPreview(studio.scene,preview)
     app.gpu.mode = -1
     app.gpu.meshPipeline = 0
-    app.drawPluginMeshes(studio, rect)
+    if !portrait then app.drawPluginMeshes(studio, rect)
     if studio.viewMode == 2 then send1(app.gpu.enc, sel("setTriangleFillMode:"), 0)
     app.gpu.flatMaterials = false
     if studio.tracing && studio.editorFrames == 1 {
@@ -838,16 +937,23 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     app.gpu.reflectWater = reflectWater
     app.gpu.offscreenScene = offscreen
     app.gpu.detailShadowsOnly = detailOnly
+    if portrait {
+        app.clearScissor()
+        return
+    }
     app.setScissor(rect.x, rect.y, rect.width, rect.height)
     fin selected = studio.selected()
     if studio.scene.isAlive(selected) then boundsLines(app, studio, selected, viewProj, rect, studioTheme.accent.withAlpha(0.9))
     drawMarkers(app, studio, viewProj, rect)
     app.drawPluginBrush(studio, viewProj, rect, studioTheme.accent)
     drawFoliageBrush(app,studio,viewProj,rect)
-    if studio.foliageBrush.mode == 0 && studio.pluginTool == "" && studio.tool != 0 && studio.scene.isAlive(selected) {
+    if hasPoseHandles(studio,selected) {
         studio.gizmo.mode = studio.tool - 1
-        if studio.gizmo.active == 0 then studio.gizmo.origin = worldPosition(studio.scene, selected)
+        fin origin = studio.gizmo.origin.clone()
+        if posedHandle then studio.gizmo.origin = handleAt.clone()
+        else if studio.gizmo.active == 0 then studio.gizmo.origin = worldPosition(studio.scene, selected)
         app.drawGizmo(studio.gizmo, studio.camera, rect, colors)
+        if posedHandle then studio.gizmo.origin = origin.clone()
     }
     if studio.mode3d then app.drawOrientation(studio.camera, rect, colors, 0)
     // Frame rate and frame time beside the axis widget, with what the terrain and plugin meshes cost.

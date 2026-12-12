@@ -36,7 +36,7 @@ case "$MODE" in
         # The editor shell: state, commands, panels, viewport and code surfaces.
         cp "$ROOT/src/problems.az" "$ROOT/src/state.az" "$ROOT/src/ui.az" "$ROOT/src/fields.az" "$ROOT/src/panels.az" \
             "$ROOT/src/viewport.az" "$ROOT/src/code.az" "$ROOT/src/commands.az" "$ROOT/src/projectbrowser.az" \
-            "$ROOT/src/landscape.az" "$ROOT/src/pluginapi.az" "$ROOT/src/worldtools.az" "$ROOT/src/foliagetool.az" "$ROOT/src/os.az" "$ROOT/src/materials.az" "$ROOT/src/plugins.az" "$ROOT/src/menubar.az" "$ROOT/src/play.az" "$BUILD/project/src/" ;;
+            "$ROOT/src/landscape.az" "$ROOT/src/pluginapi.az" "$ROOT/src/worldtools.az" "$ROOT/src/foliagetool.az" "$ROOT/src/forge.az" "$ROOT/src/sam.az" "$ROOT/src/assistant.az" "$ROOT/src/os.az" "$ROOT/src/materials.az" "$ROOT/src/plugins.az" "$ROOT/src/menubar.az" "$ROOT/src/play.az" "$BUILD/project/src/" ;;
     workspace-probe|model-probe)
         cp "$ROOT/src/scene.az" "$ROOT/src/workspace.az" "$ROOT/src/problems.az" "$BUILD/project/src/" ;;
 esac

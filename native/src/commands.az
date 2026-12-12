@@ -809,7 +809,7 @@ func fieldToggle(studio: Studio!, call: Invocation&): Unit {
     studio.record(entity, before, studio.scene.getParent(entity).id, "edit ${field}")
 }
 
-/** The next of an `@Choice` field's options; [call.arg] is how many there are. */
+/** Advance the enum. The checked cast wraps past the last case to the first. */
 @Command
 func fieldCycle(studio: Studio!, call: Invocation&): Unit {
     fin entity = studio.scene.entityAt(call.target)
@@ -817,7 +817,7 @@ func fieldCycle(studio: Studio!, call: Invocation&): Unit {
     fin component: String = dotted(call.text, false)
     fin field: String = dotted(call.text, true)
     fin current = fieldNumber(studio.scene, entity, component, field, 0) as Int
-    fin next = if call.arg > 0 then (current + 1) % call.arg else 0
+    fin next = current + 1
     setFieldNumber(studio.scene, entity, component, field, 0, next as Double)
     studio.record(entity, before, studio.scene.getParent(entity).id, "edit ${field}")
 }

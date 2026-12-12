@@ -1,0 +1,138 @@
+module starter.course
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.math
+import engine.scene
+import engine.landscape.staticcollision
+import engine.physics.core
+
+import engine.game.motion
+
+@Component
+pack PlayerMotion {
+    var start: Vec3
+    var velocity: Vec3 = .(0.0,0.0,0.0)
+    var direction: Vec3 = .(0.0,0.0,0.0)
+    var grounded: Bool = false
+    var grace: Double = 0.0
+    var buffer: Double = 0.0
+    var jumpHeld: Bool = false
+    var won: Bool = false
+    var elapsed: Double = 0.0
+    var collected: Int = 0
+    var available: Int = 0
+}
+
+func resetMotion(motor: PlayerMotion!, pose: Transform!) {
+    pose.translation = motor.start.clone()
+    motor.velocity = .(0.0,0.0,0.0)
+    motor.direction = .(0.0,0.0,0.0)
+    motor.grounded = false
+    motor.grace = 0.0
+    motor.buffer = 0.0
+    motor.jumpHeld = false
+    motor.won = false
+    motor.elapsed = 0.0
+    motor.collected = 0
+}
+
+/** Resolve one axis at a time, clamping at the first face crossed even for thin walls. */
+func travelAxis(world: World!, pose: Transform&, axis: Int, delta: Double, flat: Bool, sideView: Bool): Double {
+    let boxes = ensureStorage<Collision>(world)
+    let poses = ensureStorage<Transform>(world)
+    var travel = delta
+    for i: Int in 0..<storageLength<Collision>(boxes) {
+        if !boxes.values[i].enabled || boxes.values[i].shape != .Box then continue
+        fin entity = storageEntityAt<Collision>(boxes,i)
+        fin row = storageIndexOf<Transform>(poses,entity)
+        if row < 0 then continue
+        fin wall = poses.values[row].&
+        if !flat && !sideView && wall.translation.y+wall.scale.y*0.5 <= 0.08 then continue
+        fin span = wall.scale.add(pose.scale).scale(0.5)
+        fin diff = wall.translation.subtract(pose.translation)
+        if axis != 0 && absValue(diff.x) >= span.x-0.00001 then continue
+        if axis != 1 && (flat || sideView) && absValue(diff.y) >= span.y-0.00001 then continue
+        if axis != 2 && !flat && absValue(diff.z) >= span.z-0.00001 then continue
+        fin gap = if axis == 0 then diff.x else if axis == 1 then diff.y else diff.z
+        fin half = if axis == 0 then span.x else if axis == 1 then span.y else span.z
+        if delta > 0.0 && gap >= half-0.00001 then travel = realMinOf(travel,gap-half)
+        if delta < 0.0 && gap <= -half+0.00001 then travel = realMaxOf(travel,gap+half)
+    }
+    return travel
+}
+
+func movePlayer(world: World!, motor: PlayerMotion!, pose: Transform!, flat: Bool, sideView: Bool, dt: Double) {
+    if motor.won || dt <= 0.0 then return
+    motor.elapsed += dt
+    fin response: Double = if sideView && !motor.grounded then 12.0 else 21.0
+    motor.velocity.x = dampSpeed(motor.velocity.x,motor.direction.x,response,dt)
+    fin dx = travelAxis(world,pose,0,motor.velocity.x*dt,flat,sideView)
+    if absValue(dx-motor.velocity.x*dt) > 0.00001 then motor.velocity.x = 0.0
+    pose.translation.x += dx
+    if sideView {
+        motor.grace = if motor.grounded then 0.105 else realMaxOf(0.0,motor.grace-dt)
+        if motor.buffer > 0.0 && motor.grace > 0.0 {
+            motor.velocity.y = 15.4
+            motor.grace = 0.0
+            motor.buffer = 0.0
+        }
+        motor.buffer = realMaxOf(0.0,motor.buffer-dt)
+        fin gravity: Double = if motor.velocity.y > 0.0 && motor.jumpHeld then 18.0 else 31.0
+        motor.velocity.y = realMaxOf(-28.0,motor.velocity.y-gravity*dt)
+        fin dy = travelAxis(world,pose,1,motor.velocity.y*dt,flat,true)
+        motor.grounded = dy > motor.velocity.y*dt+0.000001
+        if absValue(dy-motor.velocity.y*dt) > 0.000001 then motor.velocity.y = 0.0
+        pose.translation.y += dy
+    } else {
+        motor.velocity.y = dampSpeed(motor.velocity.y,motor.direction.y,response,dt)
+        fin dy = travelAxis(world,pose,if flat then 1 else 2,motor.velocity.y*dt,flat,false)
+        if absValue(dy-motor.velocity.y*dt) > 0.00001 then motor.velocity.y = 0.0
+        if flat then pose.translation.y += dy else pose.translation.z += dy
+    }
+}
+
+/** A sensor's dimensions follow the authored object. It never blocks the player. */
+@Component
+pack CourseSensor {
+    var base: Vec3
+    var size: Vec3
+    var pickup: Bool = false
+    var hazard: Bool = false
+    var collected: Bool = false
+}
+
+func resetCourse(world: World!, motor: PlayerMotion!, pose: Transform!) {
+    resetMotion(motor,pose)
+    let sensors = ensureStorage<CourseSensor>(world)
+    for i: Int in 0..<storageLength<CourseSensor>(sensors) {
+        if sensors.values[i].collected {
+            storageInsert<Visibility>(ensureStorage(world),storageEntityAt<CourseSensor>(sensors,i),.())
+            sensors.values[i].collected = false
+        }
+    }
+}
+
+func senseCourse(world: World!, motor: PlayerMotion!, pose: Transform!, xy: Bool) {
+    if motor.won then return
+    let sensors = ensureStorage<CourseSensor>(world)
+    motor.available = 0
+    for i: Int in 0..<storageLength<CourseSensor>(sensors) {
+        let marker = sensors.values[i].!
+        if marker.pickup then motor.available++
+        if marker.collected then continue
+        fin d = marker.base.subtract(pose.translation)
+        fin range = marker.size.add(pose.scale).scale(0.5)
+        if absValue(d.x) > range.x || (if xy then absValue(d.y) > range.y else absValue(d.z) > range.z) then continue
+        if marker.hazard {
+            resetCourse(world,motor,pose)
+            return
+        }
+        if marker.pickup {
+            marker.collected = true
+            motor.collected++
+            storageInsert<Visibility>(ensureStorage(world),storageEntityAt<CourseSensor>(sensors,i),.(visible: false))
+        } else motor.won = true
+    }
+}

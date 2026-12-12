@@ -62,7 +62,7 @@ pack Spawned derives Clone {
  * Starts [program] (an absolute path) in [directory] with [args], its output
  * and errors written to the file [log]. A pid of 0 means it did not start.
  */
-func spawn(program: String, directory: String, args: Array<String>&, log: String): Spawned {
+func spawn(program: String, directory: String, args: Array<String>&, log: String, input: String = ""): Spawned {
     var started: Spawned = .()
     started.log = log
     fin argv = azAlloc(((args.size + 2) as Long) * 8)
@@ -71,6 +71,7 @@ func spawn(program: String, directory: String, args: Array<String>&, log: String
     azPoke64(argv, ((args.size + 1) as Long) * 8, 0)
     fin actions = azAlloc(16)
     posixSpawnFileActionsInit(actions)
+    if input != "" then posixSpawnFileActionsAddopen(actions,0,input,0,0)
     // O_WRONLY | O_CREAT | O_TRUNC, rw-r--r--.
     posixSpawnFileActionsAddopen(actions, 1, log, 1537, 420)
     posixSpawnFileActionsAdddup2(actions, 1, 2)

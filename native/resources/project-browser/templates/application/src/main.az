@@ -1,27 +1,64 @@
+import std.math
 import engine.core
 import engine.game
+import engine.game.motion
 import engine.ecs
 import engine.input
+import engine.math
 import engine.scene
 
-/** Selects a sidebar item. The dashboard and its palette are editable in the scene. */
+@Component
+pack Navigation {
+    var active: Int = 0
+}
+
+@System(phase: .Startup)
+func createNavigation(world: World!) {
+    storageInsert<Navigation>(ensureStorage(world),world.spawnResource("Navigation"),.())
+}
+
+// Hit-test the actual scene rectangles so a resized or moved button stays clickable.
 @System(phase: .Update)
-func selectNavigation(frame: Game!, nav: @query [Name&, StandardMaterial!]) {
+func selectNavigation(frame: Game!, nav: @query [Navigation!]) {
     let window: App! = frame.window
-    if !window.mouseClicked(.Left) then return
+    let world: World! = frame.world
     fin h = window.height() as Double
     if h <= 0.0 then return
     fin scale = 2.0 * frame.camera.halfHeight / h
-    fin x = (window.mouseX() - (window.width() as Double) * 0.5) * scale
-    fin y = (h * 0.5 - window.mouseY()) * scale
-    if x < -11.25 || x > -5.55 then return
-    fin row = ((5.69 - y) / 1.98) as Int
-    if y > 5.42 || row < 0 || row > 3 then return
-    if y > 5.42 - (row as Double) * 1.98 || y < 3.98 - (row as Double) * 1.98 then return
-    fin selected = "Navigation ${row + 1}"
-    nav.unpack { _, name, material ->
-        if name.value == "Navigation 1" || name.value == "Navigation 2" || name.value == "Navigation 3" || name.value == "Navigation 4" {
-            material.color = if name.value == selected then Rgba(0.47, 0.27, 0.83, 1.0) else Rgba(0.26, 0.26, 0.32, 1.0)
+    fin x = frame.camera.target.x+(window.mouseX()-(window.width() as Double)*0.5)*scale
+    fin y = frame.camera.target.y+(h*0.5-window.mouseY())*scale
+    let names = ensureStorage<Name>(world)
+    let poses = ensureStorage<Transform>(world)
+    let materials = ensureStorage<StandardMaterial>(world)
+    nav.unpack { _, state ->
+        if window.keyJustPressed(.Down) then state.active = (state.active+1)%4
+        if window.keyJustPressed(.Up) then state.active = (state.active+3)%4
+        var hovered = -1
+        for row: Int in 0..<storageLength<Name>(names) {
+            fin node = storageEntityAt<Name>(names,row)
+            fin at = storageIndexOf<Transform>(poses,node)
+            if at < 0 then continue
+            fin pose = poses.values[at].&
+            for index: Int in 0..<4 {
+                if names.values[row].value == "Navigation ${index+1}" && absValue(x-pose.translation.x) <= pose.scale.x*0.5 &&
+                    absValue(y-pose.translation.y) <= pose.scale.y*0.5 then hovered = index
+            }
+        }
+        if window.mouseClicked(.Left) && hovered >= 0 then state.active = hovered
+        fin colors = [Rgba(0.47,0.27,0.83,1.0),Rgba(0.06,0.52,0.58,1.0),Rgba(0.74,0.28,0.37,1.0),Rgba(0.19,0.42,0.81,1.0)]
+        fin dt = frame.time.deltaSecs
+        for row: Int in 0..<storageLength<StandardMaterial>(materials) {
+            fin at = storageIndexOf<Name>(names,storageEntityAt<StandardMaterial>(materials,row))
+            if at < 0 then continue
+            fin label = names.values[at].value
+            for index: Int in 0..<4 {
+                if label != "Navigation ${index+1}" && !(index == state.active && label == "Violet mountain") then continue
+                fin target = if index == state.active then colors[index].clone() else if index == hovered then Rgba(0.38,0.37,0.48,1.0) else Rgba(0.26,0.26,0.32,1.0)
+                let c: Rgba! = materials.values[row].color
+                c.r = dampSpeed(c.r,target.r,16.0,dt)
+                c.g = dampSpeed(c.g,target.g,16.0,dt)
+                c.b = dampSpeed(c.b,target.b,16.0,dt)
+            }
         }
     }
 }

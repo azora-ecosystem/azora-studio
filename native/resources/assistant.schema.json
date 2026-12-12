@@ -1,0 +1,23 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reply", "actions"],
+  "properties": {
+    "reply": {"type": "string"},
+    "actions": {
+      "type": "array", "maxItems": 24,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "position", "size", "color", "count"],
+        "properties": {
+          "kind": {"type":"string","enum":["cube","sphere","cylinder","car","bicycle","motorcycle","boat","helicopter","plane","human","animal","creature","move","rotate","scale","paint","build"]},
+          "position": {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+          "size": {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+          "color": {"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},
+          "count": {"type":"integer","minimum":0,"maximum":16}
+        }
+      }
+    }
+  }
+}

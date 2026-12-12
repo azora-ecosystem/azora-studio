@@ -220,7 +220,7 @@ func raceHud(window: App!, frame: Game!, races: @query [RaceRun&]) {
             centeredText(window, "YOU WIN!", w*0.5, y+10.0, 34.0, hudAmber, true)
             centeredText(window, "Congratulations!", w*0.5, y+52.0, 18.0, hudInk, true)
             centeredText(window, "${raceLaps} laps   ${raceTime(race.finishedAt)}", w*0.5, y+79.0, 16.0, hudInk)
-            centeredText(window, "Best lap   ${raceTime(race.bestLap)}", w*0.5, y+101.0, 15.0, hudCyan)
+            centeredText(window, "Session best   ${raceTime(race.sessionBest)}", w*0.5, y+101.0, 15.0, hudCyan)
             centeredText(window, "R   Restart race", w*0.5, y+130.0, 13.0, hudMuted)
             return
         }

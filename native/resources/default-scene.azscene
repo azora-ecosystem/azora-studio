@@ -1,9 +1,9 @@
 {"format": "azora-scene", "version": 2, "entities": [
     {"parent": -1, "components": {"Name": {"value": "Main Camera"}, "Transform": {"translation": [0, 2.4, 7], "rotation": [-16, 0, 0], "scale": [1, 1, 1]}, "Camera3d": {}}},
-    {"parent": -1, "components": {"Name": {"value": "Sun"}, "Transform": {"translation": [3, 5, 2], "rotation": [-52, -38, 0], "scale": [1, 1, 1]}, "Light3d": {"kind": 0, "intensity": 1.1}, "PhotonField": {}}},
-    {"parent": -1, "components": {"Name": {"value": "Ground"}, "Transform": {"translation": [0, 0, 0], "rotation": [0, 0, 0], "scale": [12, 1, 12]}, "Mesh3d": {"shape": 3, "size": 1}, "StandardMaterial": {"color": [0.26, 0.27, 0.3, 1], "roughness": 0.95}}},
+    {"parent": -1, "components": {"Name": {"value": "Sun"}, "Transform": {"translation": [3, 5, 2], "rotation": [-52, -38, 0], "scale": [1, 1, 1]}, "Light3d": {"kind": "Directional", "intensity": 1.1}, "PhotonField": {}}},
+    {"parent": -1, "components": {"Name": {"value": "Ground"}, "Transform": {"translation": [0, 0, 0], "rotation": [0, 0, 0], "scale": [12, 1, 12]}, "Mesh3d": {"shape": "Plane", "size": 1}, "StandardMaterial": {"color": [0.26, 0.27, 0.3, 1], "roughness": 0.95}}},
     {"parent": -1, "components": {"Name": {"value": "Stage"}, "Transform": {"translation": [0, 0, 0], "rotation": [0, 0, 0], "scale": [1, 1, 1]}}},
-    {"parent": 3, "components": {"Name": {"value": "Cube"}, "Transform": {"translation": [0, 0.5, 0], "rotation": [0, 25, 0], "scale": [1, 1, 1]}, "Mesh3d": {"shape": 0, "size": 1}, "StandardMaterial": {"color": [0.357, 0.639, 0.816, 1]}}},
-    {"parent": 3, "components": {"Name": {"value": "Sphere"}, "Transform": {"translation": [2.2, 0.6, -0.8], "rotation": [0, 0, 0], "scale": [1.2, 1.2, 1.2]}, "Mesh3d": {"shape": 1, "size": 1}, "StandardMaterial": {"color": [0.82, 0.42, 0.557, 1]}}},
-    {"parent": 3, "components": {"Name": {"value": "Pillar"}, "Transform": {"translation": [-2.4, 0.9, -0.6], "rotation": [0, 0, 0], "scale": [0.8, 1.8, 0.8]}, "Mesh3d": {"shape": 2, "size": 1}, "StandardMaterial": {"color": [0.49, 0.749, 0.541, 1]}}}
+    {"parent": 3, "components": {"Name": {"value": "Cube"}, "Transform": {"translation": [0, 0.5, 0], "rotation": [0, 25, 0], "scale": [1, 1, 1]}, "Mesh3d": {"shape": "Cube", "size": 1}, "StandardMaterial": {"color": [0.357, 0.639, 0.816, 1]}}},
+    {"parent": 3, "components": {"Name": {"value": "Sphere"}, "Transform": {"translation": [2.2, 0.6, -0.8], "rotation": [0, 0, 0], "scale": [1.2, 1.2, 1.2]}, "Mesh3d": {"shape": "Sphere", "size": 1}, "StandardMaterial": {"color": [0.82, 0.42, 0.557, 1]}}},
+    {"parent": 3, "components": {"Name": {"value": "Pillar"}, "Transform": {"translation": [-2.4, 0.9, -0.6], "rotation": [0, 0, 0], "scale": [0.8, 1.8, 0.8]}, "Mesh3d": {"shape": "Cylinder", "size": 1}, "StandardMaterial": {"color": [0.49, 0.749, 0.541, 1]}}}
 ]}

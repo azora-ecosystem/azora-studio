@@ -43,6 +43,8 @@ import studio.problems
 import studio.plugins
 import studio.worldtools
 import studio.foliagetool
+import studio.forge
+import studio.assistant
 import engine.vehicles
 import engine.weather
 import engine.game
@@ -508,6 +510,7 @@ func commitField(studio: Studio!) {
         if focus.numeric {
             fin number = parseNumber(focus.text, fieldNumber(studio.scene, entity, focus.component, focus.field, focus.axis))
             studio.rebaseSkyClock(entity, focus.component, focus.field)
+            if focus.component == "Transform" then studio.poseMode = 0
             setFieldNumber(studio.scene, entity, focus.component, focus.field, focus.axis, number)
         } else {
             setFieldText(studio.scene, entity, focus.component, focus.field, focus.text)
@@ -969,6 +972,7 @@ react func main() {
                 if scrubMoved && studio.scene.isAlive(entity) {
                     fin steps = (delta / 3.0) as Int
                     studio.rebaseSkyClock(entity, studio.focus.component, studio.focus.field)
+                    if studio.focus.component == "Transform" then studio.poseMode = 0
                     setFieldNumber(studio.scene, entity, studio.focus.component, studio.focus.field, studio.focus.axis,
                         studio.focus.startValue + (steps as Double) * studio.focus.step)
                     studio.changed()
@@ -1136,7 +1140,7 @@ react func main() {
                 if pass.world.isAlive(group) then dockAddTab(pass.world, group, studio.showPanel, title: substring(path, lastSlash(path) + 1, stringLength(path)))
             } else {
                 // Keep brush settings beside the viewport that receives the stroke.
-                fin inspector = if studio.showPanel == "FoliagePanel" then dockFindPanel(pass.world, "InspectorPanel") else Entity::invalid
+                fin inspector = if studio.showPanel == "FoliagePanel" || studio.showPanel == "VehiclePanel" || studio.showPanel == "LifePanel" then dockFindPanel(pass.world, "InspectorPanel") else Entity::invalid
                 fin group = if pass.world.isAlive(inspector) then dockParent(pass.world,inspector) else mainDockGroup(pass.world)
                 if pass.world.isAlive(group) then dockAddTab(pass.world,group,studio.showPanel)
             }
@@ -1235,6 +1239,8 @@ react func main() {
             studio.changed()
             pick++
         }
+        app.nativeInputWindow = studio.chat.window
+        pollAssistant(studio)
         if studio.quitting then app.quit()
 
         // ── Compose, arrange, paint.
@@ -1320,6 +1326,7 @@ react func main() {
     }
     saveLayout(studio, pass.world)
     player.close()
+    closeAssistant(studio)
     studio.pluginProcess.cancel()
     for plugin: Int in 0..<studio.plugins.size then studio.unloadPlugin(app, plugin)
     app.releasePrimitives(studio.meshes)

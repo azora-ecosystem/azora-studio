@@ -1,0 +1,926 @@
+module studio.forge
+
+import std.math
+import engine.objc
+import studio.host
+import engine.core
+import engine.ecs
+import engine.math
+import engine.scene
+import engine.scene.transforms
+import engine.platform
+import engine.gizmos
+import engine.lifeforge
+import engine.vehicles
+import engine.vehicles.workshop
+import engine.ui.node
+import engine.ui.compose
+import engine.ui.docking
+import studio.state
+import studio.sam
+import studio.theme
+import studio.ui
+import studio.panels
+import studio.fields
+
+@Command(title: "Vehicle Workshop…", menu: "World", group: 2, order: 1)
+func showVehicles(studio: Studio!, call: Invocation&) { studio.showPanel = "VehiclePanel" }
+
+@Command(title: "Life Forge…", menu: "World", group: 2, order: 2)
+func showLife(studio: Studio!, call: Invocation&) { studio.showPanel = "LifePanel" }
+
+/** Parent-first recording also makes undo remove children before their parent. */
+func recordAssembly(studio: Studio!, root: Entity, title: String, joined: Bool = false) {
+    fin links = sceneLinks(studio.scene)
+    var queue: Array<Entity> = [root]
+    var at = 0
+    while at < queue.size {
+        fin node = queue[at]
+        studio.record(node,"",-1,title,joined || at > 0)
+        var child = links.first[node.id]
+        while child >= 0 {
+            queue.add(studio.scene.entityAt(child))
+            child = links.next[child]
+        }
+        at++
+    }
+    storageInsert<Expanded>(ensureStorage(studio.scene),root,.())
+    studio.select(root)
+    studio.recomputeShadows = true
+    studio.message(title)
+}
+
+func forgePosition(studio: Studio&): Vec3 = .(studio.camera.target.x,0.0,studio.camera.target.z)
+
+@Command
+func createVehicle(studio: Studio!, call: Invocation&) {
+    fin at = forgePosition(studio)
+    fin root = buildVehicle(studio.scene,at,studio.vehicleKind,studio.vehicleTune.clone())
+    recordAssembly(studio,root,"Create ${vehicleTitle(studio.vehicleKind)}")
+    studio.camera.yaw = 32.0
+    studio.camera.pitch = -16.0
+    studio.camera.focus(worldPosition(studio.scene,root),if studio.vehicleKind == .Helicopter || studio.vehicleKind == .Plane then 5.2 else 2.5)
+}
+
+func studioPortrait(studio: Studio&): LifeSkin =
+    if studio.humanStyle == .Portrait then LifeSkin("LifeForge/profile.azskin","LifeForge/complexion.png") else LifeSkin()
+
+func importPortrait(studio: Studio!): Bool {
+    fin files = send0(cls("NSFileManager"),sel("defaultManager"))
+    fin destination = "${studio.root}/LifeForge"
+    if send1(files,sel("fileExistsAtPath:"),nsString(destination)) == 0 {
+        fin source = "${azsEnvironment("AZORA_STUDIO_RESOURCES")}/LifeForge"
+        if send3(files,sel("copyItemAtPath:toPath:error:"),nsString(source),nsString(destination),0) == 0 {
+            studio.notify("Could not import the Life Forge portrait",1)
+            return false
+        }
+    }
+    for file in ["profile.azskin","complexion.png"] {
+        if send1(files,sel("fileExistsAtPath:"),nsString("${destination}/${file}")) == 0 {
+            studio.notify("Missing LifeForge/${file}",1)
+            return false
+        }
+    }
+    return true
+}
+
+@Command
+func createLife(studio: Studio!, call: Invocation&) {
+    if studio.anatomy.kind == .Human && studio.humanStyle == .Portrait && !importPortrait(studio) then return
+    fin at = forgePosition(studio)
+    fin root = buildLife(studio.scene,at,studio.anatomy,studioPortrait(studio))
+    recordAssembly(studio,root,"Create character")
+    studio.poseRig = root
+    studio.poseMode = 0
+    studio.poseFrame = 0
+    studio.camera.yaw = 0.0
+    studio.camera.pitch = -4.0
+    studio.camera.focus(at.add(.(0.0,studio.anatomy.height*0.5,0.0)),studio.anatomy.height*0.58)
+}
+
+/** Copy the bundled skin only on request. Existing project assets are never replaced. */
+@Command
+func addSam(studio: Studio!, call: Invocation&) {
+    fin files = send0(cls("NSFileManager"),sel("defaultManager"))
+    var folder = "Characters/Sam"
+    if send1(files,sel("fileExistsAtPath:"),nsString("${studio.root}/${folder}/body.azskin")) == 0 {
+        folder = "LifeForgeSam"
+        fin dest = "${studio.root}/${folder}"
+        if send1(files,sel("fileExistsAtPath:"),nsString(dest)) == 0 {
+            fin source = "${azsEnvironment("AZORA_STUDIO_RESOURCES")}/project-browser/templates/3d-third-person/Characters/Sam"
+            if send3(files,sel("copyItemAtPath:toPath:error:"),nsString(source),nsString(dest),0) == 0 {
+                studio.notify("Could not import Sam into this project",1)
+                return
+            }
+        }
+    }
+    for file in ["body.azskin","atlas.png","surface.png"] {
+        if send1(files,sel("fileExistsAtPath:"),nsString("${studio.root}/${folder}/${file}")) == 0 {
+            studio.notify("Missing ${folder}/${file}",1)
+            return
+        }
+    }
+    fin at = forgePosition(studio)
+    fin actor = lifeNode(studio.scene,::invalid,"Sam",at,false)
+    storageInsert<LifeRig>(ensureStorage(studio.scene),actor,.(frames: 180))
+    storageInsert<LifeSkin>(ensureStorage(studio.scene),actor,.("${folder}/body.azskin","${folder}/atlas.png","${folder}/surface.png",count: 180))
+    rigSam(studio.scene,actor)
+    recordAssembly(studio,actor,"Import Sam")
+    studio.poseRig = actor
+    studio.poseMode = 0
+    studio.poseFrame = 0
+    studio.camera.yaw = 0.0
+    studio.camera.pitch = -4.0
+    studio.camera.focus(at.add(.(0.0,0.94,0.0)),1.08)
+}
+
+@Command
+func forgeSetting(studio: Studio!, call: Invocation&) {
+    if call.target >= 30 {
+        adjustPortrait(studio,call.target,call.arg)
+        return
+    }
+    let tune: VehicleSetup! = studio.vehicleTune
+    let look: Anatomy! = studio.anatomy
+    fin delta = call.arg as Double
+    when call.target {
+        0 -> studio.vehicleKind = call.arg as? VehicleKind ?? .Car
+        1 -> tune.wheels = clampValue((tune.wheels+call.arg) as Double,3.0,16.0) as Int
+        2 -> tune.trackScale = clampValue(tune.trackScale+delta*0.05,0.5,2.0)
+        3 -> tune.wheelbaseScale = clampValue(tune.wheelbaseScale+delta*0.1,0.5,4.0)
+        4 -> tune.radiusScale = clampValue(tune.radiusScale+delta*0.05,0.6,2.0)
+        5 -> tune.powerScale = clampValue(tune.powerScale+delta*0.1,0.25,3.0)
+        6 -> tune.gripScale = clampValue(tune.gripScale+delta*0.05,0.25,2.0)
+        7 -> tune.springScale = clampValue(tune.springScale+delta*0.05,0.7,1.6)
+        10 -> {
+            look.kind = call.arg as? LifeKind ?? .Human
+            look.pairs = if look.kind == .Creature then 4 else 2
+            look.tail = if look.kind == .Human then 0 else 6
+        }
+        11 -> look.pairs = clampValue((look.pairs+call.arg) as Double,0.0,12.0) as Int
+        12 -> look.tail = clampValue((look.tail+call.arg) as Double,0.0,24.0) as Int
+        13 -> look.height = clampValue(look.height+delta*0.05,0.2,12.0)
+        14 -> look.breadth = clampValue(look.breadth+delta*0.05,0.3,3.0)
+        15 -> look.headScale = clampValue(look.headScale+delta*0.05,0.4,3.0)
+        16 -> look.outfit = call.arg as? Outfit ?? .Base
+        17 -> look.hair = call.arg as? HairStyle ?? .None
+        18 -> look.skin = if call.arg == 0 then Rgba(0.38,0.21,0.14,1.0) else if call.arg == 1 then Rgba(0.64,0.40,0.28,1.0) else Rgba(0.83,0.61,0.48,1.0)
+        19 -> look.fabric = if call.arg == 0 then Rgba(0.10,0.36,0.58,1.0) else if call.arg == 1 then Rgba(0.15,0.46,0.36,1.0) else Rgba(0.66,0.19,0.14,1.0)
+        20 -> look.iris = if call.arg == 0 then Rgba(0.14,0.37,0.54,1.0) else if call.arg == 1 then Rgba(0.16,0.32,0.26,1.0) else Rgba(0.27,0.14,0.08,1.0)
+        21 -> look.face = call.arg as? FaceShape ?? .Oval
+        22 -> studio.humanStyle = call.arg as? HumanStyle ?? .Portrait
+        23 -> look.hairColor = if call.arg == 0 then Rgba(0.13,0.088,0.068,1.0) else if call.arg == 1 then Rgba(0.36,0.245,0.155,1.0) else Rgba(0.65,0.493,0.30,1.0)
+        else -> return
+    }
+    studio.changed()
+}
+
+@Command
+func dressLife(studio: Studio!, call: Invocation&) {
+    fin owner = rigOwner(studio.scene,studio.selected())
+    if !owner.isValid {
+        studio.notify("Select a generated figure",1)
+        return
+    }
+    let wardrobe = ensureStorage<WardrobePart>(studio.scene)
+    var changed = false
+    for i: Int in 0..<storageLength<WardrobePart>(wardrobe) {
+        fin part = storageEntityAt<WardrobePart>(wardrobe,i)
+        if rigOwner(studio.scene,part) != owner then continue
+        fin before = studio.snapshot(part)
+        dressPart(studio.scene,part,wardrobe.values[i],studio.anatomy.outfit,studio.anatomy.fabric)
+        if before != studio.snapshot(part) {
+            studio.record(part,before,studio.scene.getParent(part).id,"Change outfit",changed)
+            changed = true
+        }
+    }
+    if changed then studio.recomputeShadows = true
+    studio.message(if changed then "Outfit applied" else "No wardrobe changes")
+}
+
+func selectEffector(studio: Studio!, owner: Entity, selected: Entity) {
+    let ends = ensureStorage<LimbIK>(studio.scene)
+    fin start = storageIndexOf<LimbIK>(ends,selected)+1
+    fin count = storageLength<LimbIK>(ends)
+    for i: Int in 0..<count {
+        fin node = storageEntityAt<LimbIK>(ends,(start+i)%count)
+        if rigOwner(studio.scene,node) != owner then continue
+        var parent = studio.scene.getParent(node)
+        while studio.scene.isAlive(parent) {
+            storageInsert<Expanded>(ensureStorage(studio.scene),parent,.())
+            if parent == owner then break
+            parent = studio.scene.getParent(parent)
+        }
+        studio.tool = 1
+        studio.poseMode = 1
+        studio.select(node)
+        return
+    }
+    studio.notify("Add Two-bone IK to the end of a joint chain",1)
+}
+
+func currentJoint(world: World!, node: Entity, clip: Int, frame: Int): Transform {
+    fin track = storageGet<RigTrack>(ensureStorage(world),node)
+    fin rest = storageGet<Transform>(ensureStorage(world),node)
+    return sampleKeys(readKeys(track.keys),clip,frame as Double,track.interpolation,rest)
+}
+
+func keyJoint(studio: Studio!, node: Entity, clip: Int, pose: Transform&, label: String, joined: Bool): Bool {
+    var track = storageGet<RigTrack>(ensureStorage(studio.scene),node).clone()
+    fin old = track.keys
+    writeKey(track,clip,studio.poseFrame,pose)
+    if track.keys == old then return joined
+    fin before = studio.snapshot(node)
+    storageInsert<RigTrack>(ensureStorage(studio.scene),node,take track)
+    studio.record(node,before,studio.scene.getParent(node).id,label,joined)
+    return true
+}
+
+func adjustPortrait(studio: Studio!, field: Int, step: Int) {
+    fin head = studio.portraitPreview
+    if !studio.scene.isAlive(head) || !storageHas<Portrait>(ensureStorage(studio.scene),head) then return
+    fin owner = rigOwner(studio.scene,head)
+    if !owner.isValid then return
+    if field >= 40 && field <= 48 {
+        let controls = ensureStorage<FaceTrack>(studio.scene)
+        fin clip = storageGet<LifeRig>(ensureStorage(studio.scene),owner).clip
+        for i: Int in 0..<storageLength<FaceTrack>(controls) {
+            fin part = storageEntityAt<FaceTrack>(controls,i)
+            if studio.scene.getParent(part) != head || controls.values[i].channel.value != field-40 then continue
+            if !controls.values[i].enabled || !storageHas<Transform>(ensureStorage(studio.scene),part) ||
+                !storageHas<RigTrack>(ensureStorage(studio.scene),part) ||
+                !storageGet<RigTrack>(ensureStorage(studio.scene),part).enabled {
+                studio.notify("Enable this face track to edit it",1)
+                return
+            }
+            var pose = if studio.poseMode == 0 then storageGet<Transform>(ensureStorage(studio.scene),part).clone()
+                else currentJoint(studio.scene,part,clip,studio.poseFrame)
+            pose.translation.y = clampValue(pose.translation.y+(step as Double)*0.0005,if field >= 47 then -0.01 else 0.0,0.01)
+            keyJoint(studio,part,clip,pose,"Key expression",false)
+            studio.poseMode = 1
+            studio.select(part)
+            return
+        }
+        return
+    }
+    fin before = studio.snapshot(head)
+    var material = storageGet<Portrait>(ensureStorage(studio.scene),head).clone()
+    fin delta = (step as Double)*0.05
+    when field {
+        30 -> material.iris = if step == 0 then Rgba(0.23,0.42,0.55,1.0) else if step == 1 then Rgba(0.27,0.42,0.28,1.0) else Rgba(0.39,0.28,0.16,1.0)
+        31 -> material.hair = if step == 0 then Rgba(0.13,0.088,0.068,1.0) else if step == 1 then Rgba(0.36,0.245,0.155,1.0) else Rgba(0.65,0.493,0.30,1.0)
+        32 -> material.hairLength = clampValue(material.hairLength+delta,0.0,1.65)
+        33 -> material.pores = clampValue(material.pores+delta,0.0,2.0)
+        34 -> material.gloss = clampValue(material.gloss+delta,0.0,1.0)
+        35 -> material.makeup = clampValue(material.makeup+delta,0.0,1.0)
+        36 -> material.fill = clampValue(material.fill+delta,0.0,1.0)
+        37 -> material.complexion = if step == 0 then Rgba(0.51,0.34,0.29,1.0) else if step == 1 then Rgba(0.78,0.70,0.57,1.0) else Rgba(1.0,1.0,1.0,1.0)
+        else -> return
+    }
+    storageInsert<Portrait>(ensureStorage(studio.scene),head,take material)
+    studio.record(head,before,studio.scene.getParent(head).id,"Portrait material")
+}
+
+func copyRigPose(studio: Studio!, owner: Entity, clip: Int) {
+    studio.copiedRig = owner
+    studio.copiedPose = []
+    let tracks = ensureStorage<RigTrack>(studio.scene)
+    for i: Int in 0..<storageLength<RigTrack>(tracks) {
+        fin node = storageEntityAt<RigTrack>(tracks,i)
+        if !tracks.values[i].enabled || rigOwner(studio.scene,node) != owner ||
+            !storageHas<Transform>(ensureStorage(studio.scene),node) then continue
+        fin value = if studio.poseMode != 0 then currentJoint(studio.scene,node,clip,studio.poseFrame)
+            else storageGet<Transform>(ensureStorage(studio.scene),node).clone()
+        studio.copiedPose.add(CopiedJoint(node,take value))
+    }
+    if studio.poseMode == 2 then studio.poseMode = 1
+    studio.message("Copied ${studio.copiedPose.size} joint transforms")
+}
+
+func pasteRigPose(studio: Studio!, owner: Entity, clip: Int) {
+    if studio.copiedRig != owner || studio.copiedPose.size == 0 {
+        studio.notify("Copy a pose on this rig first",1)
+        return
+    }
+    // Validate the entire selection before writing any keys.
+    for item in studio.copiedPose {
+        if !studio.scene.isAlive(item.node) || rigOwner(studio.scene,item.node) != owner ||
+            !storageHas<Transform>(ensureStorage(studio.scene),item.node) ||
+            !storageHas<RigTrack>(ensureStorage(studio.scene),item.node) ||
+            !storageGet<RigTrack>(ensureStorage(studio.scene),item.node).enabled {
+            studio.notify("The rig changed. Copy the pose again.",1)
+            return
+        }
+    }
+    var joined = false
+    for item in studio.copiedPose {
+        joined = keyJoint(studio,item.node,clip,item.pose,"Paste rig pose",joined)
+    }
+    studio.poseMode = 1
+    studio.message("Keyed pose at frame ${studio.poseFrame}")
+}
+
+func solveEditorLimb(studio: Studio!, owner: Entity, node: Entity, clip: Int, shift: Vec3, preview: Bool): Array<RigPreview> {
+    var saved: Array<RigPreview> = []
+    if !storageHas<LimbIK>(ensureStorage(studio.scene),node) then return saved
+    fin middle = studio.scene.getParent(node)
+    if !studio.scene.isAlive(middle) then return saved
+    fin base = studio.scene.getParent(middle)
+    for joint in [base,middle,node] {
+        if !studio.scene.isAlive(joint) || rigOwner(studio.scene,joint) != owner ||
+            !storageHas<Transform>(ensureStorage(studio.scene),joint) ||
+            !storageHas<RigTrack>(ensureStorage(studio.scene),joint) ||
+            !storageGet<RigTrack>(ensureStorage(studio.scene),joint).enabled ||
+            storageHas<SkinJoint>(ensureStorage(studio.scene),joint) {
+            if !preview then studio.notify("IK needs three enabled transform joints on this rig",1)
+            return saved
+        }
+    }
+    var upper = currentJoint(studio.scene,base,clip,studio.poseFrame)
+    var bend = currentJoint(studio.scene,middle,clip,studio.poseFrame)
+    fin tip = currentJoint(studio.scene,node,clip,studio.poseFrame)
+    fin goal = limbOffset(upper,bend,tip).add(shift)
+    fin pole = storageGet<LimbIK>(ensureStorage(studio.scene),node).pole
+    if !solveLimb(upper,bend,tip,goal,pole) {
+        if !preview then studio.notify("Check bone lengths and use uniform upper joint scale",1)
+        return saved
+    }
+    if preview {
+        let transforms = ensureStorage<Transform>(studio.scene)
+        saved.add(RigPreview(base,storageGet<Transform>(transforms,base).clone()))
+        saved.add(RigPreview(middle,storageGet<Transform>(transforms,middle).clone()))
+        transforms.values[storageIndexOf<Transform>(transforms,base)] = take upper
+        transforms.values[storageIndexOf<Transform>(transforms,middle)] = take bend
+        return take saved
+    }
+    fin joined = keyJoint(studio,base,clip,upper,"Key IK pose",false)
+    keyJoint(studio,middle,clip,bend,"Key IK pose",joined)
+    studio.poseMode = 1
+    studio.changed()
+    return saved
+}
+
+@Command
+func editRig(studio: Studio!, call: Invocation&) {
+    fin node = studio.selected()
+    if !studio.scene.isAlive(node) {
+        studio.notify("Select a character or a joint",1)
+        return
+    }
+    fin owner = rigOwner(studio.scene,node)
+    fin rig = storageGetOrDefault<LifeRig>(ensureStorage(studio.scene),owner,.())
+    if studio.poseRig != owner {
+        studio.poseTime = 0.0
+        studio.poseFrame = 0
+        studio.poseMode = 0
+    }
+    fin previewing = studio.poseMode != 0
+    fin at = studio.poseFrame
+    studio.poseRig = owner
+    if studio.scene.isAlive(studio.portraitPreview) {
+        if call.text == "front" || call.text == "angle" || call.text == "profile" {
+            studio.camera.yaw = if call.text == "front" then 0.0 else if call.text == "angle" then -30.0 else -80.0
+            studio.camera.pitch = 0.0
+            studio.changed()
+            return
+        }
+        if call.text == "smile" || call.text == "blink" || call.text == "glance" {
+            var joined = false
+            let tracks = ensureStorage<FaceTrack>(studio.scene)
+            for i: Int in 0..<storageLength<FaceTrack>(tracks) {
+                fin part = storageEntityAt<FaceTrack>(tracks,i)
+                if studio.scene.getParent(part) != studio.portraitPreview || !tracks.values[i].enabled ||
+                    !storageHas<Transform>(ensureStorage(studio.scene),part) || !storageHas<RigTrack>(ensureStorage(studio.scene),part) then continue
+                fin channel = tracks.values[i].channel
+                var weight: Double = 0.0
+                if call.text == "glance" {
+                    if channel == .LookX then weight = -0.365
+                    if channel == .JawOpen then weight = 0.062
+                    if channel == .BrowRight then weight = 0.095
+                    if channel == .Smile then weight = 0.11
+                }
+                if call.text == "blink" && (channel == .BlinkLeft || channel == .BlinkRight) then weight = 1.0
+                if call.text == "smile" {
+                    if channel == .Smile then weight = 0.62
+                    if channel == .JawOpen then weight = 0.12
+                    if channel == .BrowLeft then weight = 0.13
+                }
+                var pose = storageGet<Transform>(ensureStorage(studio.scene),part).clone()
+                pose.translation.y = weight*0.01
+                joined = keyJoint(studio,part,rig.clip,pose,"Key face pose",joined)
+            }
+            studio.poseMode = 1
+            studio.changed()
+            return
+        }
+    }
+    if owner.isValid && call.text == "copyPose" {
+        copyRigPose(studio,owner,rig.clip)
+        return
+    }
+    if owner.isValid && call.text == "pastePose" {
+        pasteRigPose(studio,owner,rig.clip)
+        return
+    }
+    if owner.isValid && call.text == "shift" {
+        fin target = if call.arg < 0 then at-1 else at+1
+        if target < 0 || target > rig.frames {
+            studio.notify("Outside this clip",1)
+            return
+        }
+        var track = storageGetOrDefault<RigTrack>(ensureStorage(studio.scene),node,.())
+        fin keys = readKeys(track.keys)
+        var source = -1
+        for i: Int in 0..<keys.size {
+            if keys[i].clip != rig.clip then continue
+            if keys[i].frame == target {
+                studio.notify("A key already exists at frame ${target}",1)
+                return
+            }
+            if keys[i].frame == at then source = i
+        }
+        if source < 0 {
+            studio.notify("Select a key on this joint",1)
+            return
+        }
+        fin before = studio.snapshot(node)
+        writeKey(track,rig.clip,at,keys[source].pose,true)
+        writeKey(track,rig.clip,target,keys[source].pose)
+        storageInsert<RigTrack>(ensureStorage(studio.scene),node,take track)
+        studio.poseMode = 1
+        studio.poseFrame = target
+        studio.record(node,before,studio.scene.getParent(node).id,"Move key")
+        return
+    }
+    if owner.isValid && call.text == "effector" {
+        selectEffector(studio,owner,node)
+        return
+    }
+    if owner.isValid && (call.text == "ikX" || call.text == "ikY" || call.text == "ikZ") {
+        fin delta: Double = if call.arg < 0 then -0.025 else 0.025
+        solveEditorLimb(studio,owner,node,rig.clip,.(if call.text == "ikX" then delta else 0.0,
+            if call.text == "ikY" then delta else 0.0,if call.text == "ikZ" then delta else 0.0),false)
+        return
+    }
+    if owner.isValid && (call.text == "face" || call.text == "body") {
+        let names = ensureStorage<Name>(studio.scene)
+        var head = Entity::invalid
+        for i: Int in 0..<storageLength<Name>(names) {
+            if names.values[i].value != "Head" && names.values[i].value != "Sam • Head" then continue
+            fin part = storageEntityAt<Name>(names,i)
+            if rigOwner(studio.scene,part) == owner {
+                head = part
+                break
+            }
+        }
+        if !head.isValid {
+            studio.notify("This rig has no named head",1)
+            return
+        }
+        fin top = worldPosition(studio.scene,head)
+        fin base = worldPosition(studio.scene,owner)
+        fin height = top.distanceTo(base)
+        studio.camera.yaw = 0.0
+        studio.camera.pitch = 0.0
+        if call.text == "face" {
+            var parent = studio.scene.getParent(head)
+            while studio.scene.isAlive(parent) {
+                storageInsert<Expanded>(ensureStorage(studio.scene),parent,.())
+                parent = studio.scene.getParent(parent)
+            }
+            studio.tool = 0
+            studio.select(head)
+            studio.camera.focus(top.add(.(0.0,if storageHas<SkinJoint>(ensureStorage(studio.scene),head) then 0.085 else 0.0,0.0)),height*0.10)
+            if storageHas<Portrait>(ensureStorage(studio.scene),head) {
+                fin size = storageGet<Transform>(ensureStorage(studio.scene),head).scale.y
+                studio.portraitPreview = head
+                studio.camera.distance = clampValue(height*0.52*size,0.13,8.0)
+                studio.camera.target.y -= height*size*0.005
+                studio.camera.yaw = 5.0
+                studio.camera.pitch = -1.0
+                storageInsert<Expanded>(ensureStorage(studio.scene),head,.())
+            } else studio.camera.distance = clampValue(height*0.33,0.18,8.0)
+        } else {
+            studio.select(owner)
+            studio.camera.focus(base.add(.(0.0,height*0.54,0.0)),height*0.64)
+        }
+        studio.changed()
+        return
+    }
+    if call.text == "clip" && owner.isValid {
+        fin before = studio.snapshot(owner)
+        var settings = rig.clone()
+        settings.clip = call.arg
+        if storageHas<LifeSkin>(ensureStorage(studio.scene),owner) {
+            var skin = storageGet<LifeSkin>(ensureStorage(studio.scene),owner).clone()
+            skin.first = if call.arg == 0 then 0 else if call.arg == 1 then 180 else if call.arg == 2 then 240 else 280
+            skin.count = if call.arg == 0 then 180 else if call.arg == 1 then 60 else if call.arg == 2 then 40 else 28
+            settings.frames = skin.count
+            storageInsert<LifeSkin>(ensureStorage(studio.scene),owner,take skin)
+        }
+        storageInsert<LifeRig>(ensureStorage(studio.scene),owner,take settings)
+        studio.poseTime = 0.0
+        studio.poseFrame = 0
+        studio.poseMode = 2
+        studio.record(owner,before,studio.scene.getParent(owner).id,"Change clip")
+        studio.changed()
+        return
+    }
+    if call.text == "scrub" || call.text == "seek" {
+        fin frame = if call.text == "seek" then call.arg else at+call.arg
+        studio.poseFrame = clampValue(frame as Double,0.0,rig.frames as Double) as Int
+        studio.poseMode = 1
+        studio.changed()
+        return
+    }
+    if call.text == "play" || call.text == "stop" {
+        studio.poseMode = if call.text == "play" then 2 else 0
+        studio.poseTime = (at as Double)/clampValue(rig.fps,1.0,240.0)
+        studio.changed()
+        return
+    }
+    studio.poseMode = 0
+    if call.text == "sculpt" && storageHas<LifeSkin>(ensureStorage(studio.scene),owner) {
+        fin part = sculptControl(studio.scene,owner,"Sculpt",.(0.0,0.0,0.0),.(0.05,0.05,0.05))
+        studio.record(part,"",-1,"Add sculpt control")
+        storageInsert<Expanded>(ensureStorage(studio.scene),owner,.())
+        studio.select(part)
+        studio.showPanel = "InspectorPanel"
+        return
+    }
+    if call.text == "nudge" && storageHas<SkinMorph>(ensureStorage(studio.scene),node) {
+        fin before = studio.snapshot(node)
+        var pose = storageGetOrDefault<Transform>(ensureStorage(studio.scene),node,.())
+        fin step: Double = if call.arg < 0 then -0.001 else 0.001
+        if call.arg == -1 || call.arg == 1 then pose.translation.x += step
+        if call.arg == -2 || call.arg == 2 then pose.translation.y += step
+        if call.arg == -3 || call.arg == 3 then pose.translation.z += step
+        if call.arg == 0 then pose.translation = .(0.0,0.0,0.0)
+        storageInsert<Transform>(ensureStorage(studio.scene),node,take pose)
+        studio.record(node,before,studio.scene.getParent(node).id,"Sculpt")
+        studio.changed()
+        return
+    }
+    if call.text == "garment" && storageHas<LifeSkin>(ensureStorage(studio.scene),node) {
+        fin piece = lifeNode(studio.scene,node,"Skinned clothing",.(0.0,0.0,0.0),false)
+        storageInsert<LifeSkin>(ensureStorage(studio.scene),piece,.(followParent: true))
+        storageInsert<Visibility>(ensureStorage(studio.scene),piece,.())
+        studio.record(piece,"",-1,"Attach skinned clothing")
+        storageInsert<Expanded>(ensureStorage(studio.scene),node,.())
+        studio.select(piece)
+        studio.showPanel = "InspectorPanel"
+        return
+    }
+    if call.text == "joint" && (storageHas<LifeSkin>(ensureStorage(studio.scene),node) || storageHas<SkinJoint>(ensureStorage(studio.scene),node)) {
+        fin pivot = storageGetOrDefault<SkinJoint>(ensureStorage(studio.scene),node,.()).pivot.clone()
+        fin part = skinJoint(studio.scene,node,"Skin joint",0,pivot.add(.(0.0,0.2,0.0)))
+        studio.record(part,"",-1,"Bind skin joint")
+        storageInsert<Expanded>(ensureStorage(studio.scene),node,.())
+        studio.select(part)
+        studio.showPanel = "InspectorPanel"
+        return
+    }
+    if call.text == "joint" || call.text == "garment" {
+        fin part = if call.text == "joint" then lifeNode(studio.scene,node,"Joint",.(0.0,0.2,0.0))
+            else garment(studio.scene,node,"Clothing",.(0.0,0.0,0.0),.(0.22,0.34,0.22),studio.anatomy.fabric.clone())
+        studio.record(part,"",-1,"Attach ${call.text}")
+        storageInsert<Expanded>(ensureStorage(studio.scene),node,.())
+        studio.select(part)
+        return
+    }
+    fin before = studio.snapshot(node)
+    if call.text == "bind" {
+        if !owner.isValid then storageInsert<LifeRig>(ensureStorage(studio.scene),node,.())
+        if !storageHas<RigTrack>(ensureStorage(studio.scene),node) then storageInsert<RigTrack>(ensureStorage(studio.scene),node,.())
+    } else if call.text == "skin" {
+        if !storageHas<LifeSkin>(ensureStorage(studio.scene),node) then storageInsert<LifeSkin>(ensureStorage(studio.scene),node,.())
+        studio.showPanel = "InspectorPanel"
+    } else {
+        if !owner.isValid || !storageHas<Transform>(ensureStorage(studio.scene),node) {
+            studio.notify("Bind the root and select a transform",1)
+            return
+        }
+        var track = storageGetOrDefault<RigTrack>(ensureStorage(studio.scene),node,.())
+        fin pose = storageGet<Transform>(ensureStorage(studio.scene),node).clone()
+        if call.text == "load" {
+            fin sampled = sampleKeys(readKeys(track.keys),rig.clip,at as Double,track.interpolation,pose)
+            storageInsert<Transform>(ensureStorage(studio.scene),node,take sampled)
+        } else {
+            fin keyPose = if previewing then sampleKeys(readKeys(track.keys),rig.clip,at as Double,track.interpolation,pose) else pose.clone()
+            writeKey(track,rig.clip,at,keyPose,call.text == "remove")
+            storageInsert<RigTrack>(ensureStorage(studio.scene),node,take track)
+        }
+    }
+    studio.record(node,before,studio.scene.getParent(node).id,"Rig ${call.text}")
+    studio.changed()
+}
+
+react func (anchor: Anchor!).forgeButton(app: App&, label: String, id: Int, arg: Int, active: Bool, key: String) {
+    Press("forgeSetting",modifier: ::weight(1.0).fillMaxHeight().rounded(5.0).raised().hoverable(),target: id,:arg,center: true,:key) {
+        Label(label,app,if active then studioTheme.accent else studioTheme.text,12.0,bold: active)
+    }
+}
+
+react func (anchor: Anchor!).forgeOptions(app: App&, label: String, id: Int, a: String, b: String, c: String, active: Int, key: String) {
+    Row(modifier: ::fillMaxWidth().height(27.0),spacing: 4.0,:key) {
+        if label != "" then Label(label,app,studioTheme.muted,11.0,key: "label")
+        forgeButton(app,a,id,0,active == 0,key: "a")
+        forgeButton(app,b,id,1,active == 1,key: "b")
+        forgeButton(app,c,id,2,active == 2,key: "c")
+    }
+}
+
+react func (anchor: Anchor!).forgeStep(app: App&, label: String, id: Int, value: Double, digits: Int, key: String) {
+    Row(modifier: ::fillMaxWidth().height(24.0),spacing: 6.0,:key) {
+        Label(label,app,studioTheme.muted,12.0,key: "label")
+        Spacer(key: "fill")
+        for i: Int in 0..<2 {
+            if i == 1 then Label(formatDecimal(value,digits),app,studioTheme.text,12.0,mono: true,key: "value")
+            Press("forgeSetting",modifier: ::size(26.0,23.0).rounded(4.0).raised().hoverable(),target: id,arg: if i == 0 then -1 else 1,center: true,key: "step-${i}") {
+                Label(if i == 0 then "−" else "+",app,studioTheme.text)
+            }
+        }
+    }
+}
+
+react func (anchor: Anchor!).forgeCreate(app: App&, action: String, label: String, key: String) {
+    Press(action,modifier: ::fillMaxWidth().height(33.0).rounded(6.0).primaryButton(),center: true,:key) {
+        Label(label,app,studioTheme.primaryButtonInk,12.5,bold: true)
+    }
+}
+
+@Panel(title: "Vehicle Workshop", icon: "gamepad-2", area: .Right, stack: 1, order: 2, initiallyOpen: false)
+impl pack VehiclePanel {
+    react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
+        fin kind = studio.vehicleKind
+        fin tune = studio.vehicleTune.&
+        return ScrollColumn(modifier: ::fillMaxSize().padding(all: 10.0),spacing: 6.0,key: "vehicle") {
+            Row(modifier: ::fillMaxWidth().height(22.0),key: "heading-row") {
+                Label("Vehicle type",app,studioTheme.text,13.0,bold: true,key: "heading")
+            }
+            for row: Int in 0..<3 {
+                Row(modifier: ::fillMaxWidth().height(30.0),spacing: 5.0,key: "row-${row}") {
+                    for i: Int in 0..<2 {
+                        fin index = row*2+i
+                        forgeButton(app,vehicleTitle(index as? VehicleKind ?? .Car),0,index,index == kind.value,key: "kind-${i}")
+                    }
+                }
+            }
+            if roadVehicle(kind) {
+                FieldCaption("CHASSIS",key: "chassis")
+                if kind == .Car {
+                    forgeStep(app,"Wheels",1,tune.wheels as Double,0,key: "wheels")
+                    forgeStep(app,"Track width ×",2,tune.trackScale,2,key: "track")
+                }
+                forgeStep(app,"Wheelbase ×",3,tune.wheelbaseScale,2,key: "length")
+                forgeStep(app,"Wheel radius ×",4,tune.radiusScale,2,key: "radius")
+                FieldCaption("HANDLING",key: "handling")
+                if kind != .Bicycle then forgeStep(app,"Power ×",5,tune.powerScale,2,key: "power")
+                forgeStep(app,"Grip ×",6,tune.gripScale,2,key: "grip")
+                if kind == .Car then forgeStep(app,"Suspension ×",7,tune.springScale,2,key: "spring")
+            }
+            Row(modifier: ::fillMaxWidth().height(20.0),key: "pilot-hint") {
+                Label("Tab switches the active vehicle in Play.",app,studioTheme.muted,11.0,key: "tab")
+            }
+            forgeCreate(app,"createVehicle","Add ${vehicleTitle(kind)}",key: "build")
+            Row(modifier: ::fillMaxWidth().height(22.0),key: "hint-row") {
+                Label("Select parts in Scene to edit geometry.",app,studioTheme.muted,11.0,key: "hint")
+            }
+            Row(modifier: ::fillMaxWidth().height(22.0),key: "keys-row") {
+                Label(if kind == .Helicopter || kind == .Plane then "WASD  •  E/Q lift or pitch  •  ←/→ bank" else "WASD to drive  •  Space to brake",app,studioTheme.muted,11.0,key: "keys")
+            }
+        }
+    }
+}
+
+react func (anchor: Anchor!).rigButton(app: App&, label: String, action: String, step: Int, key: String) {
+    Press("editRig",modifier: ::weight(1.0).fillMaxHeight().rounded(4.0).raised().hoverable(),arg: step,text: action,center: true,:key) {
+        Label(label,app,studioTheme.text,11.5)
+    }
+}
+
+func inspectedRig(world: World&, node: Entity): Entity {
+    var current = node
+    while world.isAlive(current) {
+        if storageHas<LifeRig>(storageOf(world),current) then return current
+        current = world.getParent(current)
+    }
+    return ::invalid
+}
+
+@Panel(title: "Life Forge", icon: "users", area: .Right, stack: 1, order: 3, initiallyOpen: false)
+impl pack LifePanel {
+    react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
+        fin look = studio.anatomy.&
+        fin node = selectedEntity(studio)
+        return ScrollColumn(modifier: ::fillMaxSize().padding(all: 10.0),spacing: 5.0,key: "life") {
+            fin selectedRig = inspectedRig(studio.scene,node)
+            fin head = studio.portraitPreview
+            fin portrait = selectedRig.isValid && studio.scene.isAlive(head) && storageHas<Portrait>(storageOf(studio.scene),head)
+            if portrait {
+                fin mat = storageGet<Portrait>(storageOf(studio.scene),head)
+                Row(modifier: ::fillMaxWidth().height(26.0),spacing: 8.0,key: "portrait-header") {
+                    Label("Portrait",app,studioTheme.text,14.0,bold: true,key: "title")
+                    rigButton(app,"Full body","body",0,key: "exit")
+                }
+                Row(modifier: ::fillMaxWidth().height(26.0),spacing: 3.0,key: "lens") {
+                    rigButton(app,"Front","front",0,key: "straight")
+                    rigButton(app,"¾ view","angle",0,key: "angle")
+                    rigButton(app,"Profile","profile",0,key: "profile")
+                }
+                FieldCaption("SKIN & LIGHT",key: "skin-header")
+                forgeOptions(app,"Tone",37,"Umber","Tan","Sand",if mat.complexion.r < 0.65 then 0 else if mat.complexion.r < 0.9 then 1 else 2,key: "tone-live")
+                forgeStep(app,"Skin detail",33,mat.pores,2,key: "pores")
+                forgeStep(app,"Gloss",34,mat.gloss,2,key: "gloss")
+                forgeStep(app,"Makeup",35,mat.makeup,2,key: "makeup")
+                forgeStep(app,"Fill light",36,mat.fill,2,key: "fill-light")
+                FieldCaption("EYES & HAIR",key: "eyes-header")
+                forgeOptions(app,"Iris",30,"Blue","Green","Brown",if mat.iris.b > 0.5 then 0 else if mat.iris.b > 0.2 then 1 else 2,key: "iris-live")
+                forgeOptions(app,"Hair",31,"Dark","Chestnut","Honey",if mat.hair.r < 0.2 then 0 else if mat.hair.r < 0.5 then 1 else 2,key: "hair-live")
+                forgeStep(app,"Length",32,mat.hairLength,2,key: "length")
+                FieldCaption("KEY EXPRESSION  •  FRAME ${studio.poseFrame}",key: "expression-header")
+                Row(modifier: ::fillMaxWidth().height(26.0),spacing: 3.0,key: "presets") {
+                    rigButton(app,"Glance","glance",0,key: "glance")
+                    rigButton(app,"Smile","smile",0,key: "smile")
+                    rigButton(app,"Blink","blink",0,key: "blink")
+                }
+                fin channelList = storageOf<FaceTrack>(studio.scene)
+                fin activeClip = storageGet<LifeRig>(storageOf(studio.scene),selectedRig).clip
+                for index: Int in 0..<storageLength<FaceTrack>(channelList) {
+                    fin part = storageEntityAt<FaceTrack>(channelList,index)
+                    if studio.scene.getParent(part) == head && storageHas<Transform>(storageOf(studio.scene),part) &&
+                        storageHas<RigTrack>(storageOf(studio.scene),part) {
+                        fin track = storageGet<RigTrack>(storageOf(studio.scene),part)
+                        fin rest = storageGet<Transform>(storageOf(studio.scene),part)
+                        fin pct = if studio.poseMode == 0 then rest.translation.y*10000.0 else
+                            sampleKeys(readKeys(track.keys),activeClip,studio.poseFrame as Double,track.interpolation,rest).translation.y*10000.0
+                        forgeStep(app,"${entityName(studio,part)} %",40+channelList.values[index].channel.value,pct,0,key: "channel-${index}")
+                    }
+                }
+            } else {
+                Row(modifier: ::fillMaxWidth().height(22.0),key: "header-row") {
+                    Label("Anatomy",app,studioTheme.text,13.0,bold: true,key: "header")
+                }
+                forgeOptions(app,"",10,"Human","Animal","Creature",look.kind.value,key: "body")
+                if look.kind == .Human {
+                    Row(modifier: ::fillMaxWidth().height(28.0),spacing: 4.0,key: "style") {
+                        forgeButton(app,"Portrait",22,1,studio.humanStyle == .Portrait,key: "portrait")
+                        forgeButton(app,"Sculpted",22,0,studio.humanStyle == .Sculpted,key: "sculpted")
+                    }
+                }
+                forgeStep(app,"Height (m)",13,look.height,2,key: "height")
+                forgeStep(app,"Breadth ×",14,look.breadth,2,key: "width")
+                forgeStep(app,"Head ×",15,look.headScale,2,key: "head")
+                forgeStep(app,"Limb pairs",11,look.pairs as Double,0,key: "limbs")
+                forgeStep(app,"Tail segments",12,look.tail as Double,0,key: "tail")
+                forgeOptions(app,"Skin",18,"Umber","Tan","Sand",if look.skin.r < 0.5 then 0 else if look.skin.r < 0.75 then 1 else 2,key: "tone")
+                if look.kind == .Human {
+                    forgeOptions(app,"Face",21,"Oval","Round","Long",look.face.value,key: "face")
+                    forgeOptions(app,"Eyes",20,"Blue","Green","Brown",if look.iris.b > 0.5 then 0 else if look.iris.b > 0.2 then 1 else 2,key: "iris")
+                    forgeOptions(app,"Hair",17,"None","Short","Long",look.hair.value,key: "hair")
+                    forgeOptions(app,"Color",23,"Dark","Chestnut","Honey",if look.hairColor.r < 0.2 then 0 else if look.hairColor.r < 0.5 then 1 else 2,key: "hair-tone")
+                }
+                FieldCaption("CLOTHING",key: "wear")
+                if look.kind == .Human then forgeOptions(app,"",16,"Base","Shirt","Coat",look.outfit.value,key: "outfit")
+                else {
+                    Row(modifier: ::fillMaxWidth().height(27.0),spacing: 4.0,key: "harness") {
+                        forgeButton(app,"None",16,0,look.outfit == .Base,key: "none")
+                        forgeButton(app,"Harness",16,1,look.outfit != .Base,key: "strap")
+                    }
+                }
+                forgeOptions(app,"Fabric",19,"Ocean","Pine","Rust",if look.fabric.b > 0.5 then 0 else if look.fabric.b > 0.2 then 1 else 2,key: "dye")
+                if selectedRig.isValid && !storageHas<LifeSkin>(storageOf(studio.scene),selectedRig) {
+                    Press("dressLife",modifier: ::fillMaxWidth().height(26.0).rounded(5.0).raised().hoverable(),center: true,key: "dress") {
+                        Label("Apply outfit to selection",app,studioTheme.accent,12.0)
+                    }
+                }
+                forgeCreate(app,"createLife","Create character",key: "create")
+                if look.kind == .Human {
+                    Press("addSam",modifier: ::fillMaxWidth().height(27.0).rounded(5.0).raised().hoverable(),center: true,key: "sample") {
+                        Label("Import Sam  •  skinned model",app,studioTheme.text,12.0)
+                    }
+                }
+            }
+            Row(modifier: ::fillMaxWidth().height(22.0),key: "animation-row") {
+                Label("Rig & animation",app,studioTheme.text,13.0,bold: true,key: "animation")
+            }
+            if node.isValid {
+                Row(modifier: ::fillMaxWidth().height(22.0),key: "selection-row") {
+                    Label(entityName(studio,node),app,studioTheme.accent,12.0,key: "selection")
+                }
+                if !portrait then Row(modifier: ::fillMaxWidth().height(27.0),spacing: 4.0,key: "attach") {
+                    rigButton(app,"Bind","bind",0,key: "bind")
+                    rigButton(app,"+ Joint","joint",0,key: "bone")
+                    rigButton(app,"+ Cloth","garment",0,key: "cloth")
+                    rigButton(app,"Skin","skin",0,key: "skin")
+                }
+                fin owner = selectedRig
+                fin clip = if owner.isValid then storageGet<LifeRig>(storageOf(studio.scene),owner).clip else 0
+                if owner.isValid && !portrait {
+                    fin skin = if storageHas<LifeSkin>(storageOf(studio.scene),owner) then storageGet<LifeSkin>(storageOf(studio.scene),owner).mesh else ""
+                    fin sam = skin == "LifeForgeSam/body.azskin" || skin == "Characters/Sam/body.azskin"
+                    if skin != "" {
+                        Row(modifier: ::fillMaxWidth().height(25.0),spacing: 3.0,key: "sculpt") {
+                            rigButton(app,"+ Sculpt region","sculpt",0,key: "add")
+                        }
+                    }
+                    if skin == "" || sam {
+                        Row(modifier: ::fillMaxWidth().height(25.0),spacing: 3.0,key: "frame-view") {
+                            rigButton(app,"Focus face","face",0,key: "face")
+                            rigButton(app,"Full body","body",0,key: "body")
+                        }
+                        Row(modifier: ::fillMaxWidth().height(26.0),spacing: 3.0,key: "clips") {
+                            Label("Clip ${clip}",app,studioTheme.muted,11.0,key: "clip")
+                            rigButton(app,"Idle","clip",0,key: "idle")
+                            rigButton(app,"Walk","clip",1,key: "walk")
+                            if sam {
+                                rigButton(app,"Run","clip",2,key: "run")
+                                rigButton(app,"Jump","clip",3,key: "jump")
+                            }
+                        }
+                    }
+                    if skin == "" && storageLength<LimbIK>(storageOf(studio.scene)) > 0 {
+                        Row(modifier: ::fillMaxWidth().height(25.0),key: "effector") {
+                            rigButton(app,"Select next IK target","effector",0,key: "next")
+                        }
+                        if storageHas<LimbIK>(storageOf(studio.scene),node) {
+                            FieldCaption("TWO-BONE IK • KEY TARGET ± 2.5 CM",key: "reach")
+                            Row(modifier: ::fillMaxWidth().height(26.0),spacing: 2.0,key: "ik-step") {
+                                rigButton(app,"X−","ikX",-1,key: "xm")
+                                rigButton(app,"X+","ikX",1,key: "xp")
+                                rigButton(app,"Y−","ikY",-1,key: "ym")
+                                rigButton(app,"Y+","ikY",1,key: "yp")
+                                rigButton(app,"Z−","ikZ",-1,key: "zm")
+                                rigButton(app,"Z+","ikZ",1,key: "zp")
+                            }
+                        }
+                    }
+                }
+                Row(modifier: ::fillMaxWidth().height(27.0),spacing: 4.0,key: "playback") {
+                    rigButton(app,"▶ Play","play",0,key: "play")
+                    rigButton(app,"Rest","stop",0,key: "stop")
+                    rigButton(app,"Load pose","load",0,key: "load")
+                }
+                Row(modifier: ::fillMaxWidth().height(26.0),spacing: 4.0,key: "scrub") {
+                    rigButton(app,"−10","scrub",-10,key: "back")
+                    rigButton(app,"−1","scrub",-1,key: "prev")
+                    Label("F ${studio.poseFrame}",app,studioTheme.accent,12.0,mono: true,key: "frame")
+                    rigButton(app,"+1","scrub",1,key: "next")
+                    rigButton(app,"+10","scrub",10,key: "ahead")
+                }
+                if storageHas<RigTrack>(storageOf(studio.scene),node) {
+                    fin track = storageGet<RigTrack>(storageOf(studio.scene),node)
+                    var frames: Array<Int> = []
+                    for k in readKeys(track.keys) {
+                        if k.clip == clip then frames.add(k.frame)
+                    }
+                    for row: Int in 0..<((frames.size+4)/5) {
+                        Row(modifier: ::fillMaxWidth().height(23.0),spacing: 2.0,key: "timeline-${row}") {
+                            for index: Int in row*5..<(row*5+5) {
+                                if index < frames.size then rigButton(app,"◆${frames[index]}","seek",frames[index],key: "k${index}")
+                            }
+                        }
+                    }
+                }
+                Row(modifier: ::fillMaxWidth().height(27.0),spacing: 4.0,key: "keys") {
+                    rigButton(app,"Set key","save",0,key: "set")
+                    rigButton(app,"Delete key","remove",0,key: "del")
+                }
+                if owner.isValid {
+                    Row(modifier: ::fillMaxWidth().height(25.0),spacing: 3.0,key: "retime") {
+                        rigButton(app,"Move key −1","shift",-1,key: "back")
+                        rigButton(app,"Move key +1","shift",1,key: "ahead")
+                    }
+                    Row(modifier: ::fillMaxWidth().height(25.0),spacing: 3.0,key: "clipboard") {
+                        rigButton(app,"Copy rig pose","copyPose",0,key: "copy")
+                        rigButton(app,"Paste & key","pastePose",0,key: "paste")
+                    }
+                }
+                if storageHas<Transform>(storageOf(studio.scene),node) {
+                    fin pose = storageGet<Transform>(storageOf(studio.scene),node)
+                    if storageHas<SkinMorph>(storageOf(studio.scene),node) {
+                        FieldCaption("SCULPT • 1 MM PER STEP",key: "sculpt-tips")
+                        Row(modifier: ::fillMaxWidth().height(26.0),spacing: 2.0,key: "nudges") {
+                            rigButton(app,"X−","nudge",-1,key: "xm")
+                            rigButton(app,"X+","nudge",1,key: "xp")
+                            rigButton(app,"Y−","nudge",-2,key: "ym")
+                            rigButton(app,"Y+","nudge",2,key: "yp")
+                            rigButton(app,"Z−","nudge",-3,key: "zm")
+                            rigButton(app,"Z+","nudge",3,key: "zp")
+                            rigButton(app,"Zero","nudge",0,key: "zero")
+                        }
+                    } else {
+                        FieldCaption("LOCAL ROTATION • DEGREES",key: "rotation")
+                        Row(modifier: ::fillMaxWidth().height(25.0),spacing: 3.0,key: "angles") {
+                            NumberField("Transform","rotation",0,pose.rotation.x,studio.focus,"X",studioTheme.red,key: "x")
+                            NumberField("Transform","rotation",1,pose.rotation.y,studio.focus,"Y",studioTheme.green,key: "y")
+                            NumberField("Transform","rotation",2,pose.rotation.z,studio.focus,"Z",studioTheme.accent,key: "z")
+                        }
+                    }
+                }
+            } else Row(modifier: ::fillMaxWidth().height(22.0),key: "hint-row") {
+                Label("Select a joint in Scene to edit its keys.",app,studioTheme.muted,11.0,key: "hint")
+            }
+        }
+    }
+}
