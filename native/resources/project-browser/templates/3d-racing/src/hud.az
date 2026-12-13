@@ -98,9 +98,15 @@ pack RaceMap {
 }
 
 func drawMapLine(window: App!, line: Array<Vec3>&, map: RaceMap&, color: Rgba, width: Double) {
+    // Keep detail on the full map without issuing a draw for every subpixel edge.
+    var last = 0
     for i: Int in 1..<line.size {
-        fin a = line[i - 1].&
+        fin a = line[last].&
         fin b = line[i].&
+        fin dx = (b.x - a.x)*map.scale
+        fin dz = (b.z - a.z)*map.scale
+        if i+1 < line.size && dx*dx+dz*dz < 9.0 then continue
+        last = i
         window.uiLine(map.x + a.x * map.scale, map.y + a.z * map.scale, map.x + b.x * map.scale, map.y + b.z * map.scale,
             width, color.r, color.g, color.b, color.a)
     }
@@ -145,10 +151,94 @@ func drawRaceMap(window: App!, race: RaceRun&, car: Vehicle&, x: Double, y: Doub
     window.uiTriangle(pinX+f.x*7.0,pinY+f.z*7.0,pinX-f.x*4.0-f.z*4.0,pinY-f.z*4.0+f.x*4.0,
         pinX-f.x*4.0+f.z*4.0,pinY-f.z*4.0-f.x*4.0,1.0,1.0,1.0,1.0)
     window.uiTextFont("COURSE", x + 14.0, y + 10.0, 12.0, hudInk.r, hudInk.g, hudInk.b, uiFontSemibold)
-    centeredText(window, "M", x + w - 26.0, y + 10.0, 11.0, hudMuted)
+    if !window.hasTouch() then centeredText(window, "M", x + w - 26.0, y + 10.0, 11.0, hudMuted)
     if t > 0.93 {
         centeredText(window, "LAP  ${race.lap}/${raceLaps}     ·     CHECKPOINT  ${race.gate}/${race.course.gates.size}", w*0.5,y+15.0,15.0,hudInk,true)
-        centeredText(window, "M   Resume race", w*0.5,y+h-34.0,14.0,hudMuted,true)
+        centeredText(window, if window.hasTouch() then "Tap to resume" else "M   Resume race", w*0.5,y+h-34.0,14.0,hudMuted,true)
+    }
+}
+
+// The control geometry is shared by touch capture and the HUD.
+pack RaceButton {
+    fin x: Double
+    fin y: Double
+    fin w: Double
+    fin h: Double
+}
+
+func raceButton(window: App&, id: Int): RaceButton {
+    fin w = window.width() as Double
+    fin h = window.height() as Double
+    fin u = realMinOf(h * 0.18, w / 9.0)
+    fin bottom = h - u * 0.39
+    fin right = w - 0.52*u
+    return when id {
+        0 -> .(0.52*u, bottom - 1.68*u, 1.68*u, 1.68*u)
+        2 -> .(right - 0.88*u, bottom - 1.64*u, 0.88*u, 1.64*u)
+        3 -> .(right - 2.10*u, bottom - 1.26*u, 1.05*u, 1.26*u)
+        4 -> .(0.68*u, bottom - 2.40*u, 1.36*u, 0.56*u)
+        5 -> .(w*0.5 - 1.30*u, 0.16*u, 1.22*u, 0.44*u)
+        else -> .(w*0.5 + 0.08*u, 0.16*u, 1.22*u, 0.44*u)
+    }
+}
+
+func raceTouch(window: App&, id: Int, edge: Bool = false): Bool {
+    if !window.hasTouch() then return false
+    fin b = raceButton(window, id)
+    return window.touchIn(b.x, b.y, b.w, b.h, edge)
+}
+
+func raceSteer(window: App&): Double {
+    if !window.hasTouch() then return 0.0
+    fin b = raceButton(window, 0)
+    fin axis = window.touchAxisX(b.x, b.y, b.w, b.h, b.w*0.32)
+    // A small dead zone makes the straight position easy to hold.
+    fin amount = realMaxOf(0.0, (absValue(axis) - 0.07) / 0.93)
+    return if axis < 0.0 then -amount else amount
+}
+
+func raceTouchHud(window: App!) {
+    fin stick = raceButton(window, 0)
+    fin r = stick.w*0.5
+    fin x = stick.x + r
+    fin y = stick.y + r
+    fin axis = raceSteer(window)
+    fin knob = x + axis*r*0.64
+    window.uiRoundRect(stick.x,stick.y,stick.w,stick.h,r,0.015,0.04,0.08,0.59)
+    window.uiRoundRectStroke(stick.x,stick.y,stick.w,stick.h,r,r*0.023,0.65,0.83,1.0,0.72)
+    window.uiLine(x-r*0.67,y,x+r*0.67,y,r*0.065,0.47,0.68,0.85,0.44)
+    window.uiLine(x,y,knob,y,r*0.075,0.19,0.78,1.0,1.0)
+    for i: Int in 0..<2 {
+        fin side = if i == 0 then -r else r
+        fin active = axis*side > 0.0
+        fin c = if active then hudCyan else hudInk
+        window.uiLine(x+0.78*side,y,x+0.64*side,y-r*0.14,r*0.041,c.r,c.g,c.b,0.95)
+        window.uiLine(x+0.78*side,y,x+0.64*side,y+r*0.14,r*0.041,c.r,c.g,c.b,0.95)
+    }
+    fin k = r*0.35
+    window.uiRoundRectGradient(knob-k,y-k,k*2.0,k*2.0,k,.(0.21,0.46,0.65,1.0),.(0.04,0.13,0.23,1.0))
+    window.uiRoundRectStroke(knob-k,y-k,k*2.0,k*2.0,k,r*0.025,0.33,0.83,1.0,1.0)
+    window.uiRoundRect(knob-k*0.25,y-k*0.25,k*0.5,k*0.5,k*0.25,0.67,0.92,1.0,1.0)
+
+    for i: Int in 2..<7 {
+        fin b = raceButton(window, i)
+        fin pressed = raceTouch(window, i)
+        fin ink = if i == 2 then Rgba(0.23, 1.0, 0.68, 1.0) else if i == 3 then Rgba(1.0, 0.43, 0.38, 1.0) else if i == 4 then hudAmber else hudInk
+        fin round = if i < 4 then b.w*0.19 else b.h*0.48
+        fin cx = b.x + b.w*0.5
+        fin cy = b.y + b.h*(if i < 4 then 0.73 else 0.5)
+        fin label = when i { 2 -> "GAS" 3 -> "BRAKE" 4 -> "DRIFT" 5 -> "CAMERA" else -> "RESET" }
+        fin size = b.w * (if i == 2 then 0.225 else if i == 3 then 0.166 else if i == 4 then 0.155 else 0.129)
+        window.uiRoundRectGradient(b.x,b.y,b.w,b.h,round,hudTop,hudBottom)
+        window.uiRoundRect(b.x,b.y,b.w,b.h,round,ink.r,ink.g,ink.b, if pressed then 0.39 else if i < 4 then 0.09 else 0.0)
+        window.uiRoundRectStroke(b.x,b.y,b.w,b.h,round,b.w*0.016,ink.r,ink.g,ink.b, if pressed then 1.0 else 0.69)
+        if i < 4 {
+            for groove: Int in 0..<4 {
+                fin gy = b.y+b.h*(0.19+(groove as Double)*0.093)
+                window.uiLine(cx-b.w*0.23,gy,cx+b.w*0.23,gy,b.w*0.047,ink.r,ink.g,ink.b,if pressed then 1.0 else 0.64)
+            }
+        }
+        centeredText(window, label, cx, window.uiTextInkTop(label, size, uiFontSemibold, cy), size, if pressed then hudInk else ink, true)
     }
 }
 
@@ -198,6 +288,11 @@ func raceHud(window: App!, frame: Game!, races: @query [RaceRun&]) {
         fin compact = w < 640.0 || h < 460.0
         fin margin: Double = if compact then 10.0 else 20.0
         fin mapSize: Double = if compact then 132.0 else 202.0
+        fin fps = if frame.stats.fps > 0.0 then "${(frame.stats.fps+0.5) as Int} FPS" else "-- FPS"
+        fin fx = if compact || w < 890.0 then margin else margin + 174.0
+        fin fy = if compact || w < 890.0 then margin+103.0 else margin
+        hudPanel(window, fx, fy, 105.0, 40.0, 11.0)
+        centeredText(window, fps, fx+52.5, window.uiTextInkTop(fps,19.0,uiFontSemibold,fy+20.0),19.0,hudCyan,true)
         if race.mapProgress > 0.0 {
             fin u = race.mapProgress
             fin t = u*u*(3.0-2.0*u)
@@ -221,11 +316,14 @@ func raceHud(window: App!, frame: Game!, races: @query [RaceRun&]) {
             centeredText(window, "Congratulations!", w*0.5, y+52.0, 18.0, hudInk, true)
             centeredText(window, "${raceLaps} laps   ${raceTime(race.finishedAt)}", w*0.5, y+79.0, 16.0, hudInk)
             centeredText(window, "Session best   ${raceTime(race.sessionBest)}", w*0.5, y+101.0, 15.0, hudCyan)
-            centeredText(window, "R   Restart race", w*0.5, y+130.0, 13.0, hudMuted)
+            centeredText(window, if window.hasTouch() then "Tap to restart" else "R   Restart race", w*0.5, y+130.0, 13.0, hudMuted)
             return
         }
         fin radius = clampValue(h*0.125, 50.0, 93.0)
-        drawSpeed(window, car, w - radius - margin, h - radius - margin, radius)
+        if window.hasTouch() {
+            raceTouchHud(window)
+            drawSpeed(window, car, w*0.5, h - h*0.131, h*0.094)
+        } else { drawSpeed(window, car, w - radius - margin, h - radius - margin, radius) }
         drawRaceMap(window, race, car, w-mapSize-margin, margin, mapSize, mapSize-1.0)
         fin age = race.clock - race.passedAt
         if race.passedAt >= 0.0 && age < 1.1 {

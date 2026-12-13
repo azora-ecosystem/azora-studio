@@ -491,6 +491,16 @@ func toolRun(studio: Studio!, call: Invocation&): Unit {
     if saveSceneDocument(studio) then studio.requestedTool = "play"
 }
 
+@Command(title: "Build Android APK", menu: "Run", group: 2, order: 0)
+func toolAndroidBuild(studio: Studio!, call: Invocation&): Unit {
+    if makeWayForTool(studio) && saveSceneDocument(studio) then studio.requestedTool = "android-build"
+}
+
+@Command(title: "Run on Android", menu: "Run", group: 2, order: 1, key: "r", shift: true)
+func toolAndroidRun(studio: Studio!, call: Invocation&): Unit {
+    if makeWayForTool(studio) && saveSceneDocument(studio) then studio.requestedTool = "android-devices"
+}
+
 @Command(title: "Check Source", menu: "Run", group: 1, order: 2, key: "i", shift: true)
 func toolInspect(studio: Studio!, call: Invocation&): Unit {
     studio.requestedTool = "inspect"

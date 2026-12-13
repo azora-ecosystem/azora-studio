@@ -439,6 +439,8 @@ pack Studio {
     /** True from Run until the game it started has been handed activation (see [handOverToGame]). */
     var handingOver: Bool = false
     var requestedTool: String = ""
+    var androidSerial: String = ""
+    var androidDevice: String = ""
 
     var sourceFocused: Bool = false
     var sourceFind: SourceFind = .()

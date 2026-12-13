@@ -9,7 +9,7 @@ import studio.host
 // ── Input script ────────────────────────────────────────────────────────
 //
 // AZORA_STUDIO_SCRIPT drives the window through the same paths as a user:
-// `wait N`, `command NAME`, `click X Y`, `dclick X Y` (two clicks on
+// `wait N`, `waitPlay N` (published game frames), `command NAME`, `click X Y`, `dclick X Y` (two clicks on
 // consecutive frames: a double click), `move X Y`, `press X Y`, `release`,
 // `rpress X Y`, `rrelease`, `scroll N`, `type TEXT`, `key N`, `meta N`,
 // `shot NAME`, `quit`. Once a script moves the pointer, the real mouse is
@@ -17,7 +17,7 @@ import studio.host
 
 /** One parsed step of a script. */
 pack ScriptStep derives (Copy, Clone) {
-    /** 0 wait, 1 command, 2 click, 3 type, 4 key, 5 quit, 6 meta key, 7 shot, 8 move, 9 press, 10 release, 11 rpress, 12 rrelease, 13 scroll. */
+    /** 0 wait, 1 command, 2 click, 3 type, 4 key, 5 quit, 6 meta key, 7 shot, 8 move, 9 press, 10 release, 11 rpress, 12 rrelease, 13 scroll, 14 menu, 15 waitPlay. */
     var kind: Int = 0
     var a: Int = 0
     var b: Int = 0
@@ -73,6 +73,7 @@ func parseScript(script: Long): Array<ScriptStep> {
             fin textStart = if argument < end then argument + 1 else end
             when name {
                 "wait" -> steps.add(ScriptStep(0, scriptNumber(script, argument, end), 0, 0, 0))
+                "waitPlay" -> steps.add(ScriptStep(15, scriptNumber(script, argument, end), 0, 0, 0))
                 "command" -> steps.add(ScriptStep(1, 0, 0, textStart, end))
                 "click" -> steps.add(ScriptStep(2, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
                 "dclick" -> {
@@ -145,13 +146,17 @@ impl ScriptPlayer {
     }
 
     /** This frame's step, if one is due. A screenshot in progress holds the script. */
-    func !.next(app: App!, frames: Int): ScriptFrame {
+    func !.next(app: App!, frames: Int, gameFrames: Long = -1): ScriptFrame {
         var cue: ScriptFrame = .()
         if self.index >= self.steps.size || frames < self.waitUntil || self.shooting != 0 then return cue
         fin step = self.steps[self.index]
+        // A cold build may take thousands of editor frames. A stopped or
+        // failed session (-1) must let the script finish and report failure.
+        if step.kind == 15 && gameFrames >= 0 && gameFrames < (step.a as Long) then return cue
         self.index++
         when step.kind {
             0 -> { self.waitUntil = frames + step.a }
+            15 -> { println("script: published game frames ${gameFrames}") }
             1 -> {
                 fin end = scriptSkipWord(self.script, step.start, step.end)
                 cue.command = scriptWord(self.script, step.start, end)

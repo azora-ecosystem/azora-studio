@@ -52,6 +52,7 @@ int64_t azs_release_process_start(const char *script, const char *action, const 
 int64_t azs_release_stage(const char *library);
 int32_t azs_release_publish(const char *stage, const char *version, int32_t build);
 void azs_release_discard(const char *stage);
+int64_t azs_android_process_start(const char *compiler, const char *project, const char *serial);
 int64_t azs_engine_process_start(const char *compiler, const char *project, const char *action);
 int32_t azs_process_poll(int64_t process);
 const char *azs_process_output(int64_t process);

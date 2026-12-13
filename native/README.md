@@ -37,6 +37,52 @@ Packages contain the corresponding native compiler, Engine, stdlib, runtime
 and shaders for macOS on Apple silicon. Building and running projects uses the
 macOS developer tools and Python 3.
 
+## Verify the project starters
+
+Run these commands from the Studio checkout. The tests create temporary projects
+through the same creation service as New Project. The default test checks the
+sources and links each executable, including the Engine packages.
+
+```sh
+bash native/tests/templates.sh
+```
+
+With the development window built, the following test runs each new project
+in the Studio viewport and then as a standalone macOS app. It waits for 90 game
+frames in the viewport and captures the standalone game at frame 80. Set
+`AZORA_STUDIO_SHOTS` to an absolute directory to keep the screenshots.
+
+```sh
+bash native/tests/templates.sh --play
+bash native/tests/racing.sh
+bash native/tests/motion.sh
+```
+
+If a project fails to build, Studio opens **Console** with the compiler output.
+When updating the compiler from source, rebuild it with `make BUILD=release`
+in the adjacent `azora-lang` checkout before building Studio.
+
+## Android on a connected device
+
+In Project Browser choose **New project → 3D Racing**, click **Create** and
+enter the project name. Use **Run → Build Android APK** to build without a device,
+or **Android** in the toolbar (**Run → Run on Android**, ⇧⌘R) to build, install
+and launch on an authorized device. With multiple devices Studio asks which
+one to use. It waits for the first Vulkan presentation before reporting success.
+Check **Console** for the selected Vulkan level, APK path and errors.
+
+Install Android SDK platform-tools, a platform and build-tools, an NDK,
+a JDK and glslangValidator. The SDK defaults to `~/Library/Android/sdk`.
+Override it with `ANDROID_SDK_ROOT` or `ANDROID_HOME` before starting Studio.
+The debug APK and its local signing key are in `.azora-build/vulkan-android/`.
+Android deployment leaves desktop Run and Play in Editor unchanged.
+
+The 3D Racing template opens in landscape on Android. Drag the left stick
+horizontally to steer. Release to center it. DRIFT is above the stick and
+the BRAKE and GAS pedals are on the right. Hold BRAKE at rest to reverse.
+Tap CAMERA, RESET or the map. The FPS readout averages the previous half
+second of frame times. Desktop controls remain available.
+
 ## Apple silicon releases
 
 The public Launcher reads `https://azorastudio.org/downloads/macos-arm64/catalog.json` at startup, on **Refresh**, and once a minute while open. **Update** replaces the installed Studio bundle atomically when the catalog offers a higher `versionCode` for the same Studio version. Studio must be closed during the replacement. Projects stay in their own folders, with `~/Documents/Azora` as the default.

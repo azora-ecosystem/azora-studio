@@ -5,6 +5,7 @@
     "src": "src",
     "entry": "main.az",
     "scene": "scene.azscene",
+    "androidOrientation": "sensorLandscape",
     "targets": [
       "llvm"
     ],

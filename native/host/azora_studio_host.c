@@ -830,6 +830,23 @@ int64_t azs_engine_process_start(const char *compiler, const char *project, cons
     return start_process("/bin/bash", project, arguments, 3);
 }
 
+/* Only the child targets Android. Inspection, local Run and Play In Editor
+ * continue to inherit the desktop toolchain. Pass the selected serial as
+ * one argument, never as shell text. An empty serial builds without adb. */
+int64_t azs_android_process_start(const char *compiler, const char *project, const char *serial) {
+    if (!native_program(compiler)) return 0;
+    const char *engine = getenv("AZORA_ENGINE_HOME");
+    char script[PATH_MAX], device[512];
+    if (!engine || *engine != '/' ||
+        snprintf(script, sizeof script, "%s/tools/build.sh", engine) >= (int)sizeof script ||
+        access(script, R_OK) < 0) return fail("Select an Android-capable Azora Engine toolchain");
+    if (!serial || snprintf(device, sizeof device, "ANDROID_SERIAL=%s", serial) >= (int)sizeof device)
+        return fail("Invalid Android serial");
+    const char *arguments[] = {"AZORA_TARGET=android", "AZORA_RENDERER=vulkan", device,
+                               "/bin/bash", script, project, *serial ? "run" : "build", compiler};
+    return start_process("/usr/bin/env", project, arguments, 8);
+}
+
 int64_t azs_shader_process_start(const char *project) {
     const char *engine = getenv("AZORA_ENGINE_HOME");
     char script[PATH_MAX];

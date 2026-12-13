@@ -45,6 +45,9 @@ for section in packages templates materials; do
     mkdir -p "$ENGINE/$section"
     rsync -a --exclude='.*' --exclude=build "$AZORA_ENGINE_HOME/$section/" "$ENGINE/$section/"
 done
+mkdir -p "$ENGINE/runtime"
+cp -R "$AZORA_ENGINE_HOME/runtime/"{src,vendor,voice} "$ENGINE/runtime/"
+cp "$AZORA_ENGINE_HOME"/tools/{build-vulkan.sh,vulkan-shaders.py,android-apk.py} "$ENGINE/tools/"
 cp "$AZORA_ENGINE_HOME"/tools/{azon.py,azpm.py,build.sh,import-standard-materials.sh} "$ENGINE/tools/"
 cp "$AZORA_ENGINE_HOME/tools/shader-cook.sh" "$ENGINE/tools/shader-cook-source.sh"
 cp "$ROOT/tools/cook-bundled-shaders.sh" "$ENGINE/tools/shader-cook.sh"

@@ -89,6 +89,11 @@ func startPlaySession(studio: Studio!, app: App!, root: String): Bool {
 func playPending(studio: Studio&): Bool =
     studio.requestedTool == "pie" || (studio.process != 0 && studio.processAction == "pie")
 
+func publishedGameFrames(studio: Studio&): Long {
+    if studio.play.running then return azPeek64(studio.play.link.region, embedAtPublished)
+    return if playPending(studio) then 0 else -1
+}
+
 func setPlayPaused(studio: Studio!, paused: Bool) {
     studio.paused = paused
     if studio.play.running {
@@ -192,7 +197,7 @@ func drawPlayFrame(app: App!, studio: Studio!, x: Double, y: Double, width: Doub
     azPoke32(region, embedAtWidth, (width * app.gpu.scale) as Int)
     azPoke32(region, embedAtHeight, (height * app.gpu.scale) as Int)
     app.uiRoundRect(x, y, width, height, 0.0, 0.0, 0.0, 0.0, 1.0)
-    fin published = azPeek64(region, embedAtPublished)
+    fin published = publishedGameFrames(studio)
     if published > 0 {
         fin frameWidth = azPeek32(region, embedAtFrameWidth)
         fin frameHeight = azPeek32(region, embedAtFrameHeight)

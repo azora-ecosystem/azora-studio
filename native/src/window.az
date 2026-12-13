@@ -124,6 +124,58 @@ func drawCanvases(app: App!, studio: Studio!, pass: Composition!, root: Entity) 
     }
 }
 
+// Device discovery runs asynchronously. Keep a stable serial through the
+// build, even if a different device is attached before installation.
+func androidAdb(): String {
+    var sdk = azsEnvironment("ANDROID_SDK_ROOT")
+    if sdk == "" then sdk = azsEnvironment("ANDROID_HOME")
+    if sdk == "" then sdk = "${azsEnvironment("HOME")}/Library/Android/sdk"
+    return "${sdk}/platform-tools/adb"
+}
+
+func chooseAndroidDevice(studio: Studio!, output: String) {
+    var serials: Array<String> = []
+    var labels: Array<String> = []
+    for line in split(output, "\n") {
+        var fields: Array<String> = []
+        for field in split(replace(line, "\t", " "), " ") {
+            if field != "" then fields.add("${field}")
+        }
+        if fields.size < 2 || fields[1] != "device" then continue
+        var model = "Android"
+        for field in fields {
+            if startsWith(field, "model:") then model = replace(substring(field, 6, stringLength(field)), "_", " ")
+        }
+        serials.add("${fields[0]}")
+        labels.add("${model}")
+    }
+    if serials.size == 0 {
+        studio.output("Connect an Android device, enable USB debugging and accept this computer on the device.\n${output}")
+        studio.notify("No authorized Android device · See Console", 3)
+        studio.showPanel = "ConsolePanel"
+        return
+    }
+    var selected = 0
+    if serials.size > 1 {
+        fin alert = newObject("NSAlert")
+        defer { send0(alert, sel("release")) }
+        send1(alert, sel("setMessageText:"), nsString("Run on Android"))
+        send1(alert, sel("setInformativeText:"), nsString("Choose a device to install and launch the debug APK."))
+        for i: Int in 0..<serials.size {
+            send1(alert, sel("addButtonWithTitle:"), nsString("${labels[i]} · ${serials[i]}"))
+        }
+        send1(alert, sel("addButtonWithTitle:"), nsString("Cancel"))
+        selected = (send0(alert, sel("runModal")) as Int) - 1000
+        if selected < 0 || selected >= serials.size {
+            studio.notify("Android launch cancelled", 1)
+            return
+        }
+    }
+    studio.androidSerial = "${serials[selected]}"
+    studio.androidDevice = "${labels[selected]}"
+    studio.requestedTool = "android-run"
+}
+
 // ── Chrome ──────────────────────────────────────────────────────────────
 
 impl pack TopBar {
@@ -149,6 +201,7 @@ impl pack TopBar {
             }
             Spacer(key: "right")
             BarButton("toolBuild", app, icon: "hammer", label: "Build", key: "build")
+            BarButton("toolAndroidRun", app, icon: "rocket", label: "Android", tint: studioTheme.green, key: "android-run")
             Press(if studio.busy then "toolCancel" else "toolRun", modifier: ::height(32.0).rounded(6.0).primaryButton().padding(start: 12.0, end: 12.0), spacing: 6.0, key: "run") {
                 Icon(if studio.busy then "square" else "play", studioTheme.primaryButtonInk, size: studioTheme.iconSmall, key: "glyph")
                 Label(if studio.busy then "Cancel" else "Run app", app, studioTheme.primaryButtonInk, bold: true, key: "label", centerInk: true)
@@ -795,7 +848,7 @@ react func main() {
         var input: FrameInput = .()
         var typed = app.textInput()
         // A script drives the window through the same paths as a user.
-        fin cue = player.next(app, frames)
+        fin cue = player.next(app, frames, if player.index < player.steps.size then publishedGameFrames(studio) else -1)
         if cue.typed != "" then typed = cue.typed
         fin injectedKey = cue.key
         fin injectedMeta = cue.meta
@@ -1166,7 +1219,11 @@ react func main() {
                 studio.notify("Set AZORA_NATIVE_COMPILER to build, check and run", 3)
             } else if studio.saveDocuments() {
                 fin manifest = readText(project, "azora.azon")
-                if hasProjectPackages(manifest) {
+                if action == "android-devices" {
+                    studio.process = azsProcessStart(androidAdb(), root, "devices", "-l")
+                } else if action == "android-build" || action == "android-run" {
+                    studio.process = azsAndroidProcessStart(compiler, root, if action == "android-build" then "" else studio.androidSerial)
+                } else if hasProjectPackages(manifest) {
                     // Game rendering follows Preferences for both launch modes.
                     if action == "play" || action == "pie" {
                         azsSetEnvironment("AZORA_RENDER_LIGHTING", if studio.indirectLighting then "photon" else "standard")
@@ -1180,13 +1237,18 @@ react func main() {
                 } else {
                     studio.process = azsProcessStart(compiler, root, root, action)
                 }
-                if studio.process == 0 { studio.notify(azsError(), 3) }
+                if studio.process == 0 {
+                    studio.notify(if action == "android-devices" then "Cannot open adb · Check Android SDK platform-tools" else azsError(), 3)
+                }
                 else {
                     studio.processAction = action
                     // The background source check is not the user's: Run and Build stay offered (they cancel it).
                     studio.busy = action != "inspect"
                     if action != "inspect" { studio.output("$ azora ${action}\n") }
                     studio.notify(when action {
+                        "android-devices" -> "Looking for Android devices…"
+                        "android-build" -> "Building Android APK…"
+                        "android-run" -> "Building and deploying to ${studio.androidDevice}…"
                         "inspect" -> "Checking ${studio.entrySource}…"
                         "play" -> "Building and running the app…"
                         "pie" -> "Building the game to play in the viewport…"
@@ -1201,8 +1263,11 @@ react func main() {
             fin result = azsProcessPoll(studio.process)
             if result != -1 {
                 fin output = azsProcessOutput(studio.process)
+                if tracing && startsWith(studio.processAction, "android-") then println("${studio.processAction} exit ${result}\n${output}")
                 if studio.quietCancel {
                     studio.quietCancel = false
+                } else if result == 0 && studio.processAction == "android-devices" {
+                    chooseAndroidDevice(studio, output)
                 } else if studio.processAction == "inspect" && isInspectSnapshot(output) {
                     studio.inspect(output, studio.entrySource)
                     fin count = studio.problems.size
@@ -1212,11 +1277,26 @@ react func main() {
                     studio.output(if output == "" { "$ azora ${studio.processAction}\n(no output)" } else { "$ azora ${studio.processAction}\n${output}" })
                     if result == 0 && studio.processAction == "pie" { startPlaySession(studio, app, root) }
                     else if result == 0 { studio.notify(when studio.processAction {
+                        "android-run" -> "Running on ${studio.androidDevice} · Vulkan"
+                        "android-build" -> "Android APK built · .azora-build/vulkan-android"
                         "play" -> "Run finished"
                         "build" -> "Build succeeded"
                         else -> "Check finished"
                     }, 2) }
-                    else { studio.notify("${studio.processAction} failed (exit ${result})", 3) }
+                    else {
+                        fin action = when studio.processAction {
+                            "android-run" -> "Run on Android"
+                            "android-devices" -> "Find Android devices"
+                            "android-build" -> "Build Android APK"
+                            "pie" -> "Play in Viewport"
+                            "play" -> "Run"
+                            "build" -> "Build"
+                            else -> "Check"
+                        }
+                        studio.showPanel = "ConsolePanel"
+                        studio.notify("${action} failed (exit ${result}) · See Console for details", 3)
+                        if tracing then println("${action} failed (exit ${result})\n${output}")
+                    }
                 }
                 // A cancelled run kills its launcher; the game it opened goes with it.
                 if studio.processAction == "play" && result != 0 then stopGame(root)

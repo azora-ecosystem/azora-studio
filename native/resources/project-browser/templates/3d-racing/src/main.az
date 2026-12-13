@@ -77,7 +77,13 @@ func raceInput(frame: Game!, races: @query [RaceRun!]) {
     let world: World! = frame.world
     races.unpack { _, race ->
         // PreUpdate runs while paused. Only the map transition uses wall time.
-        if window.keyJustPressed(.M) then race.wideMap = !race.wideMap
+        fin w = window.width() as Double
+        fin h = window.height() as Double
+        fin tapped = window.hasTouch() && window.touchIn(0.0,0.0,w,h,true)
+        fin map: Double = if w < 640.0 || h < 460.0 then 142.0 else 222.0
+        fin mapTap = window.hasTouch() && race.finishedAt < 0.0 && race.clock >= countdownSeconds + 0.88 &&
+            window.touchIn(w-map,0.0,map,map,true)
+        if window.keyJustPressed(.M) || (if race.wideMap then tapped else mapTap) then race.wideMap = !race.wideMap
         fin direction: Double = if race.wideMap then 1.0 else -1.0
         race.mapProgress = clampValue(race.mapProgress + direction*window.deltaTime()/0.32,0.0,1.0)
         frame.paused = race.wideMap || race.mapProgress > 0.0
@@ -86,20 +92,20 @@ func raceInput(frame: Game!, races: @query [RaceRun!]) {
             race.driftLatch = 0.0
             return
         }
-        if window.keyJustPressed(.R) {
+        if window.keyJustPressed(.R) || raceTouch(window, 6, true) || (race.finishedAt >= 0.0 && tapped) {
             resetRace(world, race)
             window.gpu.scenePass.historyValid = false
         }
-        if window.keyJustPressed(.C) {
+        if window.keyJustPressed(.C) || raceTouch(window, 5, true) {
             race.cameraMode = (race.cameraMode+1)%5
             race.inspection = 0.0
             window.gpu.scenePass.historyValid = false
         }
-        if window.keyJustPressed(.Space) then race.driftLatch = 0.2
+        if window.keyJustPressed(.Space) || raceTouch(window, 4, true) then race.driftLatch = 0.2
         race.input = DriveInput(
-            keyAxis(window.keyDown(.W) || window.keyDown(.Up), window.keyDown(.S) || window.keyDown(.Down))
-            keyAxis(window.keyDown(.D) || window.keyDown(.Right), window.keyDown(.A) || window.keyDown(.Left))
-            window.keyDown(.Space) || race.driftLatch > 0.0
+            keyAxis(window.keyDown(.W) || window.keyDown(.Up) || raceTouch(window, 2), window.keyDown(.S) || window.keyDown(.Down) || raceTouch(window, 3))
+            clampValue(raceSteer(window) + keyAxis(window.keyDown(.D) || window.keyDown(.Right), window.keyDown(.A) || window.keyDown(.Left)), -1.0, 1.0)
+            window.keyDown(.Space) || raceTouch(window, 4) || race.driftLatch > 0.0
             if window.keyDown(.B) then 1.0 else 0.0
         )
     }
