@@ -31,17 +31,12 @@ func showLife(studio: Studio!, call: Invocation&) { studio.showPanel = "LifePane
 
 /** Parent-first recording also makes undo remove children before their parent. */
 func recordAssembly(studio: Studio!, root: Entity, title: String, joined: Bool = false) {
-    fin links = sceneLinks(studio.scene)
     var queue: Array<Entity> = [root]
     var at = 0
     while at < queue.size {
         fin node = queue[at]
         studio.record(node,"",-1,title,joined || at > 0)
-        var child = links.first[node.id]
-        while child >= 0 {
-            queue.add(studio.scene.entityAt(child))
-            child = links.next[child]
-        }
+        for child in studio.scene.childrenOf(node) then queue.add(child)
         at++
     }
     storageInsert<Expanded>(ensureStorage(studio.scene),root,.())

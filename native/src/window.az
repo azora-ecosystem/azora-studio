@@ -1403,7 +1403,7 @@ react func main() {
     if tracing {
         for slot: Int in 0..<pass.world.storages.size {
             fin size = storageLength<Any>(pass.world.storages[slot] as Storage<Any>&)
-            println("ui storage ${pass.world.storageNames[slot]} ${size}")
+            println("ui storage ${pass.world.components.names[slot]} ${size}")
         }
         println("ui entities ${pass.world.entityCount} alive ${pass.world.aliveCount}")
     }

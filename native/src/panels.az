@@ -125,44 +125,12 @@ func selectedEntity(studio: Studio&): Entity {
     return ::invalid
 }
 
-/**
- * Every live entity's children, found in one pass: [first] is an entity's
- * first child's id and [next] the following sibling's, -1 for none, in id
- * order. A streamed world has tens of thousands of entities; looking for one
- * entity's children through all of them, for each row, made a scene tree with
- * the world's cells open crawl.
- */
-pack SceneLinks {
-    var first: Array<Int> = []
-    var next: Array<Int> = []
-}
-
-func sceneLinks(world: World!): SceneLinks {
-    var links: SceneLinks = .()
-    links.first = .() * world.entityCount
-    links.next = .() * world.entityCount
-    for id: Int in 0..<world.entityCount {
-        links.first[id] = -1
-        links.next[id] = -1
-    }
-    var id = world.entityCount - 1
-    while id >= 0 {
-        fin parent = world.parents[id]
-        if world.alive[id] && !world.resourceMarks[id] && parent >= 0 && parent < world.entityCount && world.alive[parent] {
-            links.next[id] = links.first[parent]
-            links.first[parent] = id
-        }
-        id--
-    }
-    return take links
-}
-
 // ── Scene Tree ──────────────────────────────────────────────────────────
 
 /** [entity]'s row and, when it is expanded, its children's. */
-react func (anchor: Anchor!).treeRows(studio: Studio&, app: App&, entity: Entity, depth: Int, links: SceneLinks&) {
+react func (anchor: Anchor!).treeRows(studio: Studio&, app: App&, entity: Entity, depth: Int) {
     fin selected = isSelected(studio, entity)
-    fin children = links.first[entity.id] >= 0
+    fin children = studio.scene.getChildCount(entity) > 0
     fin open = storageHas<Expanded>(storageOf(studio.scene), entity)
     fin visible = !storageHas<Visibility>(storageOf(studio.scene), entity) ||
         storageGet<Visibility>(storageOf(studio.scene), entity).visible
@@ -183,13 +151,7 @@ react func (anchor: Anchor!).treeRows(studio: Studio&, app: App&, entity: Entity
             Icon(if visible then "eye" else "eye-off", if visible then studioTheme.muted else { studioTheme.faint }, size: studioTheme.iconSmall, key: "mark")
         }
     }
-    if children && open {
-        var id = links.first[entity.id]
-        while id >= 0 {
-            anchor.treeRows(studio, app, studio.scene.entityAt(id), depth + 1, links)
-            id = links.next[id]
-        }
-    }
+    if children && open then for child in studio.scene.childrenOf(entity) then anchor.treeRows(studio, app, child, depth + 1)
 }
 
 @Panel(title: "Scene Tree", icon: "list-tree", area: .Left, order: 0)
@@ -207,15 +169,8 @@ impl pack SceneTreePanel {
             }
             ScrollColumn(modifier: ::fillMaxWidth().weight(1.0).padding(start: 6.0, end: 6.0, bottom: 6.0), spacing: 1.0, key: "rows") {
                 // What a World Partition streams in hangs under its entity, a cell at a time.
-                fin links = sceneLinks(studio.scene)
-                var id = 0
-                while id < studio.scene.entityCount {
-                    if studio.scene.alive[id] && !studio.scene.resourceMarks[id] && studio.scene.parents[id] < 0 &&
-                        !storageHas<Streamed>(storageOf(studio.scene), studio.scene.entityAt(id)) {
-                        treeRows(studio, app, studio.scene.entityAt(id), 0, links)
-                    }
-                    id++
-                }
+                for root in studio.scene.roots()
+                then if !storageHas<Streamed>(storageOf(studio.scene), root) then treeRows(studio, app, root, 0)
             }
         }
     }

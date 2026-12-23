@@ -830,7 +830,10 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     studio.sceneViewReset = false
     updateSceneView(frame, viewProj, rect)
     studio.editorFrames = frame.view.frame
-    if firstFrame then dispatchEditor(studio.systems, .Startup, frame)
+    // A frame like any other, though the scene stands still: what the last one was told is told, once.
+    studio.scene.beginFrame(delta)
+    // Once in each scene that is opened: the scene knows whether it was.
+    dispatchEditor(studio.systems, .Startup, frame)
     dispatchEditor(studio.systems, .PreUpdate, frame, paused: frame.paused)
     dispatchEditor(studio.systems, .Update, frame, paused: frame.paused)
     dispatchEditor(studio.systems, .PostUpdate, frame, paused: frame.paused)

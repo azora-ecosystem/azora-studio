@@ -138,8 +138,8 @@ func terrainPlacement(app: App!, studio: Studio!, ray: Ray&, volumesToo: Bool = 
             fin image = app.gpu.terrains[at].image.&
             if image.samples != 0 {
                 fin inv = mat4Inverse(model)
-                fin o = mat4Point(inv,ray.origin)
-                fin d = mat4Direction(inv,ray.direction)
+                fin o = inv.transformPoint(ray.origin)
+                fin d = inv.transformDirection(ray.direction)
                 fin hit = photonTerrainRay(image,o,d)
                 if hit.t >= 0.0 && hit.t < best.distance {
                     best = RoadPlacementHit(hit.t,true,v3add(ray.origin,v3scale(ray.direction,hit.t)),entity)
@@ -156,7 +156,7 @@ func terrainPlacement(app: App!, studio: Studio!, ray: Ray&, volumesToo: Bool = 
         fin resource = volumes.values[i].&
         if resource.plugin == "azora.flex-landscape" && studio.scene.isAlive(entity) && visibleInWorld(studio.scene,entity) {
             fin inv = mat4Inverse(worldMatrix(studio.scene,entity))
-            fin local: Ray = .(mat4Point(inv,ray.origin),mat4Direction(inv,ray.direction))
+            fin local: Ray = .(inv.transformPoint(ray.origin),inv.transformDirection(ray.direction))
             fin t = studio.pluginPick(app,resource.plugin,resource.id,local)
             if t >= 0.0 && t < best.distance then best = RoadPlacementHit(t,true,v3add(ray.origin,v3scale(ray.direction,t)))
         }
@@ -164,14 +164,6 @@ func terrainPlacement(app: App!, studio: Studio!, ray: Ray&, volumesToo: Bool = 
     }
     return take best
 }
-
-func mat4Point(m: Mat4&, p: Vec3&): Vec3 =
-    Vec3(m.m00*p.x+m.m01*p.y+m.m02*p.z+m.m03,m.m10*p.x+m.m11*p.y+m.m12*p.z+m.m13,
-         m.m20*p.x+m.m21*p.y+m.m22*p.z+m.m23)
-
-func mat4Direction(m: Mat4&, p: Vec3&): Vec3 =
-    Vec3(m.m00*p.x+m.m01*p.y+m.m02*p.z,m.m10*p.x+m.m11*p.y+m.m12*p.z,
-         m.m20*p.x+m.m21*p.y+m.m22*p.z)
 
 func junctionSnap(world: World!, p: Vec3&): Vec3 {
     let sites = ensureStorage<RoadJunction>(world)
@@ -219,7 +211,7 @@ func placeOnTerrain(app: App!, studio: Studio!, ray: Ray&) {
         fin knots = roadKnots(studio.scene,parent)
         if knots.size > 0 && roadHorizontal(knots[knots.size-1].point,position) < 1.0 then return
         fin order = if knots.size == 0 then 0 else knots[knots.size-1].order+1
-        fin local = mat4Point(mat4Inverse(worldMatrix(studio.scene,parent)),position)
+        fin local = mat4Inverse(worldMatrix(studio.scene,parent)).transformPoint(position)
         fin point = newWorldEntity(studio,"Road Point ${order+1}",local)
         studio.scene.setParent(point,parent)
         storageInsert<RoadPoint>(ensureStorage(studio.scene),point,.(order))

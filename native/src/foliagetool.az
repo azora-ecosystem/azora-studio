@@ -115,7 +115,7 @@ func foliagePointer(app: App!, studio: Studio!, ray: Ray&, begin: Bool, dragging
     for i: Int in 1..steps {
         fin t = (i as Double)/(steps as Double)
         fin y = last.y+(hit.position.y-last.y)*t
-        fin at = mat4Point(inv,.(last.x+dx*t,y,last.z+dz*t))
+        fin at = inv.transformPoint(.(last.x+dx*t,y,last.z+dz*t))
         fin stamp = FoliageStamp(if grass then grassFoliage else firFoliage,foliageClamp(at.x,-0.5,0.5),
             foliageClamp(at.z,-0.5,0.5),studio.foliageBrush.radius,density,if grass then paint.grassHeight else 12.0)
         paint.strokes += foliageStampText(stamp)

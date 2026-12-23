@@ -16,10 +16,10 @@ func projectManifestWithSetting(source: String, key: String, value: SerialValue)
             for member in members {
                 if member.name == "project" {
                     when member.value {
-                        .Object(original) -> { for field in original { if field.name != key then details.add(take field) } }
+                        .Object(original) -> { for field in original { if field.name != key then details.add(field.clone()) } }
                         else -> return ""
                     }
-                } else { fields.add(take member) }
+                } else { fields.add(member.clone()) }
             }
         }
         else -> return ""

@@ -238,15 +238,10 @@ func editDelete(studio: Studio!, call: Invocation&): Unit {
     fin before = studio.snapshot(selected)
     fin parent = studio.scene.getParent(selected).id
     // Children move up to the deleted entity's parent rather than vanishing with it.
-    var id = 0
-    while id < studio.scene.entityCount {
-        if studio.scene.alive[id] && studio.scene.parents[id] == selected.id {
-            fin child = studio.scene.entityAt(id)
-            fin childBefore = studio.snapshot(child)
-            if parent >= 0 then studio.scene.setParent(child, studio.scene.entityAt(parent)) else studio.scene.removeParent(child)
-            studio.record(child, childBefore, selected.id, "reparent")
-        }
-        id++
+    for child in studio.scene.childrenOf(selected) {
+        fin childBefore = studio.snapshot(child)
+        if parent >= 0 then studio.scene.setParent(child, studio.scene.entityAt(parent)) else studio.scene.removeParent(child)
+        studio.record(child, childBefore, selected.id, "reparent")
     }
     studio.scene.despawn(selected)
     while studio.history.size > studio.historyAt then studio.history.removeLast()
