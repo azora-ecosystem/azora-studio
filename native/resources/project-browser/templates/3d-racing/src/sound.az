@@ -9,7 +9,7 @@ import engine.math
 import engine.vehicles
 import racing.course
 
-// Cue state belongs to this run's vehicle and is reclaimed on restart.
+// Cue state belongs to the player's vehicle.
 @Component
 pack RaceSound {
     var beat: Int = -1
@@ -50,16 +50,23 @@ func mixRaceSounds(output: AudioOutput!, world: World!, race: RaceRun&) {
     let tracks = ensureStorage<RaceSound>(world)
     if !storageHas<RaceSound>(tracks,race.car) then storageInsert<RaceSound>(tracks,race.car,.())
     let sound: RaceSound! = tracks.values[storageIndexOf<RaceSound>(tracks,race.car)]
-    fin beat = if race.clock < 0.0 then -1 else if race.clock >= countdownSeconds then 3 else race.clock as Int
+    fin now = standing(world,race)
+    fin won = now.finishedAt >= 0.0
+    fin beat = if now.clock < 0.0 then -1 else if now.clock >= countdownSeconds then 3 else now.clock as Int
+    // Started again: the cues begin again with it.
+    if beat < sound.beat {
+        sound.gate = 0
+        sound.lap = 1
+    }
     var cue = 0
     if beat > sound.beat then cue = if beat == 3 then 2 else 1
-    if race.gate > sound.gate then cue = 3
-    if race.lap > sound.lap then cue = 4
-    if race.finishedAt >= 0.0 && !sound.won then cue = 5
-    sound.won = race.finishedAt >= 0.0
+    if now.gate > sound.gate then cue = 3
+    if now.lap > sound.lap then cue = 4
+    if won && !sound.won then cue = 5
+    sound.won = won
     sound.beat = beat
-    sound.gate = race.gate
-    sound.lap = race.lap
+    sound.gate = now.gate
+    sound.lap = now.lap
     if cue != 0 {
         sound.tone = cue
         sound.age = 0.0

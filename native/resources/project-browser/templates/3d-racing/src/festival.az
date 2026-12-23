@@ -60,41 +60,41 @@ func buildStands(world: World!, route: RaceRoute&) {
     }
 }
 
-func applause(world: World!, race: RaceRun&, distance: Double) {
+func applause(world: World!, now: Standing&, distance: Double) {
     let fans = ensureStorage<Spectator>(world)
     let skins = ensureStorage<SkinnedMesh>(world)
     let visibility = ensureStorage<Visibility>(world)
     for i: Int in 0..<storageLength<Spectator>(fans) {
         fin person = storageEntityAt<Spectator>(fans,i)
-        fin near = distance < 145.0 || race.finishedAt >= 0.0
+        fin near = distance < 145.0 || now.finishedAt >= 0.0
         if storageGet<Visibility>(visibility,person).visible != near then storageInsert<Visibility>(visibility,person,.(visible: near))
         if !near then continue
         fin fan = fans.values[i].&
         let skin: SkinnedMesh! = skins.values[storageIndexOf<SkinnedMesh>(skins,person)]
-        skin.playhead = (race.clock+introSeconds)*fan.speed+fan.phase
+        skin.playhead = (now.clock+introSeconds)*fan.speed+fan.phase
     }
 }
 
 // Stagger the fireworks over both verges. Emit each group once, then let
 // Azora Particles carry the luminous trails down under gravity.
-func celebrate(world: World!, race: RaceRun!, dt: Double) {
+func celebrate(world: World!, race: RaceRun!, now: Standing&, dt: Double) {
     fin finish = race.course.finish.&
     fin distance = finish.center.distanceTo(vehiclePosition(world,race.car))
-    applause(world,race,distance)
-    fin won = race.finishedAt >= 0.0
-    fin approaching = race.lap == raceLaps && race.gate == race.course.gates.size && distance < 54.0
+    applause(world,now,distance)
+    fin won = now.finishedAt >= 0.0
+    fin approaching = now.lap == now.laps && now.gate == now.gates && distance < 54.0
     for burst in race.fireworks {
         let emitters = ensureStorage<ParticleEmitter>(world)
         fin at = storageIndexOf<ParticleEmitter>(emitters,burst)
         if at >= 0 then emitters.values[at].rate = 0.0
     }
     if !won && !approaching then return
-    if won && race.clock-countdownSeconds-race.finishedAt > 10.0 {
+    if won && now.clock-countdownSeconds-now.finishedAt > 10.0 {
         for burst in race.fireworks then world.despawn(burst)
         race.fireworks.clear()
         return
     }
-    if race.clock < race.nextShow || race.volleys >= 28 || dt <= 0.0 then return
+    if now.clock < race.nextShow || race.volleys >= 28 || dt <= 0.0 then return
     fin colors = [Rgba(1.0,0.66,0.07,1.0),Rgba(0.05,0.62,1.0,1.0),Rgba(1.0,0.16,0.48,1.0),Rgba(0.08,1.0,0.56,1.0)]
     fin count = race.volleys
     fin right = Vec3(-finish.forward.z,0.0,finish.forward.x)
@@ -108,11 +108,11 @@ func celebrate(world: World!, race: RaceRun!, dt: Double) {
         colorStart: colors[count%4].clone(),colorEnd: .(1.0,0.78,0.32,0.0),shape: .Streak,streak: 0.105,lit: 0.0))
     race.fireworks.add(burst)
     race.volleys++
-    race.nextShow = race.clock + (if won then 0.38 else 0.63)
+    race.nextShow = now.clock + (if won then 0.38 else 0.63)
 }
 
-func victoryView(view: EditorCamera!, race: RaceRun&) {
-    fin age = race.clock-countdownSeconds-race.finishedAt
+func victoryView(view: EditorCamera!, race: RaceRun&, now: Standing&) {
+    fin age = now.clock-countdownSeconds-now.finishedAt
     fin t = clampValue(age/1.1,0.0,1.0)
     fin blend = t*t*(3.0-2.0*t)
     fin finish = race.course.finish.&

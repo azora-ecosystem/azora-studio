@@ -3,6 +3,7 @@ module racing.hud
 import std.format
 import std.math
 import engine.core
+import engine.driving::Racer
 import engine.ecs
 import engine.game
 import engine.gpu.draw
@@ -112,7 +113,17 @@ func drawMapLine(window: App!, line: Array<Vec3>&, map: RaceMap&, color: Rgba, w
     }
 }
 
-func drawRaceMap(window: App!, race: RaceRun&, car: Vehicle&, x: Double, y: Double, w: Double, h: Double) {
+/** The others on the map, each in amber; the player's own pin is drawn over them. */
+func drawRivals(window: App!, world: World!, race: RaceRun&, map: RaceMap&, size: Double) {
+    for each in QueryOf<Racer&>::provide(world).entities() {
+        if each == race.car || !world.has<Vehicle>(each) then continue
+        fin at = vehiclePosition(world, each)
+        window.uiRoundRect(map.x + at.x * map.scale - size, map.y + at.z * map.scale - size, size * 2.0, size * 2.0, size
+            hudAmber.r, hudAmber.g, hudAmber.b, 1.0)
+    }
+}
+
+func drawRaceMap(window: App!, world: World!, race: RaceRun&, now: Standing&, car: Vehicle&, x: Double, y: Double, w: Double, h: Double) {
     fin t = race.mapProgress
     hudPanel(window, x, y, w, h, 16.0*(1.0-t))
     if t > 0.0 then window.uiRoundRect(x,y,w,h,16.0*(1.0-t),0.02,0.049,0.094,t*0.97)
@@ -129,21 +140,22 @@ func drawRaceMap(window: App!, race: RaceRun&, car: Vehicle&, x: Double, y: Doub
         drawMapLine(window, street.points, map, .(0.52,0.57,0.63,0.95), lineWidth*0.68)
     }
     drawMapLine(window, race.course.line, map, .(0.12,0.57,1.0,1.0), lineWidth)
-    for i: Int in 0..<race.course.gates.size {
-        fin gate = race.course.gates[i].center
+    for i: Int in 0..<now.gates {
+        fin gate = checkpoint(world, race, i).center.clone()
         fin gx = map.x + gate.x*map.scale
         fin gy = map.y + gate.z*map.scale
         fin r = 2.6 + 4.2*t
-        if i == race.gate {
+        if i == now.gate {
             window.uiRoundRectStroke(gx-r*2.0,gy-r*2.0,4.0*r,4.0*r,r*2.0,1.5,0.42,0.87,1.0,0.92)
         }
-        fin tint = if i < race.gate then hudCyan else hudInk
+        fin tint = if i < now.gate then hudCyan else hudInk
         window.uiRoundRect(gx-r, gy-r, 2.0*r, 2.0*r, r, tint.r, tint.g, tint.b, 1.0)
     }
     fin finish = race.course.finish.center
     fin flagX = map.x + finish.x * map.scale
     fin flagY = map.y + finish.z * map.scale
     window.uiLine(flagX - 6.0, flagY, flagX + 6.0, flagY, 2.0, 0.92, 0.97, 1.0, 0.9)
+    drawRivals(window, world, race, map, 3.2 + 2.6 * t)
     fin pinX = clampValue(map.x + car.x * map.scale, x + 12.0, x + w - 12.0)
     fin pinY = clampValue(map.y + car.z * map.scale, y + 34.0, y + h - 12.0)
     window.uiRoundRect(pinX - 6.0, pinY - 6.0, 12.0, 12.0, 6.0, 0.035, 0.31, 0.98, 1.0)
@@ -153,7 +165,7 @@ func drawRaceMap(window: App!, race: RaceRun&, car: Vehicle&, x: Double, y: Doub
     window.uiTextFont("COURSE", x + 14.0, y + 10.0, 12.0, hudInk.r, hudInk.g, hudInk.b, uiFontSemibold)
     if !window.hasTouch() then centeredText(window, "M", x + w - 26.0, y + 10.0, 11.0, hudMuted)
     if t > 0.93 {
-        centeredText(window, "LAP  ${race.lap}/${raceLaps}     ·     CHECKPOINT  ${race.gate}/${race.course.gates.size}", w*0.5,y+15.0,15.0,hudInk,true)
+        centeredText(window, "LAP  ${now.lap}/${now.laps}     ·     CHECKPOINT  ${now.gate}/${now.gates}", w*0.5,y+15.0,15.0,hudInk,true)
         centeredText(window, if window.hasTouch() then "Tap to resume" else "M   Resume race", w*0.5,y+h-34.0,14.0,hudMuted,true)
     }
 }
@@ -169,7 +181,7 @@ pack RaceButton {
 func raceButton(window: App&, id: Int): RaceButton {
     fin w = window.width() as Double
     fin h = window.height() as Double
-    fin u = realMinOf(h * 0.18, w / 9.0)
+    fin u = min(h * 0.18, w / 9.0)
     fin bottom = h - u * 0.39
     fin right = w - 0.52*u
     return when id {
@@ -193,7 +205,7 @@ func raceSteer(window: App&): Double {
     fin b = raceButton(window, 0)
     fin axis = window.touchAxisX(b.x, b.y, b.w, b.h, b.w*0.32)
     // A small dead zone makes the straight position easy to hold.
-    fin amount = realMaxOf(0.0, (absValue(axis) - 0.07) / 0.93)
+    fin amount = max(0.0, (absValue(axis) - 0.07) / 0.93)
     return if axis < 0.0 then -amount else amount
 }
 
@@ -279,12 +291,35 @@ func drawCountdown(window: App!, w: Double, h: Double, clock: Double) {
     window.uiTextFont(label, left, top, letterSize, 1.0, 1.0, 1.0, font)
 }
 
+/** Which one is first, second, third… */
+func placeName(place: Int): String {
+    fin last = if place % 100 / 10 == 1 then 0 else place % 10
+    return "${place}${when last { 1 -> "ST" 2 -> "ND" 3 -> "RD" else -> "TH" }}"
+}
+
+/** The player's place among the racers, and how far ahead the next car is. */
+func drawPlace(window: App!, now: Standing&, x: Double, y: Double, w: Double) {
+    hudPanel(window, x, y, w, 52.0, 12.0)
+    fin ink = if now.place == 1 then hudAmber else hudInk
+    fin place = placeName(now.place)
+    fin top = window.uiTextInkTop(place, 27.0, uiFontSemibold, y + 26.0)
+    window.uiTextFont(place, x + 13.0, top, 27.0, ink.r, ink.g, ink.b, uiFontSemibold)
+    fin after = x + 19.0 + window.uiTextWidthFont(place, 27.0, uiFontSemibold)
+    window.uiTextFont("/ ${now.racers}", after, y + 23.0, 14.0, hudMuted.r, hudMuted.g, hudMuted.b, uiFontSemibold)
+    if now.place == 1 || w < 140.0 then return
+    fin gap = "+${(now.behind + 0.5) as Int} m"
+    fin width = window.uiTextWidthFont(gap, 13.0, uiFontMonospace)
+    window.uiTextFont(gap, x + w - 13.0 - width, y + 24.0, 13.0, hudCyan.r, hudCyan.g, hudCyan.b, uiFontMonospace)
+}
+
 @System(phase: .Render)
 func raceHud(window: App!, frame: Game!, races: @query [RaceRun&]) {
     fin w = window.width() as Double
     fin h = window.height() as Double
     let world: World! = frame.world
     races.unpack { _, race ->
+        if !world.has<Vehicle>(race.car) then return
+        fin now = standing(world, race)
         fin compact = w < 640.0 || h < 460.0
         fin margin: Double = if compact then 10.0 else 20.0
         fin mapSize: Double = if compact then 132.0 else 202.0
@@ -298,23 +333,27 @@ func raceHud(window: App!, frame: Game!, races: @query [RaceRun&]) {
             fin t = u*u*(3.0-2.0*u)
             fin mw = mapSize + (w-mapSize)*t
             fin mh = mapSize-1.0 + (h-mapSize+1.0)*t
-            drawRaceMap(window,race,storageGet<Vehicle>(ensureStorage(world),race.car),
+            fin state = world.get<Vehicle>(race.car).clone()
+            drawRaceMap(window,world,race,now,state,
                 (w-mapSize-margin)*(1.0-t),margin*(1.0-t),mw,mh)
             return
         }
-        if race.clock < 0.0 then return
-        if race.clock < countdownSeconds + 0.88 {
-            drawCountdown(window, w, h, race.clock)
+        if now.clock < 0.0 then return
+        if now.clock < countdownSeconds + 0.88 {
+            drawCountdown(window, w, h, now.clock)
             return
         }
         fin car = storageGet<Vehicle>(ensureStorage(world), race.car)
-        if race.finishedAt >= 0.0 {
-            fin age = race.clock-countdownSeconds-race.finishedAt
+        if now.finishedAt >= 0.0 {
+            fin age = now.clock-countdownSeconds-now.finishedAt
             fin y = h*0.18 - 176.0*exp(-5.4*age)
             hudPanel(window, w*0.5-153.0, y, 306.0, 159.0, 20.0)
-            centeredText(window, "YOU WIN!", w*0.5, y+10.0, 34.0, hudAmber, true)
-            centeredText(window, "Congratulations!", w*0.5, y+52.0, 18.0, hudInk, true)
-            centeredText(window, "${raceLaps} laps   ${raceTime(race.finishedAt)}", w*0.5, y+79.0, 16.0, hudInk)
+            fin won = now.place == 1
+            fin result = if won then "YOU WIN!" else "${placeName(now.place)} PLACE"
+            fin words = if won then "Congratulations!" else if now.place <= 3 then "On the podium!" else "${now.racers} cars raced"
+            centeredText(window, result, w*0.5, y+10.0, 34.0, hudAmber, true)
+            centeredText(window, words, w*0.5, y+52.0, 18.0, hudInk, true)
+            centeredText(window, "${now.laps} laps   ${raceTime(now.finishedAt)}", w*0.5, y+79.0, 16.0, hudInk)
             centeredText(window, "Session best   ${raceTime(race.sessionBest)}", w*0.5, y+101.0, 15.0, hudCyan)
             centeredText(window, if window.hasTouch() then "Tap to restart" else "R   Restart race", w*0.5, y+130.0, 13.0, hudMuted)
             return
@@ -324,23 +363,25 @@ func raceHud(window: App!, frame: Game!, races: @query [RaceRun&]) {
             raceTouchHud(window)
             drawSpeed(window, car, w*0.5, h - h*0.131, h*0.094)
         } else { drawSpeed(window, car, w - radius - margin, h - radius - margin, radius) }
-        drawRaceMap(window, race, car, w-mapSize-margin, margin, mapSize, mapSize-1.0)
-        fin age = race.clock - race.passedAt
+        drawRaceMap(window, world, race, now, car, w-mapSize-margin, margin, mapSize, mapSize-1.0)
+        fin age = now.clock - race.passedAt
         if race.passedAt >= 0.0 && age < 1.1 {
             fin fade = clampValue(1.0-age/1.1,0.0,1.0)
             window.uiRoundRectStroke(-6.0,-6.0,w+12.0,h+12.0,22.0,12.0,0.11,0.71,1.0,0.85*fade*fade)
             fin top = h*0.23-12.0*age
             window.uiRoundRect(w*0.5-105.0,top-8.0,210.0,40.0,12.0,0.015,0.17,0.41,0.91)
-            centeredText(window, "CHECKPOINT  ${race.gate}/${race.course.gates.size}", w*0.5, top, 19.0, hudInk, true)
+            centeredText(window, "CHECKPOINT  ${now.gate}/${now.gates}", w*0.5, top, 19.0, hudInk, true)
         }
-        fin time = raceTime(race.clock - countdownSeconds)
-        fin showLast = race.lastLap > 0.0 && !compact
+        fin time = raceTime(now.clock - countdownSeconds)
+        fin showLast = now.lastLap > 0.0 && !compact
         hudPanel(window, margin, margin, 164.0, if showLast then 94.0 else 68.0, 12.0)
         window.uiTextFont(time, margin + 13.0, margin + 7.0, 23.0, hudInk.r, hudInk.g, hudInk.b, uiFontMonospace)
-        window.uiTextFont("LAP  ${race.lap}/${raceLaps}", margin + 14.0, margin + 40.0, 14.0, hudAmber.r, hudAmber.g, hudAmber.b, uiFontSemibold)
-        window.uiTextColored("CP  ${race.gate}/${race.course.gates.size}", margin + 88.0, margin + 41.0, 13.0, hudMuted.r, hudMuted.g, hudMuted.b)
+        window.uiTextFont("LAP  ${now.lap}/${now.laps}", margin + 14.0, margin + 40.0, 14.0, hudAmber.r, hudAmber.g, hudAmber.b, uiFontSemibold)
+        window.uiTextColored("CP  ${now.gate}/${now.gates}", margin + 88.0, margin + 41.0, 13.0, hudMuted.r, hudMuted.g, hudMuted.b)
+        fin narrow = compact || w < 890.0
+        drawPlace(window, now, if narrow then margin+115.0 else margin, margin+103.0, if narrow then 105.0 else 164.0)
         if showLast {
-            fin split = if race.clock - countdownSeconds - race.lapStart < 4.0 then "Last   ${raceTime(race.lastLap)}" else "Best   ${raceTime(race.bestLap)}"
+            fin split = if now.clock - countdownSeconds - now.lapStart < 4.0 then "Last   ${raceTime(now.lastLap)}" else "Best   ${raceTime(now.bestLap)}"
             window.uiTextFont(split, margin + 14.0, margin + 65.0, 13.0, hudCyan.r, hudCyan.g, hudCyan.b, uiFontMonospace)
         }
     }
@@ -353,8 +394,9 @@ func drawCheckpoint(frame: Game!, races: @query [RaceRun&]) {
     let world: World! = frame.world
     let window: App! = frame.window
     races.unpack { _, race ->
-        if race.gate >= race.course.gates.size || race.finishedAt >= 0.0 then return
-        fin gate = race.course.gates[race.gate].&
+        fin now = standing(world, race)
+        if now.gate >= now.gates || now.finishedAt >= 0.0 then return
+        fin gate = checkpoint(world, race, now.gate)
         fin distance = gate.center.distanceTo(frame.camera.position())
         if distance >= 160.0 then return
         fin pipeline = window.gpu.fusion.resolve(window.gpu.device,"Materials/azora-race-gate.az",true)
@@ -364,7 +406,7 @@ func drawCheckpoint(frame: Game!, races: @query [RaceRun&]) {
         fin model = mat4Mul(mat4Translation(gate.center.x,gate.center.y,gate.center.z),
             mat4Mul(mat4RotationY(yaw),mat4Scale(gate.halfWidth-0.12,3.55,1.0)))
         fin opacity = clampValue((160.0-distance)/46.0,0.0,1.0)
-        window.drawMeshPipeline(mesh,model,opacity,race.clock,1.0,pipeline,lighting: false,cullBack: false)
+        window.drawMeshPipeline(mesh,model,opacity,now.clock,1.0,pipeline,lighting: false,cullBack: false)
     }
 }
 

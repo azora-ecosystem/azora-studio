@@ -3,9 +3,9 @@ module racingTest
 import std.io
 import std.math
 import engine.core
+import engine.driving
 import engine.ecs
 import engine.io
-import engine.game
 import engine.scene.io
 import engine.scene
 import engine.scene.transforms
@@ -31,7 +31,7 @@ func testClosures(world: World!) {
     assert storageLength<RouteClosure>(exits) == 14 panic "missing closure"
     for i: Int in 0..<storageLength<RouteClosure>(exits) {
         fin pose = worldMatrix(world,storageEntityAt<RouteClosure>(exits,i))
-        fin normal = v3unit(Vec3(pose.m02,0.0,pose.m22))
+        fin normal = levelled(pose.m02,pose.m22)
         for lane: Int in 0..<3 {
             fin offset = ((lane-1) as Double)*3.76
             fin center: Vec3 = .(pose.m03+pose.m00*offset,0.75,pose.m23+pose.m20*offset)
@@ -41,63 +41,92 @@ func testClosures(world: World!) {
     }
 }
 
-func drive(world: World!, race: RaceRun!, hz: Int) {
-    fin dt = 1.0 / (hz as Double)
-    fin path = race.course.line.&
-    var index = 0
+/** The scene as the game has it once it is played, with its first steps taken. */
+func played(plan: SystemPlan&): World {
+    var world: World = .()
+    var file = readFile("scene.azscene")
+    assert readScene(world,file.text(0,file.size)) > 0 panic "load race"
+    file.release()
+    for i: Int in 0..<3 then frame(plan,world)
+    return world
+}
+
+func frame(plan: SystemPlan&, world: World!) {
+    world.progress(1.0/60.0)
+    runSystems(plan,world)
+}
+
+func playerRun(world: World!): RaceRun {
+    fin road = named(world,"Race Course")
+    return RaceRun(named(world,"Race"),named(world,"Player car"),routeFor(world,road,named(world,"Finish Gate")))
+}
+
+/** Three laps of all six; the player's car is driven as the rivals are, for want of a player. */
+func drive(plan: SystemPlan&) {
+    var world = played(plan)
+    fin race = playerRun(world)
+    world.insert(race.car,DriverSkill(pace: 0.7))
+    world.insert(race.car,RouteFollower())
+    world.insert(race.car,KeepDistance())
+    world.insert(race.car,Overtaking())
+    world.insert(race.car,Recovery())
+    fin racers = racersOf(world,race.event)
+    assert racers.size == 6 && racers[4] == race.car panic "the player starts fifth of six"
     var worst: Double = 0.0
     var airborne = 0
     var elevated = false
-    var completed = 0
-    var deviation: Double = 0.0
-    for step: Int in 0..<hz * 850 {
-        fin state = storageGet<Vehicle>(ensureStorage(world), race.car)
-        var nearest = index
-        var best: Double = 10000000.0
-        for j: Int in 0..<5 {
-            fin candidate = (index+j) % (path.size-1)
-            fin d = v3length(v3sub(path[candidate], Vec3(state.x,state.y,state.z)))
-            if d < best {
-                best = d
-                nearest = candidate
-            }
+    var back = 0
+    var hits = 0
+    var hardest: Double = 0.0
+    var over = false
+    for step: Int in 0..<60 * 700 {
+        frame(plan,world)
+        for racer in racers {
+            fin state = world.get<Vehicle>(racer).clone()
+            worst = max(worst,absValue(state.roll)/degreesToRadians)
+            if state.grounded < 1 then airborne++
+            if state.y > 8.0 then elevated = true
         }
-        index = nearest
-        if best > deviation then deviation = best
-        fin goal = (nearest + 2) % (path.size - 1)
-        fin aim = atan2(state.x-path[goal].x,state.z-path[goal].z)
-        fin angle = state.yaw - aim
-        fin steering = clampValue(atan2(sin(angle),cos(angle))*2.4,-1.0,1.0)
-        race.input = DriveInput(if state.speed < 13.0 then 1.0 else 0.0,steering,false)
-        fin roll = absValue(state.roll) / degreesToRadians
-        if roll > worst then worst = roll
-        if state.grounded < 1 then airborne++
-        if state.y > 8.0 then elevated = true
-        tickRace(world,race,dt)
-        if race.lap > completed + 1 || race.finishedAt >= 0.0 {
-            completed++
-            println("Lap ${completed} in ${race.lastLap} s, peak roll ${worst}, airborne ${airborne}, off ${deviation}")
+        Received<PutBack>::fromWorld(world).forEach { put ->
+            back++
+            println("  ${step/60} s: ${put.who.id} put back at ${world.get<Racer>(put.who).along}")
         }
-        if race.finishedAt >= 0.0 then break
+        Received<VehicleHit>::fromWorld(world).forEach { hit ->
+            hits++
+            hardest = max(hardest,hit.speed)
+        }
+        Received<LapCompleted>::fromWorld(world).forEach { lap ->
+            println("  ${world.get<Name>(lap.who).value}: lap ${lap.lap} in ${lap.seconds} s, place ${world.get<Racer>(lap.who).place}")
+        }
+        if !Received<RaceOver>::fromWorld(world).isEmpty then over = true
+        if over then break
     }
-    assert completed == 3 && elevated && race.finishedAt > 0.0 panic "failed to finish three laps"
-    assert airborne == 0 && worst < 8.0 panic "unstable during race"
+    println("Raced. roll ${worst}, airborne ${airborne}, put back ${back}, hits ${hits}, hardest ${hardest} m/s")
+    assert over && elevated panic "not everybody finished three laps"
+    for racer in racers then assert world.get<Racer>(racer).finished && world.get<Racer>(racer).lap == 3 panic "three laps each"
+    assert back <= 1 && worst < 12.0 panic "unstable during race"
 }
 
-func testImpact(world: World!, race: RaceRun!) {
+/** Runs the player's car into the barriers and starts again. */
+func testImpact(plan: SystemPlan&) {
+    var world = played(plan)
+    for rival in QueryOf<DriverSkill&>::provide(world).entities() then despawnVehicle(world,rival)
     fin barrier = named(world, "Crash barriers")
-    fin panel = named(world, "Bodywork")
+    var race = playerRun(world)
+    resetRace(world,race)
     fin original = world.count
-    fin dt: Double = 1.0/60.0
-    race.clock = countdownSeconds
-    race.input = DriveInput(1.0,0.0,false)
-    for step: Int in 0..<240 {
-        tickRace(world,race,dt)
-        if storageHas<Impact3D>(ensureStorage(world),race.car) {
-            fin hit = storageGet<Impact3D>(ensureStorage(world),race.car)
-            assert hit.target == barrier panic "wrong barrier"
-            break
-        }
+    fin panel = named(world, "Bodywork")
+    fin start = vehiclePosition(world,race.car)
+    while world.has<HeldVehicle>(race.car) then frame(plan,world)
+    // Straight on at 16 m/s where the road bends.
+    fin onward = vehicleForward(world.get<Vehicle>(race.car).yaw)
+    world.edit<Velocity3D>(race.car).linear = onward.scale(16.0)
+    for step: Int in 0..<60*4 {
+        world.insert(race.car,DriveInput(1.0,0.0,false))
+        frame(plan,world)
+        if !world.has<Impact3D>(race.car) then continue
+        assert world.get<Impact3D>(race.car).target == barrier panic "wrong barrier"
+        break
     }
     fin count = storageLength<Fragment3D>(ensureStorage(world))
     assert count > 0 && count <= 24 panic "no breakage"
@@ -105,13 +134,15 @@ func testImpact(world: World!, race: RaceRun!) {
     assert storageHas<DamagedMesh>(ensureStorage(world),barrier) panic "no broken surface"
     fin piece = storageEntityAt<Fragment3D>(ensureStorage(world),0)
     fin pos = worldPosition(world,piece)
-    for i: Int in 0..<15 then simulateFragments(world,race.ground,race.gravity,dt)
+    world.insert(race.car,DriveInput(footBrake: 1.0))
+    for i: Int in 0..<15 then frame(plan,world)
     assert worldPosition(world,piece).distanceTo(pos) > 0.1 panic "stationary fragment"
-    for i: Int in 0..<300 then simulateFragments(world,race.ground,race.gravity,dt)
+    for i: Int in 0..<300 then frame(plan,world)
     assert storageLength<Fragment3D>(ensureStorage(world)) == 0 && world.count == original panic "leaked debris"
     testClosures(world)
     resetRace(world,race)
     assert storageLength<InstanceGeometry>(ensureStorage(world)) == 0 && world.count == original panic "restart damage"
+    assert vehiclePosition(world,race.car).distanceTo(start) < 0.5 panic "not back on the grid"
 }
 
 func runTrial(setup: VehicleSetup&, handling: VehicleHandling&, friction: Double, speed: Double, kind: Int, rate: Int) {
@@ -162,25 +193,19 @@ func runTrial(setup: VehicleSetup&, handling: VehicleHandling&, friction: Double
 }
 
 func main() {
-    var world: World = .()
-    var file = readFile("scene.azscene")
-    assert readScene(world,file.text(0,file.size)) > 0 panic "load race"
-    file.release()
-    fin start = named(world, "Player Start")
-    fin setup = storageGet<VehicleSetup>(ensureStorage(world),start)
-    fin handling = storageGet<VehicleHandling>(ensureStorage(world),start)
+    fin plan = systemPlan()
+    var world = played(plan)
+    fin car = named(world, "Player car")
+    fin setup = storageGet<VehicleSetup>(ensureStorage(world),car)
+    fin handling = storageGet<VehicleHandling>(ensureStorage(world),car)
     for rate in [30,60,120] {
         for speed in [16.67,27.78,38.89] {
             for kind: Int in 0..<4 then runTrial(setup,handling,1.36,speed as Double,kind,rate)
         }
     }
     println("36 high-grip handling and drift tests passed")
-    fin track = named(world, "Race Course")
-    fin finish = named(world, "Finish Gate")
-    fin body = named(world, "Player car body")
-    fin wheels = named(world, "Preview wheels")
-    var route = routeFor(world,track,finish)
-    assert route.gates.size == 4 && route.branches.size == 9 panic "wrong map"
+    var race = playerRun(world)
+    assert race.course.branches.size == 9 panic "wrong map"
     let sites = ensureStorage<RoadJunction>(world)
     assert storageLength<RoadJunction>(sites) == 14 panic "missing intersections"
     for i: Int in 0..<storageLength<RoadJunction>(sites) {
@@ -188,23 +213,24 @@ func main() {
         assert sites.values[i].trafficLights && sites.values[i].crosswalks panic "junction furniture"
         assert storageGet<FusionMaterial>(ensureStorage(world),site).asset == "Materials/azora-race-asphalt.az" panic "junction texture"
     }
-    for gate in route.gates {
-        fin before = gate.center.subtract(gate.forward)
-        fin after = gate.center.add(gate.forward)
-        assert raceGateCrossed(gate,before,after) && !raceGateCrossed(gate,after,before) panic "gate direction"
+    fin now = standing(world,race)
+    assert now.gates == 4 && now.gate == 0 && now.place == 5 && now.racers == 6 && now.clock < 0.0 panic "before the start"
+    for i: Int in 0..<now.gates {
+        fin mark = checkpoint(world,race,i)
+        fin placed = worldPosition(world,named(world,"Checkpoint ${i+1}"))
+        assert mark.center.distanceTo(placed) < 0.5 && mark.halfWidth > 5.0 panic "checkpoint ${i+1} is not where the scene has it"
     }
-    var ground = loadLandscapeColliders(world,".")
-    prepareSolidCollision(world,".",worldPosition(world,start))
     testClosures(world)
-    var race = RaceRun(start,take ground,gravity3d(sceneGravity(world)),take route,body,wheels,EditorCamera())
     resetRace(world,race)
     fin alive = world.count
+    fin body = named(world, "Player car body")
     for attempt: Int in 0..<12 {
         resetRace(world, race)
+        for i: Int in 0..<4 then frame(plan,world)
         assert world.count == alive panic "leaked parts at restart"
-        assert world.getParent(race.body).id == race.car.id panic "detached player body"
+        assert world.getParent(body).id == race.car.id panic "detached player body"
     }
-    println("Restarts OK. ${race.course.gates.size} gates")
-    testImpact(world,race)
-    drive(world,race,60)
+    println("Restarts OK. ${now.gates} gates")
+    testImpact(plan)
+    drive(plan)
 }

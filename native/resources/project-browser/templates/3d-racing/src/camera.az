@@ -13,6 +13,12 @@ import engine.scene.transforms
 import engine.vehicles
 import racing::{course, festival}
 
+/** The picture the scene's camera gives before the race: the chase camera flies in from it. */
+@Component
+pack OpeningShot {
+    fin view: EditorCamera
+}
+
 func setCabin(world: World!, race: RaceRun&, interior: Bool, steer: Double) {
     if !world.isAlive(race.cockpit) then return
     let visible = ensureStorage<Visibility>(world)
@@ -44,26 +50,27 @@ func mountedView(view: EditorCamera!, world: World!, race: RaceRun&) {
 }
 
 @System(phase: .PostUpdate)
-func raceCamera(frame: Game!, races: @query [RaceRun!]) {
+func raceCamera(frame: Game!, races: @query [RaceRun!, OpeningShot&]) {
     let world: World! = frame.world
-    races.unpack { _, race ->
-        presentVehicle(world, race.car, frame.interpolation)
+    races.unpack { _, race, opening ->
+        if !world.has<Vehicle>(race.car) then return
+        fin now = standing(world, race)
         fin vehicle = storageGet<Vehicle>(ensureStorage(world), race.car)
         fin position = presentedPosition(world, race.car)
-        fin cockpit = race.cameraMode == 2 && race.finishedAt < 0.0
+        fin cockpit = race.cameraMode == 2 && now.finishedAt < 0.0
         setCabin(world,race,cockpit,vehicle.steer)
-        frame.camera.near = race.opening.near
-        frame.camera.far = race.opening.far
-        celebrate(world,race,frame.time.deltaSecs)
+        frame.camera.near = opening.view.near
+        frame.camera.far = opening.view.far
+        celebrate(world,race,now,frame.time.deltaSecs)
         // Ease out of the authored frame, then turn along the shortest arc.
         fin delta = vehicle.yaw - race.heading
         race.heading += atan2(sin(delta), cos(delta)) * (1.0 - exp(-8.0 * frame.time.deltaSecs))
-        fin t = clampValue(race.clock / 2.4, 0.0, 1.0)
+        fin t = clampValue(now.clock / 2.4, 0.0, 1.0)
         fin blend = t*t*(3.0 - 2.0*t)
         fin speed = clampValue(absValue(vehicle.speed) / 42.0, 0.0, 1.0)
-        fin view = race.opening.&
+        fin view = opening.view.&
         // Hold V for a closer three-quarter view of the front and sides.
-        fin inspect: Double = if race.clock >= countdownSeconds && frame.window.keyDown(.V) then 1.0 else 0.0
+        fin inspect: Double = if now.clock >= countdownSeconds && frame.window.keyDown(.V) then 1.0 else 0.0
         race.inspection += (inspect - race.inspection) * (1.0 - exp(-6.0 * frame.time.deltaSecs))
         fin heading = race.heading + race.inspection * 2.48
         fin angle = heading - view.yaw * degreesToRadians
@@ -87,9 +94,9 @@ func raceCamera(frame: Game!, races: @query [RaceRun!]) {
         frame.camera.fov = view.fov + (49.0 + 5.0 * speed - view.fov) * blend
         frame.camera.distance = view.distance + (sqrt(range*range + lift*lift) - view.distance) * blend
         frame.camera.target = roadLerp(view.target, focus, blend)
-        if race.cameraMode >= 2 && race.finishedAt < 0.0 && race.inspection < 0.02 {
+        if race.cameraMode >= 2 && now.finishedAt < 0.0 && race.inspection < 0.02 {
             mountedView(frame.camera,world,race)
         }
-        if race.finishedAt >= 0.0 then victoryView(frame.camera,race)
+        if now.finishedAt >= 0.0 then victoryView(frame.camera,race,now)
     }
 }

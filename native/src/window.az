@@ -45,6 +45,7 @@ import studio.worldtools
 import studio.foliagetool
 import studio.forge
 import studio.assistant
+import engine.driving
 import engine.vehicles
 import engine.weather
 import engine.game

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bake the racing starter's AZM1 meshes and AZC1 barriers with the Python standard library."""
-from math import ceil, cos, dist, floor, hypot, pi, sin, sqrt
+from math import atan2, ceil, cos, dist, floor, hypot, pi, sin, sqrt
 from pathlib import Path
 import json
 import struct
@@ -209,7 +209,17 @@ def road(entities, name):
         after = line[i+1] if i+1 < len(line) else line[1 if closed else -1]
         dx, dz = unit(sub(after[::2], prev[::2]))
         sections.append((x, y, z, -dz, dx))
-    return sections, style["laneWidth"] * style["forwardLanes"] / 2 + style["shoulder"]
+    return sections, half_width(style)
+
+
+def half_width(style):
+    """From the centre line to the edge of the pavement, as engine.roads.roadLeft and roadRight."""
+    forward, reverse = style["forwardLanes"], style["reverseLanes"]
+    if forward and reverse:
+        assert forward == reverse, "a two-way road has as many lanes each way"
+        return style["laneWidth"]*forward + style["shoulder"]
+    assert style["centeredOneWay"], "a one-way road is centred on its spline"
+    return style["laneWidth"]*(forward + reverse)/2 + style["shoulder"]
 
 
 def offset(section, lateral, height):
@@ -217,18 +227,136 @@ def offset(section, lateral, height):
     return (x + lateral*rx, y + height, z + lateral*rz)
 
 
-def extrusion(mesh, sections, left, right, low, high, bevel=.035):
-    profile = [(left, low), (left, high-bevel), (left+bevel, high),
-               (right-bevel, high), (right, high-bevel), (right, low)]
-    rings = [[offset(s, x, y) for x, y in profile] for s in sections]
+def sweep(mesh, sections, profile):
+    """Draws a convex [profile] along the road. A function gives each section its own."""
+    shape = profile if callable(profile) else lambda _: profile
+    rings = [[offset(s, x, y) for x, y in shape(s)] for s in sections]
     for a, b in zip(rings, rings[1:]):
         for i in range(len(a)):
             mesh.quad(a[i-1], a[i], b[i], b[i-1])
     if sections[0] == sections[-1]:
         return
-    for i in range(2, len(profile)):
+    for i in range(2, len(rings[0])):
         mesh.triangle(rings[0][0], rings[0][i], rings[0][i-1])
         mesh.triangle(rings[-1][0], rings[-1][i-1], rings[-1][i])
+
+
+def extrusion(mesh, sections, left, right, low, high, bevel=.035):
+    sweep(mesh, sections, [(left, low), (left, high-bevel), (left+bevel, high),
+                           (right-bevel, high), (right, high-bevel), (right, low)])
+
+
+def lowered(sections, by, first, last):
+    """The same run, sinking by [by] metres over its [first] and [last] metres, so a wall never ends as a cliff."""
+    along = [0]
+    for a, b in zip(sections, sections[1:]):
+        along.append(along[-1] + dist(a[:3:2], b[:3:2]))
+    result = []
+    for s, (x, y, z, rx, rz) in zip(along, sections):
+        t = min(1, s/first, (along[-1]-s)/last)
+        result.append((x, y - by*(1 - t*t*(3-2*t)), z, rx, rz))
+    return result
+
+
+class Plan:
+    """Where every road lies, to keep walls and piers off the lanes."""
+    CELL = 16
+
+    def __init__(self, roads, junctions):
+        self.junctions = junctions
+        self.cells = {}
+        for name, (line, half) in roads.items():
+            for i, s in enumerate(line):
+                self.cells.setdefault((s[0]//self.CELL, s[2]//self.CELL), []).append((name, i, s, half))
+
+    def roads_at(self, point, height, margin, own=None):
+        """The roads less than [margin] beyond whose edge [point] lies, 3 m or less from [height] up or down."""
+        x, z = point
+        found = []
+        for i in range(-1, 2):
+            for j in range(-1, 2):
+                for name, _, s, half in self.cells.get((x//self.CELL+i, z//self.CELL+j), ()):
+                    if name != own and abs(s[1]-height) < 3 and dist((x, z), s[:3:2]) < half + margin:
+                        found.append(name)
+        return found
+
+    def in_junction(self, point, radius=11.5):
+        return any(dist(point, center) < radius for center in self.junctions)
+
+
+GROUND = -.13       # the paddock under the roads
+GIRDER = 1.5        # from the road down to the underside of a bridge
+HEADROOM = 1.7      # less room than this under a bridge is filled in
+
+
+def bridge(mesh, line, half, plan, name, spacing):
+    """A box girder on hammerhead piers, with solid ramps where it leaves the ground."""
+    edge = half + .46
+    raised = [i for i, s in enumerate(line) if s[1] > line[0][1] + .004]
+    first, last = raised[0]-1, raised[-1]+2
+    sweep(mesh, line[first:last], [(-half*.56, -GIRDER), (-edge, -.58), (-edge, -.04),
+                                   (edge, -.04), (edge, -.58), (half*.56, -GIRDER)])
+    open_from = [i for i in raised if line[i][1] - GIRDER - GROUND > HEADROOM]
+    for run in (line[first:open_from[0]+1], line[open_from[-1]:last]):
+        sweep(mesh, run, lambda s: [(-edge+.12, GROUND-.5-s[1]), (-edge+.12, -.3), (edge-.12, -.3),
+                                    (edge-.12, GROUND-.5-s[1])])
+
+    along = [0]
+    for a, b in zip(line, line[1:]):
+        along.append(along[-1] + dist(a[:3:2], b[:3:2]))
+    cap = half*.74
+
+    def stands(i):
+        x, y, z, rx, rz = line[i]
+        return not any(plan.roads_at((x+rx*k, z+rz*k), line[0][1], 1.7, own=name) for k in (-1.3, 0, 1.3))
+
+    places = [i for i in range(open_from[0], open_from[-1]+1) if stands(i)]
+    at = along[open_from[0]]
+    while True:
+        ahead = [i for i in places if at + 9 < along[i] <= at + spacing]
+        if not ahead:
+            ahead = [i for i in places if along[i] > at + spacing][:1]
+        if not ahead or along[open_from[-1]] - along[ahead[-1]] < 7:
+            break
+        i = ahead[-1]
+        assert along[i] - at < 46, f"{name}: no pier for {along[i]-at:.0f} m"
+        at = along[i]
+        pier(mesh, line[i], cap)
+
+
+def pier(mesh, section, cap):
+    """A column with cut corners that opens into a beam under the girder."""
+    x, y, z, rx, rz = section
+    free = y - GIRDER - GROUND
+    flare = min(2.3, free*.55)
+    rows = [(1.3, .72, GROUND-.6-y), (1.3, .72, -GIRDER-flare), (cap, .82, -GIRDER-.62), (cap, .82, -GIRDER+.05)]
+    rings = []
+    for wide, deep, height in rows:
+        cut = .24
+        ring = [(-wide, -deep+cut), (-wide+cut, -deep), (wide-cut, -deep), (wide, -deep+cut),
+                (wide, deep-cut), (wide-cut, deep), (-wide+cut, deep), (-wide, deep-cut)]
+        rings.append([(x + rx*u + rz*v, y + height, z + rz*u - rx*v) for u, v in ring])
+    for a, b in zip(rings, rings[1:]):
+        for i in range(8):
+            mesh.quad(a[i-1], b[i-1], b[i], a[i])
+
+
+def inspect(roads, plan, rails):
+    """Refuses a road no car could follow and a wall that stands on one."""
+    for name, (line, half) in roads.items():
+        closed = line[0] == line[-1]
+        for i in range(1, len(line) if closed else len(line)-1):
+            a, b, c = line[i-1], line[i], line[i+1 if i+1 < len(line) else 1]
+            u, v = sub(b[:3:2], a[:3:2]), sub(c[:3:2], b[:3:2])
+            grade = abs(b[1]-a[1])/hypot(*u)
+            assert grade < .12, f"{name}: {grade*100:.0f}% at {b[:3]}"
+            turn = abs(atan2(u[0]*v[1]-u[1]*v[0], u[0]*v[0]+u[1]*v[1]))
+            radius = (hypot(*u)+hypot(*v))/2/max(turn, 1e-9)
+            assert radius > half+5 or plan.in_junction(b[:3:2]), f"{name}: bends in {radius:.1f} m at {b[:3]}"
+    for name, points in rails:
+        for x, y, z in points:
+            on = [] if plan.in_junction((x, z)) else plan.roads_at((x, z), y, -.2)
+            assert not on, f"a wall of {name} stands on {on[0]} at {x:.0f}, {z:.0f}"
 
 
 def collision(segments):
@@ -261,7 +389,10 @@ def collision(segments):
 
 def circuit():
     entities = json.loads((ROOT / "scene.azscene").read_text())["entities"]
-    line, edge = road(entities, "Race Course")
+    names = [e["components"]["Name"]["value"] for e in entities if "SplineRoad" in e["components"]]
+    roads = {name: road(entities, name) for name in names}
+    line, edge = roads["Race Course"]
+    rails = []
     walls, caps, retaining, band, deck = (Mesh() for _ in range(5))
     facing = Mesh()
     segments = []
@@ -283,6 +414,7 @@ def circuit():
     def barrier(run, sign):
         rail = [offset(s, sign*(edge-.13), 0) for s in run]
         segments.extend(zip(rail, rail[1:]))
+        rails.append(("Race Course", rail))
         left, right = sorted((sign*(edge-.06), sign*(edge+.51)))
         # Breakable facing over the permanent load-bearing rail. Give the
         # cells a staggered seam so a dent breaks into irregular prisms.
@@ -330,47 +462,35 @@ def circuit():
         extrusion(walls, run, -.2, .2, -.4, .58)
         extrusion(caps, run, -.23, .23, .58, .69)
     assert line[0] == line[-1], "the race course must be closed"
-    elevated = [i for i, s in enumerate(line) if s[1] > line[0][1] + .001]
-    def supports(line, spacing):
-        distance = spacing
-        for a,b in zip(line,line[1:]):
-            distance += dist(a[:3],b[:3])
-            if distance < spacing or b[1] < 2.1:
-                continue
-            distance = 0
-            x, y, z, rx, rz = b
-            pair = [(x+rz*k, y, z-rx*k, rx, rz) for k in (-.88,.88)]
-            for side in (-1, 1):
-                extrusion(deck,pair,side*2.85-.84,side*2.85+.84,-y-.6,-1.03)
-    if elevated:
-        supports(line,15)
-        extrusion(deck, line[elevated[0]-1:elevated[-1]+2], -edge-.46, edge+.46, -1.65, -.04)
-    # A second tier wraps the infield. The high wall stops at the ramp.
-    opening = line[:next(i for i, s in enumerate(line) if s[0] > 6 and s[2] < -12)]
-    inside = line[:next(i for i, s in enumerate(line) if s[0] > 21 and s[2] < -12)]
-    crest = [(x, y+.072*max(0, -z), z, rx, rz) for x, y, z, rx, rz in opening]
-    extrusion(retaining, crest, -edge-1.6, -edge-.55, -3, 4.93)
-    extrusion(band, crest, -edge-1.6, -edge-.55, 4.93, 5.83)
-    extrusion(caps, crest, -edge-1.66, -edge-.49, 5.83, 5.98)
+    plan = Plan(roads, junctions)
+    bridge(deck, line, edge, plan, "Race Course", 26)
+    # A second tier wraps the first bend. The high wall rises from the barrier, runs level and sinks back to it.
+    def bend(past):
+        return line[:next(i for i, s in enumerate(line) if s[0] > past and s[2] < -12)]
+    crest = lowered(bend(29), 3.4, 9, 16)
+    inside = lowered(bend(27), 1.05, 6, 8)
+    extrusion(retaining, crest, -edge-1.6, -edge-.55, -3, 3.4)
+    extrusion(band, crest, -edge-1.6, -edge-.55, 3.4, 4.3)
+    extrusion(caps, crest, -edge-1.66, -edge-.49, 4.3, 4.45)
     extrusion(retaining, inside, edge+1.53, edge+2.25, -1, 2.03)
     extrusion(caps, inside, edge+1.48, edge+2.30, 2.03, 2.14)
-    for entity in entities:
-        name = entity["components"]["Name"]["value"]
-        if name.startswith("Side road - ") or name == "Flyover":
-            spur, width = road(entities, name)
-            if name == "Flyover":
-                supports(spur,6.25)
-                extrusion(deck, spur, -width, width, -1.92, -.035)
-            start = 0
-            for i, point in enumerate(spur):
-                mouth = any(dist(point[:3:2], center) < 10.1 for center in junctions)
-                if mouth or i == len(spur)-1:
-                    if i-start > 1:
-                        for side in (-1, 1):
-                            inner, outer = sorted((side*(width-.09), side*(width+.24)))
-                            extrusion(walls, spur[start:i+1], inner, outer, -.9, .56)
-                            extrusion(caps, spur[start:i+1], inner-.03, outer+.03, .56, .65)
-                    start = i+1
+    for name, (spur, half) in roads.items():
+        if name == "Race Course":
+            continue
+        if name == "Flyover":
+            bridge(deck, spur, half, plan, name, 24)
+        start = 0
+        for i, point in enumerate(spur):
+            mouth = any(dist(point[:3:2], center) < 10.1 for center in junctions)
+            if mouth or i == len(spur)-1:
+                if i-start > 1:
+                    for side in (-1, 1):
+                        inner, outer = sorted((side*(half+.02), side*(half+.38)))
+                        extrusion(walls, spur[start:i+1], inner, outer, -.9, .56)
+                        extrusion(caps, spur[start:i+1], inner-.03, outer+.03, .56, .65)
+                        rails.append((name, [offset(s, side*(half+.02), 0) for s in spur[start:i+1]]))
+                start = i+1
+    inspect(roads, plan, rails)
     for mesh, name in [(facing, "barrier-facing"), (walls, "curved-outside-wall"), (caps, "outside-wall-coping"),
                        (retaining, "retaining-wall"), (band, "wall-band"), (deck, "viaduct")]:
         mesh.save(name)

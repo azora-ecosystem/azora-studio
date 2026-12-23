@@ -15,6 +15,7 @@
   "dependencies": {
     "azora-game": {},
     "azora-vehicles": {},
+    "azora-driving": {},
     "azora-roads": {},
     "azora-landscape": {}
   }

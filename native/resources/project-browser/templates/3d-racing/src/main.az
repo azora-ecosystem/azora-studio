@@ -3,13 +3,12 @@ module racing
 import std.io
 import std.math
 import engine.core
+import engine.driving
 import engine.ecs
 import engine.game
 import engine.input
 import engine.landscape
 import engine.math
-import engine.physics.core
-import engine.physics.d3
 import engine.roads
 import engine.render.scene
 import engine.render.geometry
@@ -17,31 +16,28 @@ import engine.scene
 import engine.vehicles
 import racing::{course, hud, festival, sound, camera}
 
-func namedRaceEntity(world: World!, label: String): Entity {
-    let names = ensureStorage<Name>(world)
-    for i: Int in 0..<storageLength<Name>(names) {
-        fin name = names.values[i].value
-        if name == label then return storageEntityAt<Name>(names, i)
-    }
-    return ::invalid
-}
-
+/**
+ * The cars, their drivers, the grid, the checkpoints and the race are entities
+ * of the scene: change a rival's `DriverSkill`, copy one, or give the race more
+ * laps in the Inspector. The Engine drives them; this starter adds the player's
+ * hands, the camera, the HUD, the sound and the crowd.
+ */
 @System(phase: .Startup)
-func prepareRace(frame: Game!, starts: @query [PlayerStart&]) {
+func prepareRace(frame: Game!, events: @query [RaceCourse&]) {
     let world: World! = frame.world
-    var start: Entity = ::invalid
-    while starts.hasNext() {
-        let row = starts.next()
-        if row.1.enabled && row.1.slot == 0 then start = row.0
+    var event: Entity = ::invalid
+    for each in events.entities() then event = each.clone()
+    fin car = namedEntity(world, "Player car")
+    fin finish = namedEntity(world, "Finish Gate")
+    fin line = if event.isValid then world.get<RaceCourse>(event).line else ""
+    fin road = namedEntity(world, line)
+    if !car.isValid || !finish.isValid || !road.isValid || !world.has<SplineRoad>(road) {
+        println("Race scene needs the player's car, a race along a road and a finish gate.")
+        frame.window.quit()
+        return
     }
-    let roads = ensureStorage<SplineRoad>(world)
-    fin course = namedRaceEntity(world, "Race Course")
-    fin finish = namedRaceEntity(world, "Finish Gate")
-    fin body = namedRaceEntity(world, "Player car body")
-    fin wheels = namedRaceEntity(world, "Preview wheels")
-    if !start.isValid || !finish.isValid || !body.isValid || !wheels.isValid ||
-        !storageHas<SplineRoad>(roads, course) {
-        println("Race scene needs the car, the race course, a start and a finish gate.")
+    if !world.get<SplineRoad>(road).closed {
+        println("Close the Race Course spline and place its first point on the finish line.")
         frame.window.quit()
         return
     }
@@ -49,50 +45,55 @@ func prepareRace(frame: Game!, starts: @query [PlayerStart&]) {
     facet(sheet,.(-1.0,0.0,0.0),.(1.0,0.0,0.0),.(1.0,1.0,0.0))
     facet(sheet,.(-1.0,0.0,0.0),.(1.0,1.0,0.0),.(-1.0,1.0,0.0))
     registerGeometry(world,"race.gate",take sheet)
-    var route = routeFor(world, course, finish)
-    if route.gates.size == 0 {
-        println("Close the Race Course spline and place its first point on the finish line.")
-        frame.window.quit()
-        return
-    }
+    var route = routeFor(world, road, finish)
     buildStands(world,route)
-    var ground = loadLandscapeColliders(world, ".")
-    prepareSolidCollision(world, ".", worldPosition(world, start))
     frame.window.cacheStaticRoadTransforms()
-    fin courseEntity = world.spawn()
-    var race = RaceRun(start, take ground, gravity3d(sceneGravity(world)), take route, body, wheels, frame.camera.clone())
-    race.cockpit = namedRaceEntity(world,"Cockpit")
-    race.steering = namedRaceEntity(world,"Steering wheel")
-    race.windows = namedRaceEntity(world,"Smoked glass")
-    resetRace(world, race)
-    storageInsert<RaceRun>(ensureStorage(world), courseEntity, take race)
+    hidePreviews(world)
+    fin yaw = world.get<Transform>(car).rotation.y * degreesToRadians
+    var race = RaceRun(event, car, take route)
+    race.heading = yaw
+    race.cockpit = namedEntity(world,"Cockpit")
+    race.steering = namedEntity(world,"Steering wheel")
+    race.windows = namedEntity(world,"Smoked glass")
+    fin show = world.spawn()
+    world.insert(show, take race)
+    world.insert(show, OpeningShot(frame.camera.clone()))
+}
+
+/** The wheels that stand under the cars in the editor make room for those that turn. */
+func hidePreviews(world: World!) {
+    for each in QueryOf<Name&>::provide(world).entities() {
+        if world.get<Name>(each).value == "Preview wheels" then world.insert(each, Visibility(visible: false))
+    }
 }
 
 func keyAxis(plus: Bool, minus: Bool): Double = (if plus then 1.0 else 0.0) - (if minus then 1.0 else 0.0)
 
 // WASD or arrows drive, Space is the handbrake, C cycles views, V inspects the body, M pauses for the map, R restarts.
-@System(phase: .PreUpdate)
+@System(phase: .PreUpdate, runAfter: "BringVehicles")
 func raceInput(frame: Game!, races: @query [RaceRun!]) {
     let window: App! = frame.window
     let world: World! = frame.world
     races.unpack { _, race ->
+        if !world.has<Vehicle>(race.car) then return
+        fin now = standing(world, race)
         // PreUpdate runs while paused. Only the map transition uses wall time.
         fin w = window.width() as Double
         fin h = window.height() as Double
         fin tapped = window.hasTouch() && window.touchIn(0.0,0.0,w,h,true)
         fin map: Double = if w < 640.0 || h < 460.0 then 142.0 else 222.0
-        fin mapTap = window.hasTouch() && race.finishedAt < 0.0 && race.clock >= countdownSeconds + 0.88 &&
+        fin mapTap = window.hasTouch() && now.finishedAt < 0.0 && now.clock >= countdownSeconds + 0.88 &&
             window.touchIn(w-map,0.0,map,map,true)
         if window.keyJustPressed(.M) || (if race.wideMap then tapped else mapTap) then race.wideMap = !race.wideMap
         fin direction: Double = if race.wideMap then 1.0 else -1.0
         race.mapProgress = clampValue(race.mapProgress + direction*window.deltaTime()/0.32,0.0,1.0)
         frame.paused = race.wideMap || race.mapProgress > 0.0
         if frame.paused {
-            race.input = .()
             race.driftLatch = 0.0
+            world.insert(race.car, DriveInput())
             return
         }
-        if window.keyJustPressed(.R) || raceTouch(window, 6, true) || (race.finishedAt >= 0.0 && tapped) {
+        if window.keyJustPressed(.R) || raceTouch(window, 6, true) || (now.finishedAt >= 0.0 && tapped) {
             resetRace(world, race)
             window.gpu.scenePass.historyValid = false
         }
@@ -102,27 +103,29 @@ func raceInput(frame: Game!, races: @query [RaceRun!]) {
             window.gpu.scenePass.historyValid = false
         }
         if window.keyJustPressed(.Space) || raceTouch(window, 4, true) then race.driftLatch = 0.2
-        race.input = DriveInput(
-            keyAxis(window.keyDown(.W) || window.keyDown(.Up) || raceTouch(window, 2), window.keyDown(.S) || window.keyDown(.Down) || raceTouch(window, 3))
-            clampValue(raceSteer(window) + keyAxis(window.keyDown(.D) || window.keyDown(.Right), window.keyDown(.A) || window.keyDown(.Left)), -1.0, 1.0)
-            window.keyDown(.Space) || raceTouch(window, 4) || race.driftLatch > 0.0
-            if window.keyDown(.B) then 1.0 else 0.0
-        )
+        // Beyond the finish line the car rolls out by itself.
+        fin wanted = if now.finishedAt >= 0.0 then DriveInput(footBrake: 1.0) else playerInput(window, race)
+        world.insert<DriveInput>(race.car, wanted.clone())
     }
 }
 
-@System(phase: .FixedUpdate)
-func racePhysics(world: World!, time: Time&, races: @query [RaceRun!]) {
-    races.unpack { _, race ->
-        tickRace(world, race, time.fixedDeltaSecs)
-        race.driftLatch = clampValue(race.driftLatch-time.fixedDeltaSecs,0.0,0.2)
-    }
+/** What the player's hands say, on keys or on the screen. */
+func playerInput(window: App&, race: RaceRun&): DriveInput {
+    fin onward = window.keyDown(.W) || window.keyDown(.Up) || raceTouch(window, 2)
+    fin back = window.keyDown(.S) || window.keyDown(.Down) || raceTouch(window, 3)
+    fin right = window.keyDown(.D) || window.keyDown(.Right)
+    fin left = window.keyDown(.A) || window.keyDown(.Left)
+    return DriveInput(
+        keyAxis(onward, back)
+        clampValue(raceSteer(window) + keyAxis(right, left), -1.0, 1.0)
+        window.keyDown(.Space) || raceTouch(window, 4) || race.driftLatch > 0.0
+        if window.keyDown(.B) then 1.0 else 0.0
+    )
 }
 
 @System(phase: .Audio)
-func raceAudio(frame: Game!, races: @query [RaceRun&]) {
-    races.unpack { _, race ->
-        mixVehicleSound(frame.audio, frame.world, race.car, frame.paused)
-        if !frame.paused then mixRaceSounds(frame.audio,frame.world,race)
-    }
+func raceAudio(frame: Game!, races: @query [RaceRun&], cars: @query [Racer&, Vehicle&]) {
+    for car in cars.entities() then mixVehicleSound(frame.audio, frame.world, car, frame.paused)
+    if frame.paused then return
+    races.unpack { _, race -> mixRaceSounds(frame.audio, frame.world, race) }
 }
