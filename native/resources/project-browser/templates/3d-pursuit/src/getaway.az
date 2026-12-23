@@ -1,0 +1,132 @@
+module pursuit.getaway
+
+import std.math
+import std.traits::Clone
+import engine.core
+import engine.driving
+import engine.ecs
+import engine.math
+import engine.physics.d3
+import engine.pursuit
+import engine.render.destruction
+import engine.scene
+import engine.vehicles
+import engine.vehicles.tires
+
+/** What the HUD says in large letters for a moment. */
+enum News { Nothing Seen Lost Found Hotter Roadblock Through Flat Away Caught }
+
+/** The player's getaway: the car, the points and what happened last. */
+@Component
+pack Getaway derives Clone {
+    fin car: Entity
+    /** The entity with the `Chase`. */
+    fin chase: Entity
+    /** Every second of a chase is worth as many points as its level; they are kept by who gets away. */
+    var points: Double = 0.0
+    var kept: Double = 0.0
+    var best: Double = 0.0
+    var escapes: Int = 0
+    var news: News = .Nothing
+    /** For how long that has been said, in seconds. */
+    var saidFor: Double = 100.0
+    /** How many times something was said, for the sound. */
+    var told: Int = 0
+}
+
+impl Getaway {
+    func !.say(news: News) {
+        self.news = news
+        self.saidFor = 0.0
+        self.told++
+    }
+}
+
+/** Where a car stood when the scene began, for starting again. */
+@Component
+pack StartPlace {
+    fin place: Vec3
+    fin yaw: Double
+}
+
+/** Remembers where every car stands. The Engine does it for those on call. */
+func rememberPlaces(world: World!) {
+    for car in QueryOf<DrivenVehicle&, Transform&>::provide(world).entities() {
+        if world.has<OnCall>(car) then continue
+        fin at = world.get<Transform>(car).clone()
+        world.insert(car, StartPlace(at.translation.clone(), at.rotation.y * degreesToRadians))
+    }
+}
+
+/** Everybody back to where they were, everything whole again, and no points. */
+func startAgain(world: World!, run: Getaway!) {
+    resetDestruction(world)
+    resetChase(world, run.chase)
+    for car in QueryOf<StartPlace&, Vehicle&>::provide(world).entities() {
+        fin start = world.get<StartPlace>(car)
+        putVehicle(world, car, start.place.clone(), start.yaw)
+        mendTires(world, car)
+        if world.has<Recovery>(car) then world.edit<Recovery>(car).rest()
+    }
+    run.points = 0.0
+    run.kept = 0.0
+    run.escapes = 0
+    run.news = .Nothing
+    run.saidFor = 100.0
+}
+
+/** Counts the points, and notes what the chase told about the player. */
+@System(phase: .FixedUpdate, runAfter: "JudgeChases")
+func followChase(
+    world: World!
+    started: Received<ChaseStarted>
+    lost: Received<QuarryLost>
+    found: Received<QuarryFound>
+    levels: Received<ChaseLevelReached>
+    caught: Received<QuarryCaught>
+    away: Received<QuarryAway>
+    runs: @query [Getaway!]
+) {
+    runs.unpack { _, run ->
+        if !world.has<Quarry>(run.car) then return
+        fin now = world.get<Quarry>(run.car).clone()
+        run.saidFor += world.fixedTimestep
+        if now.hunted then run.points += world.fixedTimestep * (max(now.level, 1) as Double)
+        started.forEach { it -> if it.quarry == run.car then run.say(.Seen) }
+        lost.forEach { it -> if it.quarry == run.car then run.say(.Lost) }
+        found.forEach { it -> if it.quarry == run.car then run.say(.Found) }
+        levels.forEach { it -> if it.quarry == run.car && it.level > 1 && now.hunted then run.say(.Hotter) }
+        caught.forEach { it ->
+            if it.quarry == run.car {
+                run.points = 0.0
+                run.say(.Caught)
+            }
+        }
+        away.forEach { it ->
+            if it.quarry == run.car {
+                run.kept += run.points
+                run.points = 0.0
+                run.best = max(run.best, run.kept)
+                run.escapes++
+                run.say(.Away)
+            }
+        }
+        if world.get<Transform3D>(run.car).position.y < -8.0 then putVehicle(world, run.car, .(81.75, 0.1, 40.0), 0.0)
+    }
+}
+
+/** Notes what stands in the player's way, and what it did. */
+@System(phase: .FixedUpdate, runAfter: "followChase")
+func followRoadblocks(
+    world: World!
+    blocks: Received<RoadblockSet>
+    passed: Received<RoadblockPassed>
+    pierced: Received<TirePierced>
+    runs: @query [Getaway!]
+) {
+    runs.unpack { _, run ->
+        blocks.forEach { it -> if it.quarry == run.car then run.say(.Roadblock) }
+        passed.forEach { it -> if it.quarry == run.car then run.say(.Through) }
+        pierced.forEach { it -> if it.vehicle == run.car then run.say(.Flat) }
+    }
+}

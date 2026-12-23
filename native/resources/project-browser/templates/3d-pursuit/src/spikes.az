@@ -1,0 +1,41 @@
+module pursuit.spikes
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.game
+import engine.math
+import engine.pursuit
+import engine.scene
+
+/** Its parts are there to be seen. */
+@Component
+pack Laid {
+    var since: Double = 0.0
+}
+
+/** Gives every spike strip something to look at: a dark band with teeth that rolls out across the road. */
+@System(phase: .Update)
+func showSpikes(frame: Game!, strips: @query [SpikeStrip&] without Laid) {
+    let world: World! = frame.world
+    for strip in strips.entities() {
+        fin width = world.get<SpikeStrip>(strip).width
+        world.insert(strip, Laid())
+        part(world, strip.clone(), .(0.0, 0.015, 0.0), .(width, 0.03, 0.34), .(0.03, 0.03, 0.035, 1.0), 0.0)
+        fin count = (width / 0.42) as Int
+        for i: Int in 0..<count {
+            fin x = ((i as Double) + 0.5) / (count as Double) * width - width * 0.5
+            fin z: Double = if i % 2 == 0 then -0.07 else 0.07
+            part(world, strip.clone(), .(x, 0.05, z), .(0.055, 0.11, 0.055), .(0.86, 0.88, 0.9, 1.0), 45.0)
+        }
+    }
+}
+
+/** A box that belongs to [owner]. */
+func part(world: World!, owner: Entity, at: Vec3, size: Vec3, color: Rgba, turn: Double) {
+    fin piece = world.spawn()
+    world.insert(piece, Transform(take at, .(turn, 0.0, turn), take size))
+    world.insert(piece, Mesh3d())
+    world.insert(piece, StandardMaterial(color: take color, roughness: 0.35))
+    world.setParent(piece, owner)
+}

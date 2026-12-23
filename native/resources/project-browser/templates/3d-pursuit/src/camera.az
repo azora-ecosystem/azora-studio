@@ -1,0 +1,91 @@
+module pursuit.camera
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.game
+import engine.landscape
+import engine.math
+import engine.scene
+import engine.vehicles
+import pursuit.getaway
+
+/** How the player's car is looked at. */
+@Component
+pack FollowView {
+    /** The picture the scene's camera gives: the view flies in from it. */
+    fin opening: EditorCamera
+    /** 0 from behind, 1 from farther behind and above, 2 from the hood. */
+    var mode: Int = 0
+    var age: Double = 0.0
+    var heading: Double = 0.0
+    var slope: Double = 0.0
+    /** How far behind the car there is room. */
+    var clearance: Double = 7.8
+}
+
+impl FollowView {
+    /** Behind a car that was put down facing [yaw], at once. */
+    func !.settle(yaw: Double) {
+        self.heading = yaw
+        self.slope = 0.0
+        self.clearance = 7.8
+        self.age = 10.0
+    }
+}
+
+@System(phase: .PostUpdate)
+func followPlayer(frame: Game!, runs: @query [Getaway&, FollowView!]) {
+    let world: World! = frame.world
+    runs.unpack { _, run, view ->
+        if !world.has<Vehicle>(run.car) then return
+        fin step = frame.time.deltaSecs
+        fin car = world.get<Vehicle>(run.car).clone()
+        view.age += step
+        frame.camera.near = view.opening.near
+        frame.camera.far = view.opening.far
+        if view.mode == 2 {
+            hoodView(frame.camera, world, run.car)
+            return
+        }
+        fin turned = car.yaw - view.heading
+        view.heading += atan2(sin(turned), cos(turned)) * (1.0 - exp(-7.0 * step))
+        view.slope += (car.pitch - view.slope) * (1.0 - exp(-5.0 * step))
+        fin position = presentedPosition(world, run.car)
+        fin forward = vehicleForward(view.heading)
+        fin high = view.mode == 1
+        fin distance: Double = if high then 13.5 else 7.6
+        // Pulled in before a wall can come between it and the car, and let out again slowly.
+        fin hit = sweepSceneCollision(world, position, v3scale(forward, -distance), 0.24, 0.65)
+        fin limit = if hit.hit then clampValue(hit.t * distance - 0.65, 1.25, distance) else distance
+        view.clearance = clampValue(view.clearance + step * 9.0, 1.25, limit)
+        fin lift = 1.8 + (if high then 3.4 else 0.0) + 0.42 * (distance - view.clearance)
+        fin ahead = view.clearance * 0.16
+        fin range = view.clearance + ahead
+        fin pitch = atan2(lift, range) - view.slope * 0.74
+        fin focus = v3add(position, v3add(Vec3(0.0, 0.7, 0.0), v3scale(forward, ahead)))
+        // In from the picture of the scene, along the shortest way around.
+        fin t = clampValue(view.age / 2.0, 0.0, 1.0)
+        fin blend = t * t * (3.0 - 2.0 * t)
+        fin from = view.opening.&
+        fin angle = view.heading - from.yaw * degreesToRadians
+        fin speed = clampValue(absValue(car.speed) / 42.0, 0.0, 1.0)
+        frame.camera.yaw = from.yaw + atan2(sin(angle), cos(angle)) * blend / degreesToRadians
+        frame.camera.pitch = from.pitch + (-pitch / degreesToRadians - from.pitch) * blend
+        frame.camera.fov = from.fov + (50.0 + 7.0 * speed - from.fov) * blend
+        frame.camera.distance = from.distance + (sqrt(range * range + lift * lift) - from.distance) * blend
+        frame.camera.target = v3add(from.target, v3scale(v3sub(focus, from.target), blend))
+    }
+}
+
+/** From the hood: fixed to the car as it is drawn, so that nothing trembles between two steps. */
+func hoodView(camera: EditorCamera!, world: World!, car: Entity) {
+    fin pose = worldMatrix(world, car)
+    fin eye = meshPoint(pose, .(0.0, 1.0, -0.7))
+    camera.yaw = atan2(pose.m02, pose.m22) / degreesToRadians
+    camera.pitch = asin(clampValue(-pose.m12, -1.0, 1.0)) / degreesToRadians - 8.0
+    camera.fov = 62.0
+    camera.near = 0.035
+    camera.distance = 6.0
+    camera.target = eye.add(camera.forward().scale(camera.distance))
+}

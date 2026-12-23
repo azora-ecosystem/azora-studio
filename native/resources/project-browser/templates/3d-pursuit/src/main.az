@@ -1,0 +1,84 @@
+module pursuit
+
+import std.io
+import std.math
+import engine.core
+import engine.ecs
+import engine.game
+import engine.input
+import engine.math
+import engine.pursuit
+import engine.scene
+import engine.vehicles
+import pursuit::{getaway, controls, camera, hud, lamps, spikes, sound}
+
+/**
+ * Get away from the police of a small town.
+ *
+ * The cars, their drivers, the chase and its levels are entities of the scene:
+ * change how fast a patrol drives in its `DriverSkill`, what it may do by adding
+ * or removing `Blocking`, `Boxing` or `Ramming`, and what a `ChaseLevel` sends
+ * after you, in the Inspector. The Engine runs the chase; this starter adds the
+ * player's hands, the camera, the HUD, the lamps, the sirens and the score.
+ *
+ * WASD or the arrows drive, Space is the handbrake, C changes the view and R
+ * starts again.
+ */
+@System(phase: .Startup)
+func prepareTown(frame: Game!) {
+    let world: World! = frame.world
+    fin car = namedEntity(world, "Player car")
+    fin chase = chaseNamed(world, "")
+    if !car.isValid || !world.has<Quarry>(car) || !chase.isValid {
+        println("The town needs a Player car that is a Quarry, and a Chase.")
+        frame.window.quit()
+        return
+    }
+    frame.window.cacheStaticRoadTransforms()
+    hidePreviews(world)
+    rememberPlaces(world)
+    findLamps(world)
+    fin yaw = world.get<Transform>(car).rotation.y * degreesToRadians
+    fin run = world.spawn()
+    world.insert(run, Getaway(car, chase))
+    world.insert(run, TownMap(streetsOf(world)))
+    world.insert(run, FollowView(frame.camera.clone(), heading: yaw))
+}
+
+/** The wheels that stand under the cars in the editor make room for those that turn. */
+func hidePreviews(world: World!) {
+    for each in QueryOf<Name&>::provide(world).entities()
+    then if world.get<Name>(each).value == "Preview wheels" then world.insert(each, Visibility(visible: false))
+}
+
+@System(phase: .PreUpdate, runAfter: "BringVehicles")
+func steer(frame: Game!, runs: @query [Getaway!, FollowView!]) {
+    let window: App! = frame.window
+    let world: World! = frame.world
+    runs.unpack { _, run, view ->
+        if !world.has<Vehicle>(run.car) then return
+        fin over = world.get<Quarry>(run.car).stage == .Caught
+        fin w = window.width() as Double
+        fin h = window.height() as Double
+        fin tapped = window.hasTouch() && window.touchIn(0.0, 0.0, w, h, true)
+        if window.keyJustPressed(.R) || touched(window, .Again, true) || (over && run.saidFor > 1.0 && tapped) {
+            startAgain(world, run)
+            view.settle(world.get<Vehicle>(run.car).yaw)
+            window.gpu.scenePass.historyValid = false
+        }
+        if window.keyJustPressed(.C) || touched(window, .View, true) {
+            view.mode = (view.mode + 1) % 3
+            window.gpu.scenePass.historyValid = false
+        }
+        // Whoever is caught has nothing more to say about it.
+        fin wanted = if over then DriveInput(footBrake: 1.0) else playerInput(window)
+        world.insert<DriveInput>(run.car, wanted.clone())
+    }
+}
+
+@System(phase: .Audio)
+func playSounds(frame: Game!, runs: @query [Getaway&], cars: @query [Vehicle&]) {
+    for car in cars.entities() then mixVehicleSound(frame.audio, frame.world, car, frame.paused)
+    if frame.paused then return
+    runs.unpack { _, run -> mixChaseSounds(frame.audio, frame.world, run) }
+}

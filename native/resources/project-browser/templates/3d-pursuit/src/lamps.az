@@ -1,0 +1,48 @@
+module pursuit.lamps
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.game
+import engine.pursuit
+import engine.scene
+
+/** A lamp on the roof of [car]. */
+@Component
+pack RoofLamp {
+    fin car: Entity
+    /** One of the two is lit while the other is dark. */
+    fin second: Bool
+}
+
+/** Finds the lamps by their names; they are children of the car's body. */
+func findLamps(world: World!) {
+    for each in QueryOf<Name&, StandardMaterial&>::provide(world).entities() {
+        fin name = world.get<Name>(each).value.clone()
+        if name == "Red lamp" || name == "Blue lamp"
+        then world.insert(each, RoofLamp(world.getParent(world.getParent(each)), name == "Blue lamp"))
+    }
+}
+
+/** Whether [car] drives with its lamps and its siren on. */
+func onDuty(world: World!, car: Entity): Bool {
+    if !world.isAlive(car) || !world.has<Chaser>(car) then return false
+    fin me = world.get<Chaser>(car).clone()
+    return !me.waiting && me.role != .None
+}
+
+/** The two lamps of whoever is on duty take turns, in quick double flashes. */
+@System(phase: .Update)
+func flashLamps(frame: Game!, lamps: @query [RoofLamp&, StandardMaterial!]) {
+    let world: World! = frame.world
+    fin time = frame.time.elapsedSecs * 1.9
+    fin beat = time - floor(time)
+    for each in lamps.entities() {
+        fin lamp = world.get<RoofLamp>(each).clone()
+        fin own = if lamp.second then beat - 0.5 else beat
+        fin lit = own >= 0.0 && own < 0.4 && (own < 0.14 || own > 0.24)
+        fin wanted: Double = if lit && onDuty(world, lamp.car) then 11.0 else 0.0
+        if world.get<StandardMaterial>(each).emission != wanted
+        then world.edit<StandardMaterial>(each).emission = wanted
+    }
+}

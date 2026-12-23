@@ -1,0 +1,348 @@
+module pursuit.hud
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.game
+import engine.gpu.draw
+import engine.math
+import engine.pursuit
+import engine.roads
+import engine.scene
+import engine.vehicles
+import engine.vehicles.tires
+import pursuit::{getaway, controls, lamps}
+
+fin ink: Rgba = .(0.93, 0.96, 1.0, 1.0)
+fin muted: Rgba = .(0.58, 0.66, 0.76, 1.0)
+fin blue: Rgba = .(0.36, 0.62, 1.0, 1.0)
+fin amber: Rgba = .(1.0, 0.75, 0.2, 1.0)
+fin red: Rgba = .(1.0, 0.27, 0.25, 1.0)
+fin green: Rgba = .(0.27, 0.93, 0.6, 1.0)
+fin dark: Rgba = .(0.2, 0.24, 0.32, 1.0)
+fin panelTop: Rgba = .(0.07, 0.09, 0.14, 0.94)
+fin panelBottom: Rgba = .(0.03, 0.04, 0.066, 0.95)
+
+func panel(window: App!, x: Double, y: Double, w: Double, h: Double, radius: Double) {
+    window.uiRoundRectGradient(x, y, w, h, radius, panelTop, panelBottom)
+    window.uiRoundRectGradient(x, y, w, h, radius, .(0.34, 0.42, 0.56, 0.8), .(0.16, 0.21, 0.31, 0.8), 1.0)
+}
+
+func centered(window: App!, text: String, x: Double, y: Double, size: Double, tint: Rgba, strong: Bool = false) {
+    fin font = if strong then uiFontSemibold else uiFontRegular
+    fin width = window.uiTextWidthFont(text, size, font)
+    window.uiTextFont(text, x - width * 0.5, y, size, tint.r, tint.g, tint.b, font)
+}
+
+/** A bar that is [part] full, from 0 to 1. */
+func bar(window: App!, x: Double, y: Double, w: Double, h: Double, part: Double, tint: Rgba) {
+    window.uiRoundRect(x, y, w, h, h * 0.5, 0.12, 0.15, 0.21, 0.95)
+    fin full = w * clampValue(part, 0.0, 1.0)
+    if full >= h then window.uiRoundRect(x, y, full, h, h * 0.5, tint.r, tint.g, tint.b, 1.0)
+}
+
+func spot(window: App!, x: Double, y: Double, r: Double, tint: Rgba) {
+    window.uiRoundRect(x - r, y - r, r * 2.0, r * 2.0, r, tint.r, tint.g, tint.b, tint.a)
+}
+
+func ring(window: App!, x: Double, y: Double, r: Double, tint: Rgba) {
+    window.uiRoundRectStroke(x - r, y - r, r * 2.0, r * 2.0, r, 1.6, tint.r, tint.g, tint.b, tint.a)
+}
+
+// ── How the chase stands ────────────────────────────────────────────────
+
+/** The level of the chase as lamps, and what there is to do about it: hide, or keep moving. */
+func drawChase(window: App!, world: World!, run: Getaway&, x: Double, y: Double, w: Double) {
+    fin now = world.get<Quarry>(run.car).clone()
+    fin rules = world.get<Chase>(run.chase).clone()
+    panel(window, x, y, w, 70.0, 14.0)
+    fin word = when now.stage {
+        .Free -> "FREE"
+        .Chased -> if now.held > 0.05 then "KEEP MOVING" else "CHASED"
+        .Hidden -> "OUT OF SIGHT"
+        .Caught -> "CAUGHT"
+        .Away -> "AWAY"
+    }
+    fin tint = when now.stage {
+        .Chased -> red
+        .Caught -> red
+        .Hidden -> amber
+        else -> green
+    }
+    window.uiTextFont(word, x + 16.0, y + 11.0, 17.0, tint.r, tint.g, tint.b, uiFontSemibold)
+    fin levels = QueryOf<ChaseLevel&>::provide(world).entities().size
+    fin blink = now.stage == .Hidden && (now.unseen * 2.5) as Int % 2 == 1
+    for i: Int in 0..<levels {
+        fin lit = i < now.level && now.hunted && !blink
+        fin at = x + w - 20.0 - ((levels - 1 - i) as Double) * 17.0
+        spot(window, at, y + 21.0, 5.5, if lit then red.clone() else dark.clone())
+    }
+    when now.stage {
+        .Hidden -> bar(window, x + 16.0, y + 45.0, w - 32.0, 9.0, now.unseen / rules.escapeTime, amber)
+        .Chased -> bar(window, x + 16.0, y + 45.0, w - 32.0, 9.0, now.held / rules.catchTime, red)
+        .Caught -> bar(window, x + 16.0, y + 45.0, w - 32.0, 9.0, 1.0, red)
+        else -> {
+            fin word = "Nobody is after you"
+            window.uiTextFont(word, x + 16.0, y + 40.0, 14.0, muted.r, muted.g, muted.b, uiFontRegular)
+        }
+    }
+}
+
+func drawPoints(window: App!, run: Getaway&, x: Double, y: Double) {
+    panel(window, x, y, 168.0, 70.0, 14.0)
+    fin points = "${(run.kept + run.points) as Int}"
+    window.uiTextFont(points, x + 15.0, y + 8.0, 27.0, ink.r, ink.g, ink.b, uiFontMonospace)
+    fin second = if run.points > 0.0 then "${run.points as Int} at stake" else "Best ${run.best as Int}"
+    fin tint = if run.points > 0.0 then amber.clone() else muted.clone()
+    window.uiTextFont(second, x + 16.0, y + 43.0, 14.0, tint.r, tint.g, tint.b, uiFontSemibold)
+}
+
+/** What just happened, in large letters for a moment; that it is over stays. */
+func drawNews(window: App!, run: Getaway&, w: Double, h: Double) {
+    fin over = run.news == .Caught
+    if run.news == .Nothing || (run.saidFor > 2.2 && !over) then return
+    fin words = when run.news {
+        .Nothing -> ""
+        .Seen -> "THEY SAW YOU"
+        .Lost -> "THEY LOST YOU"
+        .Found -> "FOUND AGAIN"
+        .Hotter -> "MORE ARE COMING"
+        .Roadblock -> "ROADBLOCK AHEAD"
+        .Through -> "THROUGH!"
+        .Flat -> "FLAT TYRE"
+        .Away -> "YOU GOT AWAY"
+        .Caught -> "CAUGHT"
+    }
+    fin tint = when run.news {
+        .Lost -> green
+        .Through -> green
+        .Away -> green
+        .Roadblock -> amber
+        .Hotter -> amber
+        else -> red
+    }
+    fin fade = if over then 1.0 else clampValue((2.2 - run.saidFor) / 0.3, 0.0, 1.0)
+    fin size = clampValue(h * 0.052, 22.0, 46.0)
+    fin wide = window.uiTextWidthFont(words, size, uiFontSemibold)
+    fin y = h * 0.2 - 22.0 * exp(-9.0 * run.saidFor)
+    fin tall = if over then size * 3.1 else size * 1.65
+    window.uiRoundRect(w * 0.5 - wide * 0.5 - 30.0, y, wide + 60.0, tall, 16.0, 0.03, 0.04, 0.07, 0.84 * fade)
+    if fade < 0.35 then return
+    centered(window, words, w * 0.5, y + size * 0.24, size, tint, true)
+    if !over then return
+    fin again = if window.hasTouch() then "Tap to try again" else "R   Try again"
+    centered(window, again, w * 0.5, y + size * 1.75, 17.0, ink, true)
+}
+
+// ── The map ─────────────────────────────────────────────────────────────
+
+/** The streets of the town as lines, for the map. */
+@Component
+pack TownMap {
+    var streets: Array<Street>
+}
+
+pack Street {
+    var line: Array<Vec3>
+}
+
+func streetsOf(world: World!): Array<Street> {
+    var streets: Array<Street> = []
+    for road in QueryOf<SplineRoad&>::provide(world).entities() {
+        fin style = world.get<SplineRoad>(road).clone()
+        fin path = roadPolyline(roadKnots(world, road), style.closed, style.sampleSpacing)
+        var line: Array<Vec3> = []
+        // Only where it turns, as a straight street is one line.
+        for i: Int in 0..<path.size {
+            fin end = i == 0 || i == path.size - 1
+            if end || turns(line[line.size - 1], path[i], path[i + 1]) then line.add(path[i].clone())
+        }
+        streets.add(Street(take line))
+    }
+    return streets
+}
+
+/** Whether the way from [a] over [b] to [c] is not straight. */
+func turns(a: Vec3&, b: Vec3&, c: Vec3&): Bool {
+    fin come = b - a
+    fin go = c - b
+    return absValue(come.x * go.z - come.z * go.x) > 0.02 * come.length * go.length
+}
+
+/** The streets around the player, turned as the player looks, with everybody who is after them. */
+func drawMap(window: App!, world: World!, run: Getaway&, town: TownMap&, x: Double, y: Double, size: Double) {
+    panel(window, x, y, size, size, 16.0)
+    fin car = world.get<Vehicle>(run.car).clone()
+    fin middle = size * 0.5
+    fin reach = 150.0
+    fin scale = (middle - 10.0) / reach
+    fin eye: MapEye = .(x + middle, y + middle, car.x, car.z, cos(car.yaw), sin(car.yaw), scale, middle - 9.0)
+    for street in town.streets {
+        for i: Int in 1..<street.line.size {
+            fin (fromX, fromY) = eye.at(street.line[i - 1])
+            fin (toX, toY) = eye.at(street.line[i])
+            fin (first, last) = eye.within(fromX, fromY, toX, toY)
+            if first >= last then continue
+            fin dx = toX - fromX
+            fin dy = toY - fromY
+            window.uiLine(fromX + dx * first, fromY + dy * first, fromX + dx * last, fromY + dy * last
+                5.0, 0.42, 0.48, 0.58, 1.0)
+        }
+    }
+    fin now = world.get<Quarry>(run.car).clone()
+    if now.stage == .Hidden {
+        fin (lastX, lastY) = eye.at(now.lastSeen)
+        fin wave = 7.0 + 13.0 * (now.unseen - floor(now.unseen))
+        if eye.shows(lastX, lastY) then ring(window, lastX, lastY, wave, amber)
+    }
+    fin time = now.since * 3.0
+    fin flash = time - floor(time) < 0.5
+    for each in QueryOf<Chaser&, Vehicle&>::provide(world).entities() {
+        if world.get<Chaser>(each).waiting then continue
+        fin (px, py) = eye.at(world.get<Transform>(each).translation)
+        if !eye.shows(px, py) then continue
+        fin tint = if !onDuty(world, each) then muted.clone() else if flash then red.clone() else blue.clone()
+        spot(window, px, py, 4.6, tint)
+    }
+    for each in QueryOf<Roadblock&>::provide(world).entities() {
+        fin (px, py) = eye.at(world.get<Roadblock>(each).place)
+        if eye.shows(px, py) then window.uiRoundRect(px - 6.0, py - 3.0, 12.0, 6.0, 1.5, amber.r, amber.g, amber.b, 1.0)
+    }
+    fin cx = x + middle
+    fin cy = y + middle
+    window.uiTriangle(cx, cy - 9.0, cx - 6.0, cy + 7.0, cx + 6.0, cy + 7.0, 1.0, 1.0, 1.0, 1.0)
+}
+
+/** Where on the screen a place of the town is, on a map with the player in the middle. */
+pack MapEye {
+    fin x: Double
+    fin y: Double
+    fin east: Double
+    fin south: Double
+    fin c: Double
+    fin s: Double
+    fin scale: Double
+    fin half: Double
+}
+
+impl MapEye {
+    func &.at(place: Vec3&): (Double, Double) {
+        fin dx = place.x - self.east
+        fin dz = place.z - self.south
+        return (self.x + (dx * self.c - dz * self.s) * self.scale, self.y + (dx * self.s + dz * self.c) * self.scale)
+    }
+
+    /** Which part of a line is on the map: from where to where, each from 0 to 1. */
+    func &.within(fromX: Double, fromY: Double, toX: Double, toY: Double): (Double, Double) {
+        var first: Double = 0.0
+        var last: Double = 1.0
+        for axis: Int in 0..<2 {
+            fin start = if axis == 0 then fromX - self.x else fromY - self.y
+            fin way = if axis == 0 then toX - fromX else toY - fromY
+            if absValue(way) < 0.0001 {
+                if absValue(start) > self.half then return (1.0, 0.0)
+                continue
+            }
+            fin one = (-self.half - start) / way
+            fin other = (self.half - start) / way
+            first = max(first, min(one, other))
+            last = min(last, max(one, other))
+        }
+        return (first, last)
+    }
+
+    func &.shows(px: Double, py: Double): Bool =
+        absValue(px - self.x) < self.half && absValue(py - self.y) < self.half
+}
+
+// ── The car ─────────────────────────────────────────────────────────────
+
+/** Speed and gear, and which tyres have air. */
+func drawCar(window: App!, world: World!, run: Getaway&, x: Double, y: Double, r: Double) {
+    fin car = world.get<Vehicle>(run.car).clone()
+    panel(window, x - r, y - r, r * 2.0, r * 2.0, r)
+    fin speed = absValue(car.speed) * 3.6
+    fin part = clampValue(speed / 220.0, 0.0, 1.0)
+    for i: Int in 0..44 {
+        fin fraction = (i as Double) / 44.0
+        fin angle = (130.0 + fraction * 280.0) * degreesToRadians
+        fin tint = if fraction > part then dark.clone() else if fraction > 0.75 then amber.clone() else blue.clone()
+        fin inner = r * (if i % 11 == 0 then 0.7 else 0.77)
+        fin c = cos(angle)
+        fin s = sin(angle)
+        fin outer = r * 0.88
+        window.uiLine(x + c * outer, y + s * outer, x + c * inner, y + s * inner, 2.0, tint.r, tint.g, tint.b, 1.0)
+    }
+    centered(window, "${(speed + 0.5) as Int}", x, y - r * 0.4, r * 0.56, ink, true)
+    centered(window, "KM/H", x, y + r * 0.18, r * 0.15, muted, true)
+    fin gear = if car.gear < 0 then "R" else if car.gear == 0 then "N" else "${car.gear}"
+    centered(window, gear, x, y + r * 0.42, r * 0.22, blue, true)
+    if !world.has<TireAir>(run.car) then return
+    // The car from above, with its flat tyres in red.
+    fin tires = world.get<TireAir>(run.car).clone()
+    fin left = x - r - 46.0
+    panel(window, left - 8.0, y - 34.0, 44.0, 68.0, 10.0)
+    for i: Int in 0..<4 {
+        fin air = tires.air[i]
+        fin tint = if air > 0.98 then green.clone() else if air > 0.3 then amber.clone() else red.clone()
+        fin tireX = left + (if i % 2 == 0 then 0.0 else 20.0)
+        fin tireY = y - 25.0 + (if i < 2 then 0.0 else 31.0)
+        window.uiRoundRect(tireX, tireY, 8.0, 19.0, 3.0, tint.r, tint.g, tint.b, 1.0)
+    }
+}
+
+func drawTouch(window: App!) {
+    fin wheel = boxOf(window, .Wheel)
+    fin r = wheel.w * 0.5
+    window.uiRoundRect(wheel.x, wheel.y, wheel.w, wheel.h, r, 0.02, 0.035, 0.06, 0.55)
+    window.uiRoundRectStroke(wheel.x, wheel.y, wheel.w, wheel.h, r, 2.0, 0.6, 0.72, 0.9, 0.7)
+    spot(window, wheel.x + r + touchedWheel(window) * r * 0.64, wheel.y + r, r * 0.34, blue)
+    for hold in [Hold.Gas, Hold.Brake, Hold.Drift, Hold.View, Hold.Again] {
+        fin box = boxOf(window, hold)
+        fin tint = when hold {
+            .Gas -> green
+            .Brake -> red
+            .Drift -> amber
+            else -> ink
+        }
+        fin word = when hold {
+            .Gas -> "GAS"
+            .Brake -> "BRAKE"
+            .Drift -> "DRIFT"
+            .View -> "VIEW"
+            else -> "AGAIN"
+        }
+        fin size = min(box.w * 0.2, box.h * 0.42)
+        fin round = min(box.w, box.h) * 0.3
+        panel(window, box.x, box.y, box.w, box.h, round)
+        if touched(window, hold)
+        then window.uiRoundRect(box.x, box.y, box.w, box.h, round, tint.r, tint.g, tint.b, 0.35)
+        centered(window, word, box.x + box.w * 0.5, box.y + box.h * 0.5 - size * 0.62, size, tint, true)
+    }
+}
+
+@System(phase: .Render)
+func drawHud(window: App!, frame: Game!, runs: @query [Getaway&, TownMap&]) {
+    let world: World! = frame.world
+    fin w = window.width() as Double
+    fin h = window.height() as Double
+    fin small = w < 760.0 || h < 460.0
+    fin margin: Double = if small then 10.0 else 20.0
+    fin map: Double = if small then 130.0 else 206.0
+    runs.unpack { _, run, town ->
+        if !world.has<Vehicle>(run.car) then return
+        fin wide = min(300.0, w - map - 200.0 - margin * 4.0)
+        drawPoints(window, run, margin, margin)
+        if wide > 190.0 then drawChase(window, world, run, (w - wide) * 0.5, margin, wide)
+        else drawChase(window, world, run, margin, margin + 78.0, 200.0)
+        drawMap(window, world, run, town, w - map - margin, margin, map)
+        if window.hasTouch() {
+            drawTouch(window)
+            drawCar(window, world, run, w * 0.5, h - h * 0.13, h * 0.1)
+        } else {
+            fin r = clampValue(h * 0.12, 48.0, 88.0)
+            drawCar(window, world, run, w - r - margin, h - r - margin, r)
+        }
+        drawNews(window, run, w, h)
+    }
+}

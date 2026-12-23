@@ -1,0 +1,38 @@
+@Execution("GPU")
+module project.materials.townAsphalt
+
+import engine.shaders.sceneUniforms
+import engine.material.surface
+
+// @Material {"albedo":[0.119, 0.126, 0.145],"textures":[]}
+
+@Vertex
+func materialVertex(id: @VertexIndex UInt, vertices: @ReadOnlyStorage(0) Float, u: @Uniform(1) U3): MaterialVertex {
+    // Continuous world coordinates keep the same grain across the two
+    // carriageways, junction fans, closed spline seam and bridge ramps.
+    return materialMesh(id, vertices, u)
+}
+
+@Fragment
+func materialFragment(
+    input: MaterialVertex
+    u: @Uniform(1) U3
+    photons: @ReadOnlyStorage(2) Float
+    baked: @ReadOnlyStorage(3) Float
+    detailLight: @Constant(4) Float4
+    spots: @Constant(5) Float4
+    env: @Constant(6) Float4
+    detail: @Texture(30) DepthTexture2D
+    clouds: @Texture(31) Texture2D
+): Float4 {
+    fin context = materialContext(input, u, photons, baked, detailLight, env, detail, clouds)
+    fin road = input.world.xz
+    fin distance = length(input.world - u.eye.xyz)
+    fin fine = 1.0 - smoothstep(5.0, 29.0, distance)
+    fin grit = noiseMask(Float3(road * 55.0, 0.0))
+    fin coarse = noiseMask(Float3(road * 5.2, 0.0))
+    fin patch = noiseMask(Float3(road * 0.28, 0.0))
+    fin tone = 0.87 + coarse * 0.15 + patch * 0.12 + (grit - 0.5) * 0.38 * fine
+    fin base = Float3(0.119, 0.126, 0.145) * tone
+    return materialColor(slab(context, base, 0.88, 0.0, 0.0), input, context, u, spots)
+}

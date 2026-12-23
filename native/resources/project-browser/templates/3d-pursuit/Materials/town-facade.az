@@ -1,0 +1,56 @@
+@Execution("GPU")
+module project.materials.townFacade
+
+import engine.shaders.sceneUniforms
+import engine.material.surface
+
+// @Material {"albedo":[0.55, 0.5, 0.44],"textures":[]}
+
+@Vertex
+func materialVertex(id: @VertexIndex UInt, vertices: @ReadOnlyStorage(0) Float, u: @Uniform(1) U3): MaterialVertex =
+    materialMesh(id, vertices, u)
+
+@Fragment
+func materialFragment(
+    input: MaterialVertex
+    u: @Uniform(1) U3
+    photons: @ReadOnlyStorage(2) Float
+    baked: @ReadOnlyStorage(3) Float
+    detailLight: @Constant(4) Float4
+    spots: @Constant(5) Float4
+    env: @Constant(6) Float4
+    detail: @Texture(30) DepthTexture2D
+    clouds: @Texture(31) Texture2D
+): Float4 {
+    fin context = materialContext(input, u, photons, baked, detailLight, env, detail, clouds)
+    // In metres of the house itself, so that every one has whole windows whatever its size.
+    fin size = Float3(length(u.model[0].xyz), length(u.model[1].xyz), length(u.model[2].xyz))
+    fin at = input.local * size
+    fin n = abs(normalize(input.normal))
+    fin wide = if n.x > n.z then size.z else size.x
+    fin along = (if n.x > n.z then at.z else at.x) + wide * 0.5
+    fin up = at.y + size.y * 0.5
+    fin columns = max(floor(wide / 3.4), 1.0)
+    fin floors = max(floor(size.y / 3.4), 1.0)
+    fin cell = Float2(along / wide * columns, up / size.y * floors)
+    fin number = floor(cell)
+    fin inner = fract(cell)
+    fin street = 1.0 - step(1.0, number.y)
+    // Shop windows at the street, smaller ones above, none in the roof.
+    fin half = mix(Float2(0.27, 0.3), Float2(0.41, 0.36), street)
+    fin off = abs(inner - Float2(0.5, mix(0.52, 0.42, street)))
+    fin pane = step(off.x, half.x) * step(off.y, half.y) * (1.0 - step(0.5, n.y))
+    fin frame = pane * (1.0 - step(off.x, half.x - 0.035) * step(off.y, half.y - 0.04))
+    fin wall = pow(u.color.rgb, Float3(2.2))
+    fin grain = 0.93 + 0.14 * noiseMask(Float3(along * 0.7, up * 0.7, wide))
+    fin ledge = 1.0 - 0.22 * (1.0 - smoothstep(0.0, 0.05, inner.y)) * (1.0 - step(0.5, n.y))
+    fin blind = noiseMask(Float3(number * 7.31, wide * 3.7 + size.y))
+    fin glass = mix(Float3(0.035, 0.055, 0.075), Float3(0.24, 0.22, 0.18), step(0.62, blind) * 0.55)
+    fin roof = Float3(0.13, 0.13, 0.135)
+    var base = mix(wall * grain * ledge, roof, step(0.5, n.y))
+    base = mix(base, glass, pane)
+    base = mix(base, wall * 0.42, frame)
+    fin contact = 0.72 + 0.28 * smoothstep(0.0, 1.6, up)
+    fin rough = mix(0.86, 0.16, pane - frame)
+    return materialColor(slab(context, base * contact, rough, 0.0, 0.0), input, context, u, spots)
+}

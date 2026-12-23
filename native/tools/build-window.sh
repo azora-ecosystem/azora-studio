@@ -102,7 +102,7 @@ if [[ "$MODE" = studio || "$MODE" = launcher ]]; then
     cp "$BUILD/shaders/"*.metallib "$APP/Contents/Resources/shaders/"
     if [ "$MODE" = studio ]; then
         # Starter materials render as soon as the editor opens a project.
-        for starter in 3d-empty 3d-racing; do
+        for starter in 3d-empty 3d-racing 3d-pursuit; do
             AZORA_COMPILER_BIN="$COMPILER" AZORA_SHADER_SCOPE=project \
                 bash "$ENGINE/tools/shader-cook.sh" "$ROOT/resources/project-browser/templates/$starter" "$BUILD/shaders" metallib
         done
