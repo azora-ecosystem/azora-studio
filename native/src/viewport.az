@@ -278,7 +278,7 @@ func pickMesh(app: App!, studio: Studio!, ray: Ray&): Entity {
         fin entity = storageEntityAt<HeightfieldTerrain>(terrains, index)
         if studio.scene.isAlive(entity) && visibleInWorld(studio.scene, entity) && !storageHas<Streamed>(ensureStorage(studio.scene), entity) {
             fin terrain = terrains.values[index].clone()
-            fin asset = app.sceneTerrainIndex(entity,terrain,heightfieldMatrix(studio.scene,entity,terrain))
+            fin asset = app.sceneTerrainIndex(studio.scene,entity,terrain,heightfieldMatrix(studio.scene,entity,terrain))
             fin data = app.gpu.terrains[asset].image.clone()
             if data.samples != 0 {
                 fin local = rayIntoEntity(studio.scene, entity, ray)

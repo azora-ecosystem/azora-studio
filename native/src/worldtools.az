@@ -6,6 +6,7 @@ import engine.ecs
 import engine.math
 import engine.math.mat
 import engine.scene
+import engine.scene.ground
 import engine.scene.terrain
 import engine.render.scene
 import engine.render.atmosphere
@@ -134,7 +135,7 @@ func terrainPlacement(app: App!, studio: Studio!, ray: Ray&, volumesToo: Bool = 
         if studio.scene.isAlive(entity) && visibleInWorld(studio.scene,entity) {
             fin config = terrains.values[i].&
             fin model = heightfieldMatrix(studio.scene,entity,config)
-            fin at = app.sceneTerrainIndex(entity,config,model)
+            fin at = app.sceneTerrainIndex(studio.scene,entity,config,model)
             fin image = app.gpu.terrains[at].image.&
             if image.samples != 0 {
                 fin inv = mat4Inverse(model)
@@ -194,6 +195,17 @@ func junctionSnap(world: World!, p: Vec3&): Vec3 {
     return take snap
 }
 
+/** Where a click that met the land at [land] puts something down: on the road, where one is in front of the land. */
+func standingPoint(world: World!, ray: Ray&, land: RoadPlacementHit&): Vec3 {
+    refreshGround(world, .(paving: true))
+    var nearest = land.distance
+    for layer in groundOf(world).layers {
+        fin hit = castPaving(layer.paving,ray.origin,ray.direction,nearest)
+        if hit.distance >= 0.0 && hit.distance < nearest then nearest = hit.distance
+    }
+    return v3add(ray.origin,v3scale(ray.direction,nearest))
+}
+
 func placeOnTerrain(app: App!, studio: Studio!, ray: Ray&) {
     fin mode = studio.roadPlacement
     fin hit = terrainPlacement(app,studio,ray)
@@ -221,9 +233,7 @@ func placeOnTerrain(app: App!, studio: Studio!, ray: Ray&) {
     }
     studio.roadPlacement = 0
     if mode == 5 {
-        fin surface = roadSurfaceAt(app.gpu.roads.network,hit.position.x,hit.position.z)
-        fin position: Vec3 = .(hit.position.x,if surface.found then surface.height else hit.position.y,hit.position.z)
-        fin entity = newWorldEntity(studio,"Vehicle Start",position)
+        fin entity = newWorldEntity(studio,"Vehicle Start",standingPoint(studio.scene,ray,hit))
         storageInsert<PlayerStart>(ensureStorage(studio.scene),entity,.())
         storageInsert<PlayerController>(ensureStorage(studio.scene),entity,.())
         storageInsert<VehicleSetup>(ensureStorage(studio.scene),entity,.())
