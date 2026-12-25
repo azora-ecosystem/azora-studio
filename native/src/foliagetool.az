@@ -4,11 +4,14 @@ import std.math
 import engine.core
 import engine.ecs
 import engine.foliage
+import engine.landscape.land
+import engine.landscape.plants
 import engine.math
 import engine.math.mat
 import engine.platform
 import engine.gizmos
 import engine.scene.terrain
+import engine.scene.transforms
 import engine.ui.node
 import engine.ui.compose
 import studio.state
@@ -82,12 +85,21 @@ react func (anchor: Anchor!).foliageStep(app: App&, label: String, value: String
     }
 }
 
+/** From the plan of a land, sculpted or a heightfield, to the world. */
+func planOf(world: World!, entity: Entity): Mat4 {
+    let lands = ensureStorage<Land>(world)
+    fin at = storageIndexOf<Land>(lands,entity)
+    if at >= 0 then return landPlan(lands.values[at],worldMatrix(world,entity))
+    fin source = storageGet<HeightfieldTerrain>(ensureStorage(world),entity)
+    return heightfieldMatrix(world,entity,source)
+}
+
 func foliagePointer(app: App!, studio: Studio!, ray: Ray&, begin: Bool, dragging: Bool) {
     if studio.foliageBrush.mode == 0 then return
-    fin hit = terrainPlacement(app,studio,ray,volumesToo: false)
+    fin hit = terrainPlacement(app,studio,ray)
     studio.foliageBrush.hover = hit.found
     if !hit.found {
-        if begin then studio.notify("Paint on a visible heightfield",1)
+        if begin then studio.notify("Paint on a visible landscape",1)
         return
     }
     studio.foliageBrush.point = hit.position.clone()
@@ -104,8 +116,7 @@ func foliagePointer(app: App!, studio: Studio!, ray: Ray&, begin: Bool, dragging
     fin distance = sqrt(dx*dx+dz*dz)
     fin spacing = studio.foliageBrush.radius*0.5
     if !begin && distance < spacing then return
-    fin source = storageGet<HeightfieldTerrain>(ensureStorage(studio.scene),hit.landscape)
-    fin inv = mat4Inverse(heightfieldMatrix(studio.scene,hit.landscape,source))
+    fin inv = mat4Inverse(planOf(studio.scene,hit.landscape))
     var paint = storageGetOrDefault<FoliagePaint>(ensureStorage(studio.scene),hit.landscape,.())
     paint.enabled = true
     fin grass = studio.foliageBrush.mode == 1 || studio.foliageBrush.mode == 3

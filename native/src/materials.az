@@ -4,6 +4,7 @@ import std.string
 import engine.core
 import engine.io
 import engine.ecs
+import engine.landscape.land
 import engine.scene
 import engine.platform
 import engine.material.fusion
@@ -62,7 +63,9 @@ func materialAssign(studio: Studio!, call: Invocation&) {
         return
     }
     fin entity = studio.selected()
-    if !studio.scene.isAlive(entity) || (!storageHas<Mesh3d>(ensureStorage(studio.scene), entity) && !storageHas<HeightfieldTerrain>(ensureStorage(studio.scene), entity)) {
+    fin land = landOf(ensureStorage<PluginObject>(studio.scene), entity) > 0
+    if !studio.scene.isAlive(entity) || !(land || storageHas<Mesh3d>(ensureStorage(studio.scene), entity) ||
+        storageHas<HeightfieldTerrain>(ensureStorage(studio.scene), entity)) {
         studio.notify("Select a mesh or landscape in the Scene Tree", 1)
         return
     }

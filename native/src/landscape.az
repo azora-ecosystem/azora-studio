@@ -1,354 +1,245 @@
+/** Studio's hand on the sculpted landscapes: new ones, the brushes, and what is saved. */
 module studio.landscape
-import std.traits
+
 import std.math
-import std.serializer
-import std.container.list
-import studio.pluginapi
+import engine.core
+import engine.ecs
 import engine.io
+import engine.landscape
+import engine.landscape.drafts
 import engine.landscape.field
-import engine.landscape.surface
-import engine.landscape.volume
+import engine.landscape.files
+import engine.math
+import engine.math.mat
+import engine.scene
+import engine.scene.ground
+import engine.scene.transforms
+import studio.state
 
-// Studio's landscape tools share surface extraction and volume data with the Engine.
+// The brushes work on the scene's own `Land`, which the Engine draws and cuts the roads into. What is sculpted is a
+// draft until the scene is saved.
 
-threadlocal var landscapes: Array<Landscape> = []
-threadlocal var dirty: Bool = false
-threadlocal var nextId: Int = 1
-/** A stroke is locked to a landscape and remembers its sampled plane and last stamp. */
-threadlocal var stroking: Int = 0
-threadlocal var planePoint: Point = .()
-threadlocal var planeNormal: Point = .(0.0, 1.0, 0.0)
-threadlocal var previousStamp: Point = .()
-threadlocal var hasPreviousStamp: Bool = false
+/** Who keeps the land around the brush ready; see [lookAtLand]. */
+inline fin brushEye: String = "brush"
 
-/** The plugin's entry: Studio calls it with each request. 0 when it was handled. */
-func flexLandscape(request: String): Int {
-    fin root = decodeSerialValue(request, serializerOptions()) catch SerialValue.Null
-    return when root {
-        .Object(fields) -> handle(fields)
-        else -> {
-            studioPluginReply("{\"error\": \"Landscape could not read the request\"}")
-            1
-        }
+/** How far a pointer reaches, in metres. */
+inline fin farthestLand: Double = 40000.0
+
+/** A new land of at most so many metres either way is a body with sides and a bottom; a larger one is ground. */
+inline fin largestBody: Double = 160.0
+
+/** The number [name] of the Landscape panel. */
+func landSetting(studio: Studio&, name: String, fallback: Double): Double {
+    for param in studio.pluginParams then if param.plugin == landPlugin && param.id == name then return param.value
+    return fallback
+}
+
+// ── New, and saved ──────────────────────────────────────────────────────
+
+/** A land nobody has yet, neither on disk nor as a draft. */
+func freeLand(studio: Studio!): Int {
+    var id = 1
+    while draftOf(studio.scene, id) >= 0 || fileExists("${studio.root}/${landscapeFile(id)}") then id++
+    return id
+}
+
+/** Adds a flat land as the Create section of the panel says. */
+func createLand(studio: Studio!) {
+    fin cell = clampReal(landSetting(studio, "cell", 1.0), 0.25, 4.0)
+    fin width = clampReal(landSetting(studio, "width", 1024.0), 8.0, 8192.0)
+    fin height = clampReal(landSetting(studio, "height", 192.0), 8.0, 1024.0)
+    fin length = clampReal(landSetting(studio, "length", 1024.0), 8.0, 8192.0)
+    fin id = freeLand(studio)
+    fin name = "Landscape ${id}"
+    fin body = width <= largestBody && length <= largestBody
+    fin flat = startingField(landCells(width, cell), landCells(height, cell), landCells(length, cell), cell,
+        bottom: body)
+    keepDraft(studio.scene, landFrom(id, name, studio.root, flat.clone()).draft())
+    fin entity = studio.scene.spawn()
+    storageInsert<Name>(ensureStorage(studio.scene), entity, .(name))
+    storageInsert<Transform>(ensureStorage(studio.scene), entity, .())
+    storageInsert<PluginObject>(ensureStorage(studio.scene), entity, .(landPlugin, id, "FlexLandscape"))
+    storageInsert<LandscapeCollision>(ensureStorage(studio.scene), entity, .())
+    // Dry grass, until it is given a material.
+    storageInsert<StandardMaterial>(ensureStorage(studio.scene), entity, .(.(0.36, 0.41, 0.24, 1.0), 0.95))
+    studio.record(entity, "", -1, "create landscape")
+    studio.select(entity)
+    studio.message("Created ${name}")
+}
+
+func landCells(size: Double, cell: Double): Int = max(round(size / cell) as Int, 8)
+
+/** Saves what was sculpted in the scenes that are open; false, and nothing is lost, if it could not be. */
+func saveLands(studio: Studio!): Bool {
+    studio.finishLandStroke()
+    var ids: Array<Int> = []
+    addLands(studio.scene, ids)
+    for i: Int in 0..<studio.sceneTabs.size then if studio.sceneTabs[i].path != studio.scenePath {
+        let tab: SceneTab! = studio.sceneTabs[i]
+        addLands(tab.world, ids)
+    }
+    if saveDrafts(studio.scene, studio.root, ids) >= 0 then return true
+    studio.notify("Could not save the landscape", 3)
+    return false
+}
+
+/** Adds the lands of [world] to [ids]. */
+func addLands(world: World!, ids: Array<Int>!) {
+    let sources = ensureStorage<PluginObject>(world)
+    for i: Int in 0..<storageLength<PluginObject>(sources) {
+        fin id = landOf(sources, storageEntityAt<PluginObject>(sources, i))
+        if id > 0 && !ids.contains(id) then ids.add(id)
     }
 }
 
-func handle(fields: List<SerialField>&): Int {
-    return when textAt(fields, "op", "") {
-        "load" -> load()
-        "unload" -> unload()
-        "save" -> saveBuiltInLandscape()
-        "create" -> create(fields)
-        "delete" -> remove(intAt(fields, "object", 0))
-        "tool" -> tool(fields)
-        "pick" -> pick(fields)
-        else -> 1
+/** Once a frame, before the lands are made ready: the view reaches to their far ends. */
+func tendLands(studio: Studio!) {
+    if studio.pluginToolOwner != landPlugin then leaveLand(studio.scene, brushEye)
+    let lands = ensureStorage<Land>(studio.scene)
+    fin eye = studio.camera.position()
+    for i: Int in 0..<storageLength<Land>(lands) {
+        fin whole = lands.values[i].file.field.&
+        fin across = hypotenuse(whole.cellsX as Double,
+            whole.cellsZ as Double) * whole.cell * lands.values[i].frame.scale
+        fin away = v3length(v3sub(worldPosition(studio.scene, storageEntityAt<Land>(lands, i)), eye))
+        studio.camera.far = max(studio.camera.far, away + across * 0.5)
     }
 }
 
-// ── Lifecycle ───────────────────────────────────────────────────────────
+func hypotenuse(a: Double, b: Double): Double = sqrt(a * a + b * b)
 
-func load(): Int {
-    landscapes = loadLandscapes()
-    nextId = nextLandscapeId()
-    var index = 0
-    while index < landscapes.size {
-        meshAll(landscapes[index].field, landscapes[index].id)
-        if landscapes[index].id >= nextId then nextId = landscapes[index].id + 1
-        index++
-    }
-    studioPluginReply("{\"objects\": ${objectsText()}}")
-    return 0
+// ── The pointer on it ───────────────────────────────────────────────────
+
+/** [ray] in the metres of [entity]. */
+func rayOnto(studio: Studio!, entity: Entity, ray: Ray&): Ray {
+    fin into = mat4Inverse(worldMatrix(studio.scene, entity))
+    return .(into.transformPoint(ray.origin), into.transformDirection(ray.direction))
 }
 
-func unload(): Int = if dirty then saveBuiltInLandscape() else 0
-
-func saveBuiltInLandscape(): Int {
-    if !dirty then return 0
-    fin saved = saveLandscapes(landscapes, nextId)
-    if saved < 0 {
-        studioPluginReply("{\"error\": \"Could not save the landscape data\"}")
-        return 1
-    }
-    dirty = false
-    if saved > 0 then studioPluginReply("{\"message\": \"Saved ${saved} landscape${if saved == 1 then "" else "s"}\"}")
-    return 0
+/** Where [local], a ray in its metres, meets the land of [entity] from the open; without roads if [sculpted]. */
+func landUnder(studio: Studio!, entity: Entity, local: Ray&, sculpted: Bool = false): Hit {
+    let lands = ensureStorage<Land>(studio.scene)
+    fin at = storageIndexOf<Land>(lands, entity)
+    if at < 0 then return .()
+    fin hit = lands.values[at].shape(sculpted).cast(local.origin.x, local.origin.y, local.origin.z,
+        local.direction.x, local.direction.y, local.direction.z, farthestLand)
+    return if hit.distance > 0.0 then hit else Hit()
 }
 
-func create(fields: List<SerialField>&): Int {
-    fin cell = clampReal(settingAt(fields, "settings", "cell", 0.4), 0.25, 2.0)
-    fin width = round(clampReal(settingAt(fields, "settings", "width", 96.0), 8.0, 160.0) / cell)
-    fin height = round(clampReal(settingAt(fields, "settings", "height", 40.0), 8.0, 80.0) / cell)
-    fin depth = round(clampReal(settingAt(fields, "settings", "length", 96.0), 8.0, 160.0) / cell)
-    if pointCount(width, height, depth) > maxPoints {
-        studioPluginReply("{\"error\": \"Landscape is too large at this resolution. Increase Cell Size or reduce its dimensions.\"}")
-        return 1
-    }
-    fin id = nextId
-    nextId++
-    var made: Landscape = .()
-    made.id = id
-    made.name = "Landscape ${id}"
-    made.field = startingField(width, height, depth, cell)
-    meshAll(made.field, id)
-    landscapes.add(take made)
-    dirty = true
-    studioPluginReply("{\"objects\": ${objectsText()}, \"selected\": ${id}, \"message\": \"Created Landscape ${id}\"}")
-    return 0
+/** How far along [ray] the land of [entity] is; below 0 if it is not met. */
+func landDistance(studio: Studio!, entity: Entity, ray: Ray&): Double {
+    fin hit = landUnder(studio, entity, rayOnto(studio, entity, ray))
+    return if hit.found then hit.distance else -1.0
 }
 
-func remove(id: Int): Int {
-    var index = 0
-    while index < landscapes.size {
-        if landscapes[index].id == id {
-            unmeshAll(landscapes[index].field, id)
-            landscapes.removeAt(index)
-            dirty = true
-            if stroking == id then stroking = 0
-            studioPluginReply("{\"objects\": ${objectsText()}, \"message\": \"Deleted Landscape ${id}\"}")
-            return 0
-        }
-        index++
+// ── Sculpting ───────────────────────────────────────────────────────────
+
+/** Shows the brush where [ray] meets the land of [entity], and works with it in the phases "begin" and "drag". */
+func landPointer(studio: Studio!, entity: Entity, phase: String, ray: Ray&, seconds: Double) {
+    studio.pluginHit = .()
+    if phase == "end" || phase == "begin" then studio.finishLandStroke()
+    fin local = rayOnto(studio, entity, ray)
+    fin hit = landUnder(studio, entity, local)
+    fin model = worldMatrix(studio.scene, entity)
+    if hit.found {
+        fin at = v3add(ray.origin, v3scale(ray.direction, hit.distance))
+        fin up = model.transformDirection(.(hit.normal.x, hit.normal.y, hit.normal.z))
+        fin scale = v3length(.(model.m00, model.m10, model.m20))
+        studio.pluginHit = .(true, at.x, at.y, at.z, up.x, up.y, up.z, landRadius(studio, entity) * scale,
+            distance: hit.distance)
+        lookAtLand(studio.scene, brushEye, at)
     }
-    return 1
+    if phase == "begin" then beginStroke(studio, entity, local)
+    if (phase == "begin" || phase == "drag") && studio.landBrush.land == entity
+        then stroke(studio, local, clampReal(seconds, if phase == "begin" then 0.045 else 0.0, 0.05))
 }
 
-func objectsText(): String {
-    var text = ""
-    var index = 0
-    while index < landscapes.size {
-        fin entry = "{\"id\": ${landscapes[index].id}, \"name\": ${quoted(landscapes[index].name)}, \"kind\": \"FlexLandscape\"}"
-        text = if text == "" then entry else "${text}, ${entry}"
-        index++
-    }
-    return "[${text}]"
+/** The brush's radius in the metres of the land: never less than one of its cells. */
+func landRadius(studio: Studio!, entity: Entity): Double {
+    let lands = ensureStorage<Land>(studio.scene)
+    fin at = storageIndexOf<Land>(lands, entity)
+    fin cell = if at < 0 then 0.25 else lands.values[at].file.field.cell
+    return max(clampReal(landSetting(studio, "radius", 3.0), 0.25, 128.0), cell)
 }
 
-// ── Tools ───────────────────────────────────────────────────────────────
-
-/** The landscape under the ray, restricted to the host's scene selection when provided. */
-pack Aim derives Clone {
-    var index: Int = -1
-    var hit: Hit = .()
+/** A stroke stays on its land, and flattens to the plane it began on. */
+func beginStroke(studio: Studio!, entity: Entity, local: Ray&) {
+    fin under = landUnder(studio, entity, local, sculpted: true)
+    if !under.found then return
+    fin level = studio.pluginTool == "flatten" && landSetting(studio, "flattenSlope", 0.0) < 0.5
+    let brush: LandBrush! = studio.landBrush
+    brush.land = entity
+    brush.plane = under.point.clone()
+    brush.normal = if level then Point(0.0, 1.0, 0.0) else under.normal.clone()
 }
 
-func landscapeAt(id: Int): Int {
-    for i: Int in 0..<landscapes.size {
-        if landscapes[i].id == id then return i
-    }
-    return -1
+/** Whether [local] is the ray of the last stamp. */
+func pointerRests(brush: LandBrush&, local: Ray&): Bool =
+    v3length(v3sub(brush.from, local.origin)) < 0.0001 && v3length(v3sub(brush.toward, local.direction)) < 0.000001
+
+/**
+ * The land where the last stamp was. A pointer that rests works on one place: along its ray the brush would climb what
+ * it raises, up to the eye.
+ */
+func underLast(studio: Studio!): Hit {
+    let lands = ensureStorage<Land>(studio.scene)
+    fin row = storageIndexOf<Land>(lands, studio.landBrush.land)
+    if row < 0 then return .()
+    fin last = studio.landBrush.last.clone()
+    fin above = landRadius(studio, studio.landBrush.land) * 0.5
+    fin hit = lands.values[row].shape(true).cast(last.x, last.y + above, last.z, 0.0, -1.0, 0.0, above * 2.0)
+    return if hit.found && hit.distance > 0.0 then hit else .(true, last)
 }
 
-func aim(origin: Point&, direction: Point&, object: Int): Aim {
-    var best: Aim = .()
-    if object < 0 then return best
-    if object > 0 {
-        fin index = landscapeAt(object)
-        if index >= 0 {
-            fin hit = landscapes[index].field.raycast(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, 1000.0)
-            if hit.found then return Aim(index, hit)
-        }
-        return best
+/** Where the brush is on [local]: on the land as it is without roads; a cave's at its depth below the plane. */
+func strokePoint(studio: Studio!, local: Ray&): Hit {
+    if studio.pluginTool != "cave" then return if studio.landBrush.placed && pointerRests(studio.landBrush, local)
+        then underLast(studio) else landUnder(studio, studio.landBrush.land, local, sculpted: true)
+    fin plane = studio.landBrush.plane.&
+    fin n = studio.landBrush.normal.&
+    fin o = local.origin.&
+    fin d = local.direction.&
+    fin slope = d.x * n.x + d.y * n.y + d.z * n.z
+    var at = plane.clone()
+    if magnitude(slope) > 0.001 {
+        fin t = ((plane.x - o.x) * n.x + (plane.y - o.y) * n.y + (plane.z - o.z) * n.z) / slope
+        if t >= 0.0 && t < farthestLand then at = .(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t)
     }
-    var index = 0
-    while index < landscapes.size {
-        fin hit = landscapes[index].field.raycast(origin.x, origin.y, origin.z, direction.x, direction.y, direction.z, 1000.0)
-        if hit.found && (best.index < 0 || hit.distance < best.hit.distance) {
-            best.index = index
-            best.hit = hit
-        }
-        index++
-    }
-    return best
+    fin deep = clampReal(landSetting(studio, "caveDepth", 1.5), 0.0, 64.0)
+    return .(true, .(at.x - n.x * deep, at.y - n.y * deep, at.z - n.z * deep))
 }
 
-func pick(fields: List<SerialField>&): Int {
-    fin object = intAt(fields, "object", -1)
-    fin aimed = aim(pointAt(fields, "origin"), pointAt(fields, "direction"), object)
-    studioPluginReply("{\"hit\": ${hitText(aimed, 0.0)}}")
-    return 0
-}
-
-func hitText(aimed: Aim&, radius: Double): String {
-    if aimed.index < 0 then return "null"
-    fin p = aimed.hit.point
-    fin n = aimed.hit.normal
-    return "{\"x\": ${p.x}, \"y\": ${p.y}, \"z\": ${p.z}, " +
-        "\"nx\": ${n.x}, \"ny\": ${n.y}, \"nz\": ${n.z}, \"radius\": ${radius}, \"distance\": ${aimed.hit.distance}}"
-}
-
-/** Intersects the stroke's initial plane so a cave brush can cross its opening. */
-func caveCentre(origin: Point&, direction: Point&, depth: Double, fallback: Point&): Point {
-    fin dot = direction.x * planeNormal.x + direction.y * planeNormal.y + direction.z * planeNormal.z
-    var target = fallback.clone()
-    if magnitude(dot) > 0.001 {
-        fin t = ((planePoint.x - origin.x) * planeNormal.x + (planePoint.y - origin.y) * planeNormal.y +
-            (planePoint.z - origin.z) * planeNormal.z) / dot
-        if t >= 0.0 && t < 1000.0 then target = .(origin.x + t * direction.x, origin.y + t * direction.y, origin.z + t * direction.z)
-    }
-    return .(target.x - planeNormal.x * depth, target.y - planeNormal.y * depth, target.z - planeNormal.z * depth)
-}
-
-func tool(fields: List<SerialField>&): Int {
-    fin name = textAt(fields, "tool", "")
-    fin phase = textAt(fields, "phase", "")
-    fin object = intAt(fields, "object", 0)
-    fin origin = pointAt(fields, if object > 0 then "localOrigin" else "origin")
-    fin direction = pointAt(fields, if object > 0 then "localDirection" else "direction")
-    fin aimed = aim(origin, direction, if phase == "drag" && object >= 0 && stroking > 0 then stroking else object)
-    fin radius = clampReal(settingAt(fields, "settings", "radius", 3.0), 0.25, 24.0)
-    fin cave = name == "cave"
-    if phase == "end" {
-        stroking = 0
-        hasPreviousStamp = false
-    }
-    if phase == "begin" {
-        stroking = if aimed.index < 0 then 0 else landscapes[aimed.index].id
-        hasPreviousStamp = false
-        if aimed.index >= 0 {
-            planePoint = aimed.hit.point
-            fin slope = settingAt(fields, "settings", "flattenSlope", 0.0) >= 0.5
-            planeNormal = if name == "flatten" && !slope then Point(0.0, 1.0, 0.0) else aimed.hit.normal
-        }
-    }
-    fin active = (phase == "begin" || phase == "drag") && stroking > 0 && object >= 0
-    if active {
-        fin index = landscapeAt(stroking)
-        if index >= 0 && (cave || aimed.index == index) {
-            fin strokeRadius = higher(radius, landscapes[index].field.cell)
-            fin depth = clampReal(settingAt(fields, "settings", "caveDepth", 1.5), 0.0, 32.0)
-            fin centre = if cave then caveCentre(origin, direction, depth, planePoint) else aimed.hit.point
-            fin strength = clampReal(settingAt(fields, "settings", "strength", 0.5), 0.0, 1.0)
-            fin seconds = clampReal(realAt(fields, "seconds", 0.016), 0.0, 0.05)
-            fin elapsed = if phase == "begin" then higher(seconds, 0.045) else seconds
-            fin falloff = clampReal(settingAt(fields, "settings", "falloff", 0.65), 0.0, 1.0)
-            fin edgeBlend = clampReal(settingAt(fields, "settings", "edgeBlend", 0.75), 0.0, 4.0)
-            fin dx = centre.x - previousStamp.x
-            fin dy = centre.y - previousStamp.y
-            fin dz = centre.z - previousStamp.z
-            fin distance = length(dx, dy, dz)
-            fin spacing = higher(landscapes[index].field.cell * 0.75, strokeRadius * 0.22)
-            fin steps = if hasPreviousStamp && distance < strokeRadius * 6.0 then clampInt(ceil(distance / spacing), 1, 16) else 1
-            var reach: Reach = .()
-            for step: Int in 1..steps {
-                fin t = (step as Double) / (steps as Double)
-                fin stamp = if steps == 1 then centre else Point(previousStamp.x + dx * t, previousStamp.y + dy * t, previousStamp.z + dz * t)
-                fin amount = strength * 9.0 * (if steps > 1 then higher(0.013, elapsed / (steps as Double)) else elapsed)
-                fin box = landscapes[index].field.brush(name, stamp, strokeRadius, amount, falloff, edgeBlend, planePoint, planeNormal)
-                reach.include(box)
-            }
-            previousStamp = centre
-            hasPreviousStamp = true
-            if reach.changed {
-                meshReach(landscapes[index].field, stroking, reach)
-                dirty = true
-            }
-        } else {
-            hasPreviousStamp = false
-        }
-    }
-    fin previewRadius = if aimed.index < 0 then radius else higher(radius, landscapes[aimed.index].field.cell)
-    studioPluginReply("{\"hit\": ${hitText(aimed, previewRadius)}, \"local\": ${if object > 0 then "true" else "false"}}")
-    return 0
-}
-
-inline fin indexFile: String = "Landscapes/landscapes.azon"
-
-/** Writes every landscape and the index naming them. Answers how many it wrote. */
-func saveLandscapes(landscapes: Array<Landscape>&, nextId: Int): Int {
-    var ids = ""
-    var saved = 0
-    var index = 0
-    while index < landscapes.size {
-        if studioPluginWriteFile(landscapeFile(landscapes[index].id), landscapeText(landscapes[index])) == 1 then saved = saved + 1
-        ids = if ids == "" then "${landscapes[index].id}" else "${ids}, ${landscapes[index].id}"
-        index++
-    }
-    if saved != landscapes.size || studioPluginWriteFile(indexFile, "{\"format\": \"flex-landscape-index\", \"nextId\": ${nextId}, \"landscapes\": [${ids}]}\n") != 1 then return -1
-    return saved
-}
-
-func nextLandscapeId(): Int {
-    fin root = decodeSerialValue(studioPluginReadFile(indexFile), serializerOptions()) catch SerialValue.Null
-    return when root {
-        .Object(fields) -> clampInt(intAt(fields, "nextId", 1), 1, 2147483646)
-        else -> 1
-    }
-}
-
-/** Every landscape the project's index names. */
-func loadLandscapes(): Array<Landscape> {
-    var landscapes: Array<Landscape> = []
-    fin root = decodeSerialValue(studioPluginReadFile(indexFile), serializerOptions()) catch SerialValue.Null
-    when root {
-        .Object(fields) -> {
-            fin ids = intsAt(fields, "landscapes")
-            var index = 0
-            while index < ids.size {
-                fin landscape = readLandscape(studioPluginReadFile(landscapeFile(ids[index])))
-                if landscape.id != 0 then landscapes.add(take landscape)
-                index++
-            }
-        }
-        else -> { }
-    }
-    return landscapes
-}
-
-
-
-func submitLandscapeChunk(field: Field&, a: Int, b: Int, c: Int, object: Int, key: Int) {
-    fin mesh = meshChunk(field,a,b,c)
-    if mesh.levels.size == 0 {
-        studioPluginObjectMesh(object,key,0)
+/** One frame of a stroke: stamps from where the brush was to where it is, as much as [seconds] are worth. */
+func stroke(studio: Studio!, local: Ray&, seconds: Double) {
+    fin tool = studio.pluginTool
+    fin entity = studio.landBrush.land
+    fin here = strokePoint(studio, local)
+    if !here.found {
+        studio.landBrush.placed = false
         return
     }
-    for i: Int in 0..<mesh.levels.size {
-        fin level = mesh.levels[i].&
-        fin bytes = studioPluginObjectMeshLod(
-            object, key, i, level.count
-            mesh.center.x, mesh.center.y, mesh.center.z
-            mesh.radius, level.deviation
-        )
-        if bytes != 0 then azCopy(bytes,level.vertices,(level.count as Long)*24)
+    fin radius = landRadius(studio, entity)
+    fin falloff = clampReal(landSetting(studio, "falloff", 0.65), 0.0, 1.0)
+    fin blend = clampReal(landSetting(studio, "edgeBlend", 0.75), 0.0, 4.0)
+    // A wide brush moves more land: a hill takes about as long at any size.
+    fin pace = if tool == "raise" || tool == "dig" then 9.0 * max(sqrt(radius / 9.0), 1.0) else 9.0
+    fin amount = clampReal(landSetting(studio, "strength", 0.5), 0.0, 1.0) * pace * seconds
+    refreshGround(studio.scene)
+    let lands = ensureStorage<Land>(studio.scene)
+    fin row = storageIndexOf<Land>(lands, entity)
+    if row < 0 then return
+    let brush: LandBrush! = studio.landBrush
+    fin from = if brush.placed then brush.last.clone() else here.point.clone()
+    fin way = Point(here.point.x - from.x, here.point.y - from.y, here.point.z - from.z)
+    fin steps = clampInt(ceil(length(way.x, way.y, way.z) / (radius * 0.3)) as Int, 1, 6)
+    for step: Int in 1..steps {
+        fin t = (step as Double) / (steps as Double)
+        fin at: Point = .(from.x + way.x * t, from.y + way.y * t, from.z + way.z * t)
+        brush.changed.include(lands.values[row].stamp(brush.memory, groundOf(studio.scene), tool, at, radius,
+            amount / (steps as Double), falloff, blend, brush.plane, brush.normal))
     }
-}
-
-/** Builds every chunk of landscape [landscape]. */
-func meshAll(field: Field&, landscape: Int) {
-    var c = 0
-    while c < chunkCount(field.cellsZ) {
-        var b = 0
-        while b < chunkCount(field.cellsY) {
-            var a = 0
-            while a < chunkCount(field.cellsX) {
-                submitLandscapeChunk(field, a, b, c, landscape, chunkIndex(field, a, b, c))
-                a++
-            }
-            b++
-        }
-        c++
-    }
-}
-
-/** Rebuilds the chunks whose cells or vertices the grid points in [box] reach. */
-func meshReach(field: Field&, landscape: Int, box: Reach&) {
-    if !box.changed then return
-    fin lowA = clampInt((box.lowI - 2) / chunkCells, 0, chunkCount(field.cellsX) - 1)
-    fin lowB = clampInt((box.lowJ - 2) / chunkCells, 0, chunkCount(field.cellsY) - 1)
-    fin lowC = clampInt((box.lowK - 2) / chunkCells, 0, chunkCount(field.cellsZ) - 1)
-    fin highA = clampInt((box.highI + 2) / chunkCells, 0, chunkCount(field.cellsX) - 1)
-    fin highB = clampInt((box.highJ + 2) / chunkCells, 0, chunkCount(field.cellsY) - 1)
-    fin highC = clampInt((box.highK + 2) / chunkCells, 0, chunkCount(field.cellsZ) - 1)
-    for c in lowC..highC {
-        for b in lowB..highB {
-            for a in lowA..highA
-            then submitLandscapeChunk(field, a, b, c, landscape, chunkIndex(field, a, b, c))
-        }
-    }
-}
-
-/** Takes landscape [landscape]'s meshes out of Studio. */
-func unmeshAll(field: Field&, landscape: Int) {
-    for chunk: Int in 0..<chunkTotal(field) then studioPluginObjectMesh(landscape, chunk, 0)
+    brush.last = here.point.clone()
+    brush.from = local.origin
+    brush.toward = local.direction
+    brush.placed = true
 }

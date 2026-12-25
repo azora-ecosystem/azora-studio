@@ -799,7 +799,7 @@ react func main() {
     app.setClearColor(studioTheme.ground.r, studioTheme.ground.g, studioTheme.ground.b)
     studio.meshes = app.primitiveMeshes()
     app.setFusionRoot(root)
-    studio.installLandscapeEditor(app,landscapeTools)
+    studio.installLandscapeEditor(landscapeTools)
     app.prepareFusionMaterials(studio.scene)
     // The icons every part draws, from the atlas tools/build-icons.sh renders.
     if resourcesRoot != "" {

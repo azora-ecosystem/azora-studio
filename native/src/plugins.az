@@ -211,19 +211,18 @@ impl Studio {
 // ── Discovery ───────────────────────────────────────────────────────────
 
 func replacesLegacyEditor(id: String): Bool =
-    id == "azora.flex-landscape" || id == "azora.vehicle-system" || id == "azora.aether-sphere"
+    id == landPlugin || id == "azora.vehicle-system" || id == "azora.aether-sphere"
 
 func pluginReady(plugin: Plugin&): Bool = plugin.builtIn || plugin.entryAddress != 0
 
 impl Studio {
-    func !.installLandscapeEditor(app: App&, manifest: String) {
+    func !.installLandscapeEditor(manifest: String) {
         var tools = readManifest(manifest, "")
         if tools.id == "" then return
         tools.builtIn = true
         tools.state = 2
         self.plugins.add(take tools)
-        self.addContributions("azora.flex-landscape",manifest)
-        self.callPlugin(app,self.pluginById("azora.flex-landscape"),"{\"op\": \"load\"}")
+        self.addContributions(landPlugin,manifest)
     }
 }
 
@@ -503,15 +502,10 @@ impl Studio {
      * answer: the meshes it submitted, its objects and where its tool's ray hit.
      */
     func !.callPlugin(app: App&, index: Int, request: String): Int {
-        if index < 0 || !pluginReady(self.plugins[index]) then return -1
+        if index < 0 || self.plugins[index].entryAddress == 0 then return -1
         pluginReply = ""
-        var status = 0
-        if self.plugins[index].builtIn {
-            status = flexLandscape(request)
-        } else {
-            fin entry = self.plugins[index].entryAddress as* foreign (String) -> Int
-            status = entry(request)
-        }
+        fin entry = self.plugins[index].entryAddress as* foreign (String) -> Int
+        fin status = entry(request)
         fin id = self.plugins[index].id
         for mesh in pluginMeshSubmissions then self.takeMesh(app, id, mesh)
         pluginMeshSubmissions.clear()
@@ -619,9 +613,6 @@ impl Studio {
                     storageInsert<Name>(ensureStorage(self.scene), entity, .(memberText(fields, "name", "Object ${id}")))
                     storageInsert<Transform>(ensureStorage(self.scene), entity, .())
                     storageInsert<PluginObject>(ensureStorage(self.scene), entity, .(plugin, id, memberText(fields, "kind", "")))
-                    if plugin == "azora.flex-landscape" {
-                        storageInsert<LandscapeCollision>(ensureStorage(self.scene),entity,.())
-                    }
                     fin kind = memberText(fields, "kind", "")
                     for contribution in self.pluginComponents {
                         if contribution.plugin == plugin && contribution.objectKind == kind {
@@ -938,6 +929,10 @@ func pluginStep(studio: Studio!, call: Invocation&) {
 func pluginCreate(studio: Studio!, call: Invocation&) {
     if call.arg < 0 || call.arg >= studio.pluginKinds.size then return
     fin kind = studio.pluginKinds[call.arg].clone()
+    if kind.plugin == landPlugin {
+        createLand(studio)
+        return
+    }
     studio.requestPlugin(kind.plugin, "{\"op\": \"create\", \"kind\": ${azonText(kind.kind)}, \"settings\": ${studio.pluginSettings(kind.plugin)}}")
 }
 

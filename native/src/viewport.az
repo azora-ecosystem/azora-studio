@@ -13,6 +13,7 @@ import engine.gpu
 import engine.gpu.draw
 import engine.scene
 import engine.scene.terrain
+import engine.landscape.land
 import engine.lighting.photon
 import studio.fields
 import studio.forge
@@ -37,6 +38,7 @@ import studio.panels
 import studio.plugins
 import studio.worldtools
 import studio.foliagetool
+import studio.landscape
 import engine.roads
 import engine.scene.spline
 import studio.play
@@ -263,8 +265,8 @@ func pickMesh(app: App!, studio: Studio!, ray: Ray&): Entity {
         fin entity = storageEntityAt<PluginObject>(ensureStorage(studio.scene), index)
         fin object = storageValueAt<PluginObject>(ensureStorage(studio.scene), index).clone()
         if studio.scene.isAlive(entity) && visibleInWorld(studio.scene, entity) {
-            fin local = rayIntoEntity(studio.scene, entity, ray)
-            fin distance = studio.pluginPick(app, object.plugin, object.id, local)
+            fin distance = if object.plugin == landPlugin then landDistance(studio, entity, ray)
+                else studio.pluginPick(app, object.plugin, object.id, rayIntoEntity(studio.scene, entity, ray))
             if distance >= 0.0 && distance < bestDistance {
                 bestDistance = distance
                 best = entity
@@ -397,6 +399,10 @@ func brushPointer(app: App&, studio: Studio!, phase: String, ray: Ray&, seconds:
         }
     } else if !visibleInWorld(studio.scene, entity) {
         target.id = -1
+    }
+    if target.plugin == landPlugin {
+        if target.id > 0 then landPointer(studio, entity, phase, ray, seconds)
+        return
     }
     if target.id > 0 {
         fin local = rayIntoEntity(studio.scene, entity, ray)
@@ -921,7 +927,10 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     }
     if studio.viewMode == 2 then send1(app.gpu.enc, sel("setTriangleFillMode:"), 1)
     // The built-in scene with the editor systems' shadow casters and opaque draws, as in the game.
-    if !portrait then app.prepareSceneDraw(studio.scene)
+    if !portrait {
+        tendLands(studio)
+        app.prepareSceneDraw(studio.scene)
+    }
     var cascade = app.beginSunCascade()
     if cascade.open {
         app.drawSceneCasters(studio.scene, studio.meshes)
@@ -930,7 +939,7 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     }
     if portrait then app.drawSkinnedMeshes(studio.scene,app.gpu.fusion.root,studio.portraitPreview)
     else {
-        app.drawSceneOpaque(studio.scene, studio.meshes, false)
+        app.drawSceneOpaque(studio.scene, studio.meshes)
         frame.view.encoder = app.gpu.enc
         dispatchEditor(studio.systems, .RenderOpaque, frame)
     }

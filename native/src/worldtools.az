@@ -14,6 +14,7 @@ import engine.atmosphere
 import engine.atmosphere.view
 import engine.weather
 import engine.landscape.forest
+import engine.landscape.land
 import engine.roads
 import engine.vehicles
 import engine.gpu
@@ -21,6 +22,7 @@ import engine.gpu.draw
 import engine.platform
 import engine.gizmos
 import engine.lighting.photon
+import studio.landscape
 import studio.state
 import studio.plugins
 
@@ -31,9 +33,9 @@ func newWorldEntity(studio: Studio!, name: String, position: Vec3&): Entity {
     return entity
 }
 
-@Command(title: "Sculpted Landscape…", menu: "World", group: 0, order: 0)
+@Command(title: "Landscape…", menu: "World", group: 0, order: 0)
 func showLandscapeEditor(studio: Studio!, call: Invocation&) {
-    pluginShow(studio,.(0,0,0.0,"azora.flex-landscape"))
+    pluginShow(studio,.(0,0,0.0,landPlugin))
 }
 
 @Command(title: "Landscape from Heightmap…", menu: "World", group: 0, order: 1)
@@ -126,7 +128,7 @@ pack RoadPlacementHit {
     var landscape: Entity = ::invalid
 }
 
-func terrainPlacement(app: App!, studio: Studio!, ray: Ray&, volumesToo: Bool = true): RoadPlacementHit {
+func terrainPlacement(app: App!, studio: Studio!, ray: Ray&): RoadPlacementHit {
     var best: RoadPlacementHit = .()
     let terrains = ensureStorage<HeightfieldTerrain>(studio.scene)
     var i = 0
@@ -149,17 +151,16 @@ func terrainPlacement(app: App!, studio: Studio!, ray: Ray&, volumesToo: Bool = 
         }
         i++
     }
-    if !volumesToo then return take best
     let volumes = ensureStorage<PluginObject>(studio.scene)
     i = 0
     while i < storageLength<PluginObject>(volumes) {
         fin entity = storageEntityAt<PluginObject>(volumes,i)
         fin resource = volumes.values[i].&
-        if resource.plugin == "azora.flex-landscape" && studio.scene.isAlive(entity) && visibleInWorld(studio.scene,entity) {
-            fin inv = mat4Inverse(worldMatrix(studio.scene,entity))
-            fin local: Ray = .(inv.transformPoint(ray.origin),inv.transformDirection(ray.direction))
-            fin t = studio.pluginPick(app,resource.plugin,resource.id,local)
-            if t >= 0.0 && t < best.distance then best = RoadPlacementHit(t,true,v3add(ray.origin,v3scale(ray.direction,t)))
+        if resource.plugin == landPlugin && studio.scene.isAlive(entity) && visibleInWorld(studio.scene,entity) {
+            fin t = landDistance(studio,entity,ray)
+            if t >= 0.0 && t < best.distance {
+                best = RoadPlacementHit(t,true,v3add(ray.origin,v3scale(ray.direction,t)),entity)
+            }
         }
         i++
     }

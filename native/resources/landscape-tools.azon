@@ -2,7 +2,7 @@
     "format": "azora-studio-plugin",
     "id": "azora.flex-landscape",
     "name": "Landscape",
-    "version": "0.2.5",
+    "version": "0.3.0",
     "description": "Sculpt volumetric terrain, overhangs, arches and caves",
     "studioAbi": 2,
     "source": "src",
@@ -16,9 +16,9 @@
     "objects": [
         {
             "kind": "FlexLandscape",
-            "label": "Sculpted Landscape",
+            "label": "Landscape",
             "icon": "mountain",
-            "component": "Mesh Landscape"
+            "component": "Landscape"
         }
     ],
     "tools": [
@@ -58,45 +58,45 @@
             "id": "width",
             "label": "Width (m)",
             "min": 8,
-            "max": 160,
-            "step": 4,
-            "value": 96,
+            "max": 8192,
+            "step": 64,
+            "value": 1024,
             "section": "Create"
         },
         {
             "id": "length",
             "label": "Length (m)",
             "min": 8,
-            "max": 160,
-            "step": 4,
-            "value": 96,
+            "max": 8192,
+            "step": 64,
+            "value": 1024,
             "section": "Create"
         },
         {
             "id": "height",
             "label": "Height (m)",
             "min": 8,
-            "max": 80,
-            "step": 4,
-            "value": 40,
+            "max": 1024,
+            "step": 16,
+            "value": 192,
             "section": "Create"
         },
         {
             "id": "cell",
             "label": "Cell Size (m)",
             "min": 0.25,
-            "max": 2,
-            "step": 0.05,
-            "value": 0.4,
+            "max": 4,
+            "step": 0.25,
+            "value": 1,
             "section": "Create"
         },
         {
             "id": "radius",
             "label": "Radius (m)",
             "min": 0.25,
-            "max": 24,
-            "step": 0.5,
-            "value": 3,
+            "max": 128,
+            "step": 1,
+            "value": 12,
             "section": "Brush"
         },
         {
@@ -121,7 +121,7 @@
             "id": "caveDepth",
             "label": "Cave Depth (m)",
             "min": 0,
-            "max": 32,
+            "max": 64,
             "step": 0.5,
             "value": 1.5,
             "section": "Brush"

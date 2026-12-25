@@ -124,10 +124,7 @@ func saveSceneWorld(project: Long, path: String, world: World!): Bool {
 }
 
 func saveSceneDocument(studio: Studio!): Bool {
-    if saveBuiltInLandscape() != 0 {
-        studio.notify("Could not save the sculpted landscape", 3)
-        return false
-    }
+    if !saveLands(studio) then return false
     if !saveSceneWorld(studio.editor.project, studio.scenePath, studio.scene) {
         studio.notify(azsError(), 3)
         return false
@@ -230,7 +227,7 @@ func editDelete(studio: Studio!, call: Invocation&): Unit {
     }
     fin selected = studio.selected()
     if !studio.scene.isAlive(selected) then return
-    if storageHas<PluginObject>(ensureStorage(studio.scene), selected) {
+    if storageGetOrDefault<PluginObject>(ensureStorage(studio.scene), selected, .(landPlugin)).plugin != landPlugin {
         pluginDelete(studio, .(selected.id, 0, 0.0, ""))
         return
     }
@@ -244,10 +241,7 @@ func editDelete(studio: Studio!, call: Invocation&): Unit {
         studio.record(child, childBefore, selected.id, "reparent")
     }
     studio.scene.despawn(selected)
-    while studio.history.size > studio.historyAt then studio.history.removeLast()
-    studio.history.add(SceneEdit(selected.id, before, "", parent, -1, "delete"))
-    studio.historyAt = studio.history.size
-    studio.sceneDirty = true
+    studio.keep(SceneEdit(selected.id, before, "", parent, -1, "delete"))
     studio.select(::invalid)
     studio.message("Deleted ${name}")
 }
@@ -908,9 +902,10 @@ func sceneTabClose(studio: Studio!, call: Invocation&) {
     if call.text == studio.scenePath {
         if studio.sceneDirty && !saveSceneDocument(studio) then return
         showSceneTab(studio, index - 1)
-    } else {
+    } else if studio.sceneTabs[index].dirty {
+        if !saveLands(studio) then return
         let tab: SceneTab! = studio.sceneTabs[index]
-        if tab.dirty && !saveSceneWorld(studio.editor.project, tab.path, tab.world) {
+        if !saveSceneWorld(studio.editor.project, tab.path, tab.world) {
             studio.notify(azsError(), 3)
             return
         }

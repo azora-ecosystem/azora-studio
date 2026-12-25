@@ -11,6 +11,7 @@ import engine.weather.state
 import engine.ecs
 import engine.math
 import engine.scene
+import engine.scene.ground
 import engine.scene.io
 import engine.scene.spline
 import engine.gizmos
@@ -23,6 +24,9 @@ import engine.render.geometry
 
 import engine.vehicles.bodywork
 import engine.vehicles
+import engine.landscape.drafts
+import engine.landscape.field
+import engine.landscape.land
 import engine.lifeforge
 import engine.ui.docking
 import engine.ui.node
@@ -88,6 +92,8 @@ pack SceneEdit derives Clone {
     var parentAfter: Int = -1
     var label: String = ""
     var joined: Bool = false
+    /** The other state of a land that was sculpted: before the stroke, or after it once that is undone. */
+    var land: LandMemory = .()
 }
 
 enum HumanStyle: Int { Sculpted(0) Portrait(1) }
@@ -125,6 +131,24 @@ pack SourceFind {
     var offsets: Array<Int> = []
     var byteCount: Int = 0
     var current: Int = -1
+}
+
+/** A stroke on a sculpted land, from press to release. */
+pack LandBrush {
+    /** The land it is on; invalid between strokes. */
+    var land: Entity = ::invalid
+    /** Where the stroke began, and across what it goes. */
+    var plane: Point = .()
+    var normal: Point = .(0.0, 1.0, 0.0)
+    /** The last stamp, where there is one to go on from. */
+    var last: Point = .()
+    var placed: Bool = false
+    /** The pointer's ray as it was then, in the land's metres. */
+    var from: Vec3 = .(0.0, 0.0, 0.0)
+    var toward: Vec3 = .(0.0, 0.0, 0.0)
+    /** What it changed, and how that was before. */
+    var changed: Reach = .()
+    var memory: LandMemory = .()
 }
 
 pack FoliageBrush {
@@ -524,6 +548,7 @@ pack Studio {
     var pluginTool: String = ""
     var pluginToolOwner: String = ""
     var pluginHit: PluginHit = .()
+    var landBrush: LandBrush = .()
     /** The build running now: the plugin's folder, its step and process. */
     var pluginBuilding: String = ""
     var pluginStep: Int = 0
@@ -741,6 +766,7 @@ impl Studio {
     func !.activateSceneTab(index: Int) {
         fin current = self.sceneTabIndex(self.scenePath)
         if current == index then return
+        self.finishLandStroke()
         let before: SceneTab! = self.sceneTabs[current]
         before.world = take self.scene
         before.camera = self.camera.clone()
@@ -753,6 +779,9 @@ impl Studio {
 
         let entry: SceneTab! = self.sceneTabs[index]
         self.scene = take entry.world
+        // What was sculpted and is not saved is so in every scene with that land.
+        passDrafts(before.world, self.scene)
+        closeLands(before.world)
         self.scenePath = entry.path
         self.camera = entry.camera.clone()
         self.history = take entry.history
@@ -964,8 +993,14 @@ impl Studio {
     func !.record(entity: Entity, before: String, parentBefore: Int, label: String, joined: Bool = false) {
         fin after = self.snapshot(entity)
         if before == after && parentBefore == self.scene.getParent(entity).id then return
+        self.keep(SceneEdit(entity.id, before, after, parentBefore, self.scene.getParent(entity).id, label, joined))
+    }
+
+    /** Adds [edit] to the history, in place of what was undone. */
+    func !.keep(edit: SceneEdit) {
         while self.history.size > self.historyAt then self.history.removeLast()
-        self.history.add(SceneEdit(entity.id, before, after, parentBefore, self.scene.getParent(entity).id, label, joined))
+        fin joined = edit.joined
+        self.history.add(take edit)
         // Evict whole actions, never half a rig.
         if self.history.size > 512 && !joined {
             self.history.removeAt(0)
@@ -974,6 +1009,33 @@ impl Studio {
         self.historyAt = self.history.size
         self.sceneDirty = true
         self.changed()
+    }
+
+    /** Ends the stroke on a land, which is undone as a whole. */
+    func !.finishLandStroke() {
+        fin stroke = take self.landBrush
+        self.landBrush = .()
+        if !stroke.changed.changed then return
+        let lands = ensureStorage<Land>(self.scene)
+        fin at = storageIndexOf<Land>(lands, stroke.land)
+        if at < 0 then return
+        lands.values[at].rest(stroke.changed, groundOf(self.scene))
+        keepDraft(self.scene, lands.values[at].draft())
+        self.keep(SceneEdit(stroke.land.id, label: "sculpting", land: stroke.memory.clone()))
+    }
+
+    /** Takes back edit [at] of the history, the stroke of a brush on a land, or does it again. */
+    func !.swapStroke(at: Int) {
+        fin entity = self.scene.entityAt(self.history[at].entity)
+        refreshGround(self.scene)
+        // It may have come back just now, with its entity.
+        refreshLands(self.scene, self.root, 0)
+        let lands = ensureStorage<Land>(self.scene)
+        fin row = storageIndexOf<Land>(lands, entity)
+        if row < 0 then return
+        let edit: SceneEdit! = self.history[at]
+        edit.land.swap(lands.values[row], groundOf(self.scene))
+        keepDraft(self.scene, lands.values[row].draft())
     }
 
     /** Makes [entity] carry exactly what [text] describes; an empty text removes it. */
@@ -1003,10 +1065,12 @@ impl Studio {
     }
 
     func !.undo(): Bool {
+        self.finishLandStroke()
         if self.historyAt == 0 then return false
         self.historyAt--
         fin edit = self.history[self.historyAt].clone()
-        self.restore(edit.entity, edit.before, edit.parentBefore)
+        if edit.land.kept.size > 0 then self.swapStroke(self.historyAt)
+            else self.restore(edit.entity, edit.before, edit.parentBefore)
         while self.historyAt > 0 && self.history[self.historyAt].joined {
             self.historyAt--
             fin previous = self.history[self.historyAt].clone()
@@ -1021,7 +1085,8 @@ impl Studio {
         if self.historyAt >= self.history.size then return false
         fin edit = self.history[self.historyAt].clone()
         self.historyAt++
-        self.restore(edit.entity, edit.after, edit.parentAfter)
+        if edit.land.kept.size > 0 then self.swapStroke(self.historyAt - 1)
+            else self.restore(edit.entity, edit.after, edit.parentAfter)
         while self.historyAt < self.history.size && self.history[self.historyAt].joined {
             fin next = self.history[self.historyAt].clone()
             self.historyAt++

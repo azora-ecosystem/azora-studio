@@ -55,10 +55,12 @@ selected entity's component settings.
 - Place a **T-Junction**, **Crossroads** or **Roundabout** before laying out its
   approaches. Points snap to the junction centre or the roundabout rim. Rotate
   T-junctions and crossroads to align their branches.
-- Use **Sculpted Landscape** for volume brushes, or select a P2 or P5 PGM in
-  Assets and choose **Create Landscape from Heightmap** for an image terrain.
+- Choose **World → Landscape…** and **New Landscape** for land up to 8 km a side.
+  Raise, dig, smooth, flatten or carve a cave with a brush up to 128 m wide each
+  way; roads, plants and groves can lie on it. A P2 or P5 PGM selected in Assets
+  still makes an image terrain with **Create Landscape from Heightmap**.
 - Choose **World → Foliage Paint…** to paint or erase grass and firs on a
-  heightfield. Drag in the viewport and set brush radius and density in the
+  landscape. Drag in the viewport and set brush radius and density in the
   Foliage panel. Each stroke supports Undo and Redo and is saved with the scene.
 - Choose **Run App** to drive. Use WASD or the arrows, Shift for the handbrake,
   and Space to switch between car and motorcycle. Edit the vehicle's tuning on
