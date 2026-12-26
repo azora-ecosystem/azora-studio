@@ -899,19 +899,16 @@ func pluginReload(studio: Studio!, call: Invocation&) {
 /** Takes up plugin tool [call.arg], or puts it down when it is the one in hand. */
 @Command
 func pluginUseTool(studio: Studio!, call: Invocation&) {
-    studio.foliageBrush.mode = 0
     if call.arg < 0 || call.arg >= studio.pluginTools.size then return
     fin tool = studio.pluginTools[call.arg].clone()
-    if studio.pluginTool == tool.id && studio.pluginToolOwner == tool.plugin {
-        studio.pluginTool = ""
-        studio.pluginToolOwner = ""
-        studio.message("Transform tools")
-    } else {
+    fin held = studio.pluginTool == tool.id && studio.pluginToolOwner == tool.plugin
+    studio.putToolsDown()
+    if held then studio.message("Transform tools")
+    else {
         studio.pluginTool = tool.id
         studio.pluginToolOwner = tool.plugin
         studio.message(if tool.hint == "" then tool.label else "${tool.label} · ${tool.hint}")
     }
-    studio.pluginHit = .()
     studio.changed()
 }
 

@@ -29,11 +29,10 @@ func showFoliage(studio: Studio!, call: Invocation&) {
 @Command
 func useFoliageBrush(studio: Studio!, call: Invocation&) {
     if call.arg < 1 || call.arg > 4 then return
-    studio.foliageBrush.mode = if studio.foliageBrush.mode == call.arg then 0 else call.arg
+    fin mode = if studio.foliageBrush.mode == call.arg then 0 else call.arg
+    studio.putToolsDown()
+    studio.foliageBrush.mode = mode
     studio.foliageBrush.hover = false
-    studio.roadPlacement = 0
-    studio.pluginTool = ""
-    studio.pluginToolOwner = ""
     studio.changed()
 }
 

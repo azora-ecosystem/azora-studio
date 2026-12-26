@@ -38,6 +38,8 @@ import studio.panels
 import studio.plugins
 import studio.worldtools
 import studio.foliagetool
+import studio.decaltool
+import engine.decals
 import studio.landscape
 import engine.roads
 import engine.scene.spline
@@ -236,7 +238,7 @@ func rayOriginSphere(ray: Ray&, radius: Double): Double {
     return if far >= 0.0 then far else -1.0
 }
 
-/** The mesh entity the ray from ([x], [y]) meets first, or an invalid entity. */
+/** The mesh entity that [ray] meets first, or the decal that lies there on it, or an invalid entity. */
 func pickMesh(app: App!, studio: Studio!, ray: Ray&): Entity {
     var best = Entity::invalid
     var bestDistance: Double = 1000000000.0
@@ -297,7 +299,10 @@ func pickMesh(app: App!, studio: Studio!, ray: Ray&): Entity {
         }
         index++
     }
-    return best
+    // A decal lies on what was met, or on a road over it.
+    if bestDistance >= 1000000000.0 || storageLength<Decal>(ensureStorage(studio.scene)) == 0 then return best
+    fin on = decalAt(studio, standingPoint(studio.scene, ray, .(distance: bestDistance)))
+    return if studio.scene.isAlive(on) then on else best
 }
 
 /** A camera or light whose marker is under ([x], [y]), or an invalid entity. */
@@ -325,7 +330,8 @@ func pickMarker(studio: Studio!, viewProj: Mat4&, rect: ViewRect&, x: Double, y:
 /** Previewed transforms are temporary. Only the IK move handle writes
  * animation keys. Other tools edit transforms at rest. */
 func hasPoseHandles(studio: Studio!, node: Entity): Bool {
-    if studio.foliageBrush.mode != 0 || studio.pluginTool != "" || studio.tool == 0 || !studio.scene.isAlive(node) then return false
+    if studio.foliageBrush.mode != 0 || studio.decalBrush.active || studio.pluginTool != "" || studio.tool == 0 ||
+        !studio.scene.isAlive(node) then return false
     if studio.poseMode == 0 || !studio.poseRig.isValid || rigOwner(studio.scene,node) != studio.poseRig then return true
     return studio.poseMode == 1 && studio.tool == 1 && storageHas<LimbIK>(ensureStorage(studio.scene),node)
 }
@@ -563,6 +569,10 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
         }
         return false
     }
+    if studio.decalBrush.active && studio.mode3d && !input.alt {
+        decalPointer(studio,rect,input)
+        return input.pressed
+    }
     if studio.roadPlacement > 0 && input.pressed && !input.alt {
         placeOnTerrain(app,studio,studio.camera.ray(rect,input.x,input.y))
         return true
@@ -608,10 +618,11 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
 
 // ── Drawing ─────────────────────────────────────────────────────────────
 
-/** The corners of [entity]'s mesh bounds, in the world. */
+/** The corners of [entity]'s mesh bounds, or of a decal's box, in the world. */
 func boundsLines(app: App!, studio: Studio!, entity: Entity, viewProj: Mat4&, rect: ViewRect&, color: Rgba) {
-    if !storageHas<Mesh3d>(ensureStorage(studio.scene), entity) then return
-    fin mesh = storageGet<Mesh3d>(ensureStorage(studio.scene), entity).clone()
+    fin decal = storageHas<Decal>(ensureStorage(studio.scene), entity)
+    if !decal && !storageHas<Mesh3d>(ensureStorage(studio.scene), entity) then return
+    fin mesh = storageGetOrDefault<Mesh3d>(ensureStorage(studio.scene), entity, .(size: 1.0))
     fin m = worldMatrix(studio.scene, entity)
     fin half = mesh.size * 0.5
     fin flat = mesh.shape == .Plane
@@ -818,7 +829,13 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     app.gpu.reflectWater = cinematic && studio.mode3d
     fin water = !portrait && studio.mode3d && (storageLength<Ocean>(ensureStorage(studio.scene)) > 0 ||
         storageLength<WaterSurface>(ensureStorage(studio.scene)) > 0)
-    app.gpu.offscreenScene = water
+    tendDecalBrush(studio)
+    // Decals are laid by the depth of the scene, so the scene is drawn apart from the window.
+    fin layered = app.gpu.layered
+    app.gpu.layered = !portrait && showsDecals(studio)
+    app.gpu.offscreenScene = water || app.gpu.layered
+    // What the pointer drags about counts as standing still, so that decals lie on it.
+    app.gpu.sceneMeshes.settles = true
     app.beginScenePass()
     // The engine's editor systems on the edited scene, as the game runs them: its weather, water, plants and roads.
     if studio.editorMatrices == 0 then studio.editorMatrices = azAlloc(sceneViewMatrixBytes)
@@ -926,10 +943,13 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
         app.setAmbientLight(1.0)
     }
     if studio.viewMode == 2 then send1(app.gpu.enc, sel("setTriangleFillMode:"), 1)
+    fin ghost = if portrait then Entity::invalid else showDecalGhost(studio)
     // The built-in scene with the editor systems' shadow casters and opaque draws, as in the game.
     if !portrait {
         tendLands(studio)
         app.prepareSceneDraw(studio.scene)
+        while app.nextLampShadow(studio.scene, studio.meshes)
+            then dispatchEditor(studio.systems, .RenderLampShadow, frame)
     }
     var cascade = app.beginSunCascade()
     if cascade.open {
@@ -964,6 +984,8 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
         dispatchEditor(studio.systems, .RenderVolumes, frame)
     }
     app.endView()
+    if studio.scene.isAlive(ghost) then studio.scene.despawn(ghost)
+    app.gpu.layered = layered
     app.gpu.upscale = upscale
     app.gpu.upscaleFactor = upscaleFactor
     app.gpu.nativeTemporal = nativeTemporal
@@ -982,6 +1004,7 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     drawMarkers(app, studio, viewProj, rect)
     app.drawPluginBrush(studio, viewProj, rect, studioTheme.accent)
     drawFoliageBrush(app,studio,viewProj,rect)
+    drawDecalBrush(app,studio,viewProj,rect)
     if hasPoseHandles(studio,selected) {
         studio.gizmo.mode = studio.tool - 1
         fin origin = studio.gizmo.origin.clone()

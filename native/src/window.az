@@ -43,6 +43,7 @@ import studio.problems
 import studio.plugins
 import studio.worldtools
 import studio.foliagetool
+import studio.decaltool
 import studio.forge
 import studio.assistant
 import engine.driving
@@ -81,6 +82,14 @@ func canvasPointer(panel: String, app: App!, studio: Studio!, rect: ViewRect&, i
         inline if reflect<P>.hasAnnot<Canvas> {
             if panel == reflect<P>.declName then return P::pointer(app, studio, rect, input)
         }
+    }
+    return false
+}
+
+/** Whether [panel] is declared for the right of the window, where the inspector is. */
+func belongsRight(panel: String): Bool {
+    inline for P in reflect<*>.withAnnot<Panel> {
+        if panel == reflect<P>.declName then return reflect<P>.annotMeta<Panel>.area == .Right
     }
     return false
 }
@@ -561,6 +570,9 @@ func commitField(studio: Studio!) {
         if !focus.replace then setPhysicsRate(studio, focus.text)
     } else if focus.component == "CameraSpeed" {
         if !focus.replace then setViewportCameraSpeed(studio, focus.text)
+    } else if focus.component == "DecalBrush" {
+        if !focus.replace then setDecalBrushNumber(studio.decalBrush, focus.field,
+            parseNumber(focus.text, decalBrushNumber(studio.decalBrush, focus.field)))
     } else if studio.scene.isAlive(entity) && !focus.replace {
         if focus.numeric {
             fin number = parseNumber(focus.text, fieldNumber(studio.scene, entity, focus.component, focus.field, focus.axis))
@@ -927,6 +939,7 @@ react func main() {
         } else if !studio.sourceFocused && studio.viewDrag != 1 && !studio.play.focused {
             if injectedKey == KeyCode.Escape.value || app.keyPressed(.Escape) {
                 studio.popup = Popup()
+                if studio.decalBrush.active then decalPutAway(studio, .())
                 studio.changed()
             }
             fin name = pressedKeyName(app, injectedKey)
@@ -1097,6 +1110,10 @@ react func main() {
                 } else if binding.component == "CameraSpeed" {
                     studio.focus = FieldFocus(binding.component, binding.field, 0, true, false,
                         formatDecimal(studio.camera.speed, 2), input.x, 0.0, 0.0, "", true, true)
+                } else if binding.component == "DecalBrush" {
+                    studio.focus = FieldFocus(binding.component, binding.field, 0, true, false,
+                        formatDecimal(decalBrushNumber(studio.decalBrush, binding.field), 3), input.x, 0.0, 0.0,
+                        "", true, true)
                 } else if binding.numeric {
                     studio.focus = FieldFocus(binding.component, binding.field, binding.axis, false, true, "", input.x,
                         fieldNumber(studio.scene, entity, binding.component, binding.field, binding.axis)
@@ -1198,7 +1215,8 @@ react func main() {
                 if pass.world.isAlive(group) then dockAddTab(pass.world, group, studio.showPanel, title: substring(path, lastSlash(path) + 1, stringLength(path)))
             } else {
                 // Keep brush settings beside the viewport that receives the stroke.
-                fin inspector = if studio.showPanel == "FoliagePanel" || studio.showPanel == "VehiclePanel" || studio.showPanel == "LifePanel" then dockFindPanel(pass.world, "InspectorPanel") else Entity::invalid
+                fin inspector = if belongsRight(studio.showPanel) then dockFindPanel(pass.world, "InspectorPanel")
+                    else Entity::invalid
                 fin group = if pass.world.isAlive(inspector) then dockParent(pass.world,inspector) else mainDockGroup(pass.world)
                 if pass.world.isAlive(group) then dockAddTab(pass.world,group,studio.showPanel)
             }
@@ -1312,6 +1330,9 @@ react func main() {
         if studio.playing && !studio.paused then studio.playTime = studio.playTime + app.deltaTime()
         studio.tickPlugins(app)
         tickMaterials(app, studio)
+        if !studio.decalSetsListed && pass.world.isAlive(dockFindPanel(pass.world, "DecalPanel"))
+            then listDecalSets(studio)
+        tickDecalSets(app, studio)
         syncPluginPanels(studio, pass.world)
         if cue.menu != "" && !chooseMenuItem(cue.menu) then println("script: no menu item '${cue.menu}'")
         // The menu bar's choices run as the same commands a button or a key runs.

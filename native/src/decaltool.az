@@ -1,0 +1,488 @@
+module studio.decaltool
+
+import std.math
+import std.string
+import engine.core
+import engine.decals
+import engine.decals.materials
+import engine.decals.probe
+import engine.ecs
+import engine.gizmos
+import engine.gpu
+import engine.gpu.draw
+import engine.io
+import engine.math
+import engine.platform
+import engine.scene
+import engine.scene.ground
+import engine.ui.compose
+import engine.ui.node
+import studio.fields
+import studio.host
+import studio.panels
+import studio.state
+import studio.theme
+import studio.ui
+import studio.worldtools
+
+// Decals are put on whatever the view shows: land, roads, meshes. The tool holds one, the view draws it under the
+// pointer as it will be, and a click leaves it there. From then on it is an entity like any other: the handles move,
+// turn and size it, and the Components panel has the rest.
+
+/** Where the texture sets for decals are, below a project and below the Engine's own library of them. */
+inline fin decalFolder: String = "Textures/Decals"
+
+func decalSetPath(name: String): String = if contains(name, "/") then name
+    else "${decalFolder}/${name}/surface.aztexture"
+
+/** The Engine's decals, below its folder. */
+func decalLibrary(): String = "${azsEnvironment("AZORA_ENGINE_HOME")}/materials/decals"
+
+// ── Commands ────────────────────────────────────────────────────────────
+
+@Command(title: "Decals…", menu: "World", group: 0, order: 4)
+func showDecals(studio: Studio!, call: Invocation&) {
+    listDecalSets(studio)
+    studio.showPanel = "DecalPanel"
+    studio.changed()
+}
+
+/** Takes up the decal called [call.text]; one from the Engine's library comes into the project now. */
+@Command
+func decalPick(studio: Studio!, call: Invocation&) {
+    fin path = decalSetPath(call.text)
+    if !fileExists("${studio.root}/${path}") && !importDecalSet(studio, path) {
+        studio.notify("There is no decal at ${path}", 3)
+        return
+    }
+    studio.decalBrush.look.material = path
+    decalHold(studio, call)
+}
+
+/** Takes the tool up as it is, or puts it away when it is in hand. */
+@Command
+func decalToggle(studio: Studio!, call: Invocation&) {
+    if studio.decalBrush.active then decalPutAway(studio, call)
+    else decalHold(studio, call)
+}
+
+@Command
+func decalHold(studio: Studio!, call: Invocation&) {
+    if studio.decalBrush.look.material == "" {
+        studio.notify("Choose a decal first", 1)
+        return
+    }
+    if !studio.mode3d {
+        studio.notify("Decals are placed in the 3D view", 1)
+        return
+    }
+    studio.putToolsDown()
+    studio.decalBrush.active = true
+    studio.message("Click a surface to put the decal there · Escape puts the tool away")
+    studio.changed()
+}
+
+@Command
+func decalPutAway(studio: Studio!, call: Invocation&) {
+    studio.decalBrush.active = false
+    studio.decalBrush.found = false
+    studio.changed()
+}
+
+/** Puts the decal in hand on what is in the middle of the view. */
+@Command(title: "Add Decal", menu: "World", group: 0, order: 5)
+func decalDrop(studio: Studio!, call: Invocation&) {
+    if studio.decalBrush.look.material == "" {
+        showDecals(studio, call)
+        studio.message("Choose a decal, then click a surface")
+        return
+    }
+    studio.decalBrush.x = 0.5
+    studio.decalBrush.y = 0.5
+    studio.decalBrush.wanted = true
+    studio.changed()
+}
+
+/** Changes what the tool puts down: [call.text] is a setting and its value, as `width 3`, `turn 45`, `kind Laid`. */
+@Command
+func decalSet(studio: Studio!, call: Invocation&) {
+    fin space = indexOf(call.text, " ")
+    if space < 0 then return
+    fin name = substring(call.text, 0, space)
+    fin value = substring(call.text, space + 1, stringLength(call.text))
+    when name {
+        "kind" { studio.decalBrush.look.kind = if value == "Laid" then .Laid else .Projected }
+        "vary" { studio.decalBrush.vary = value == "on" }
+        else setDecalBrushNumber(studio.decalBrush, name, parseNumber(value, decalBrushNumber(studio.decalBrush, name)))
+    }
+    studio.changed()
+}
+
+/** Gives the selected decal the picture in hand. */
+@Command
+func decalAssign(studio: Studio!, call: Invocation&) {
+    fin entity = studio.selected()
+    let decals = ensureStorage<Decal>(studio.scene)
+    fin at = storageIndexOf<Decal>(decals, entity)
+    if at < 0 || studio.decalBrush.look.material == "" {
+        studio.notify("Select a decal, and choose the picture it is to have", 1)
+        return
+    }
+    fin before = studio.snapshot(entity)
+    // One that still has the name of its picture is renamed with it.
+    if studio.nameOf(entity) == decalName(decals.values[at].material)
+        then storageInsert<Name>(ensureStorage(studio.scene), entity, .(decalName(studio.decalBrush.look.material)))
+    decals.values[at].material = studio.decalBrush.look.material
+    studio.record(entity, before, studio.scene.getParent(entity).id, "change decal")
+}
+
+/** Takes up a decal like the selected one. */
+@Command
+func decalLike(studio: Studio!, call: Invocation&) {
+    fin entity = studio.selected()
+    if !storageHas<Decal>(ensureStorage(studio.scene), entity) {
+        studio.notify("Select a decal to take up another like it", 1)
+        return
+    }
+    studio.decalBrush.look = storageGet<Decal>(ensureStorage(studio.scene), entity).clone()
+    studio.decalBrush.size = storageGetOrDefault<Transform>(ensureStorage(studio.scene), entity, .()).scale.clone()
+    decalHold(studio, call)
+}
+
+// ── The sets ────────────────────────────────────────────────────────────
+
+/** Lists the project's sets and those the Engine's library has besides. */
+func listDecalSets(studio: Studio!) {
+    studio.decalSetsListed = true
+    fin old = take studio.decalSets
+    studio.decalSets = []
+    for library in [false, true] {
+        fin folder = azsProjectOpen(if library then decalLibrary() else studio.root, 0)
+        if folder == 0 then continue
+        fin listing = azsProjectList(folder, decalFolder)
+        azsProjectClose(folder)
+        if listing == 0 then continue
+        for entry in split(azsBufferText(listing), "\n") {
+            if !startsWith(entry, "d ") then continue
+            fin name = substring(entry, 2, stringLength(entry))
+            if !hasDecalSet(studio.decalSets, name) then studio.decalSets.add(.(name, library))
+        }
+        azsBufferClose(listing)
+    }
+    // A picture that was read is not read again.
+    for one in old {
+        var taken = false
+        for i: Int in 0..<studio.decalSets.size then if studio.decalSets[i].name == one.name {
+            studio.decalSets[i].picture = one.picture
+            studio.decalSets[i].tried = one.tried
+            taken = true
+        }
+        if !taken then App::releaseTexture(one.picture)
+    }
+}
+
+func hasDecalSet(sets: Array<DecalChoice>&, name: String): Bool {
+    for one in sets then if one.name == name then return true
+    return false
+}
+
+/** Copies the set at [path] from the Engine's library to the same place in the project. */
+func importDecalSet(studio: Studio!, path: String): Bool {
+    var file = readFile("${decalLibrary()}/${path}")
+    defer { file.release() }
+    if !file.ok() then return false
+    fin parts = split(path, "/")
+    makeFolders("${studio.root}/${substring(path, 0, stringLength(path) - stringLength(parts[parts.size - 1]) - 1)}")
+    if !writeBinaryFile("${studio.root}/${path}", file.data, file.size as Long) then return false
+    studio.message("Added ${path} to the project")
+    studio.refreshAssets()
+    return true
+}
+
+/** Reads the picture of one set that has none yet, a frame at a time. */
+func tickDecalSets(app: App!, studio: Studio!) {
+    fin side: Int = 96
+    for i: Int in 0..<studio.decalSets.size {
+        let one: DecalChoice! = studio.decalSets[i]
+        if one.tried then continue
+        one.tried = true
+        fin root = if one.library then decalLibrary() else studio.root
+        fin set = readDecalSet("${root}/${decalSetPath(one.name)}", side)
+        if set.colors == 0 then return
+        // On a middle grey, which shows white paint and dark oil alike.
+        for at: Int in 0..<side * side {
+            fin word = azPeek32(set.colors, (at * 4) as Long)
+            fin cover = (word >> 24) & 255
+            var over = 255 << 24
+            for part: Int in 0..<3 {
+                fin tone = ((word >> (part * 8)) & 255) * cover + 112 * (255 - cover)
+                over |= (tone / 255) << (part * 8)
+            }
+            azPoke32(set.colors, (at * 4) as Long, over)
+        }
+        one.picture = app.newTexture(side, side, set.colors)
+        studio.changed()
+        return
+    }
+}
+
+// ── The numbers in hand ─────────────────────────────────────────────────
+
+func decalBrushNumber(brush: DecalBrush&, name: String): Double = when name {
+    "width" then brush.size.x
+    "height" then brush.size.y
+    "length" then brush.size.z
+    "turn" then brush.turn
+    "order" then brush.look.order as Double
+    "opacity" then brush.look.opacity
+    "angle" then brush.look.maxAngle
+    "fade" then brush.look.fadeDistance
+    "repeatX" then brush.look.repeatX
+    "repeatZ" then brush.look.repeatZ
+    else 0.0
+}
+
+func setDecalBrushNumber(brush: DecalBrush!, name: String, value: Double) {
+    when name {
+        "width" { brush.size.x = clamp(value, 0.01, 1000.0) }
+        "height" { brush.size.y = clamp(value, 0.01, 1000.0) }
+        "length" { brush.size.z = clamp(value, 0.01, 1000.0) }
+        "turn" { brush.turn = value }
+        "order" { brush.look.order = clamp(value, -100.0, 100.0) as Int }
+        "opacity" { brush.look.opacity = clamp(value, 0.0, 1.0) }
+        "angle" { brush.look.maxAngle = clamp(value, 1.0, 180.0) }
+        "fade" { brush.look.fadeDistance = clamp(value, 1.0, 10000.0) }
+        "repeatX" { brush.look.repeatX = clamp(value, 0.01, 1000.0) }
+        "repeatZ" { brush.look.repeatZ = clamp(value, 0.01, 1000.0) }
+        else { }
+    }
+}
+
+// ── The panel ───────────────────────────────────────────────────────────
+
+@Panel(title: "Decals", icon: "palette", area: .Right, stack: 1, order: 4, initiallyOpen: false)
+impl pack DecalPanel {
+    react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
+        fin brush = studio.decalBrush.&
+        fin selected = storageHas<Decal>(storageOf(studio.scene), selectedEntity(studio))
+        return ScrollColumn(modifier: ::fillMaxSize().padding(all: 8.0), spacing: 5.0, key: "decals") {
+            Row(modifier: ::fillMaxWidth().height(28.0), spacing: 4.0, key: "tools") {
+                BarButton("decalToggle", app, icon: "mouse-pointer-2", label: "Place", active: brush.active,
+                    key: "place")
+                if selected {
+                    BarButton("decalAssign", app, icon: "check", label: "Assign", key: "assign")
+                    BarButton("decalLike", app, icon: "copy", label: "Copy", key: "like")
+                }
+                Spacer(key: "fill")
+                BarButton("showDecals", app, icon: "refresh-cw", key: "refresh")
+            }
+            if studio.decalSets.size == 0 then
+                Label("No decals here yet: refresh to look for them", app, studioTheme.muted, key: "none")
+            FlowRow(modifier: ::fillMaxWidth(), spacing: 6.0, key: "sets") {
+                for one in studio.decalSets {
+                    fin tile = Modifier::size(84.0, 96.0).rounded(7.0).clip()
+                    Press("decalPick", modifier: if brush.look.material == decalSetPath(one.name) then tile.selected()
+                        else tile.ghost(),
+                        text: one.name, key: "set-${one.name}") {
+                        Column(modifier: ::fillMaxSize().padding(top: 6.0), horizontalAlignment: .Center, spacing: 4.0,
+                            key: "stack") {
+                            ImageView(one.picture, modifier: ::size(64.0, 64.0).rounded(5.0).clip(), key: "picture")
+                            Text(one.name, modifier: ::fillMaxWidth().height(16.0).fontSize(11.0)
+                                .ink(if one.library then studioTheme.muted else studioTheme.text), key: "name")
+                        }
+                    }
+                }
+            }
+            FieldCaption("Size, in metres", key: "size-caption")
+            Row(modifier: ::fillMaxWidth().height(24.0), spacing: 4.0, key: "size") {
+                NumberField("DecalBrush", "width", 0, brush.size.x, studio.focus, badge: "W",
+                    badgeColor: studioTheme.axisX, key: "width")
+                NumberField("DecalBrush", "height", 0, brush.size.y, studio.focus, badge: "H",
+                    badgeColor: studioTheme.axisY, key: "height")
+                NumberField("DecalBrush", "length", 0, brush.size.z, studio.focus, badge: "L",
+                    badgeColor: studioTheme.axisZ, key: "length")
+            }
+            FieldLine("Turn", key: "turn") {
+                NumberField("DecalBrush", "turn", 0, brush.turn, studio.focus, key: "value")
+                BarButton("decalVary", app, icon: "rotate-cw", label: "Vary", active: brush.vary, key: "vary")
+            }
+            FieldLine("Kind", key: "kind") {
+                decalKindButton(app, "Projected", brush.look.kind == .Projected, key: "projected")
+                decalKindButton(app, "Laid", brush.look.kind == .Laid, key: "laid")
+            }
+            for line in [("order", "Order"), ("opacity", "Opacity"), ("angle", "Max Angle"), ("fade", "Fade Distance")
+                ("repeatX", "Repeat X"), ("repeatZ", "Repeat Z")] {
+                FieldLine(line.1, key: line.0) {
+                    NumberField("DecalBrush", line.0, 0, decalBrushNumber(brush, line.0), studio.focus, key: "value")
+                }
+            }
+        }
+    }
+}
+
+react func (anchor: Anchor!).decalKindButton(app: App&, kind: String, active: Bool, key: String) {
+    Press("decalSet", modifier: ::weight(1.0).height(24.0).rounded(5.0).raised(), text: "kind ${kind}", center: true,
+        :key) {
+        Label(kind, app, if active then studioTheme.accent else studioTheme.text, key: "label")
+    }
+}
+
+/** Another turn for each one that is put down, or the same one. */
+@Command
+func decalVary(studio: Studio!, call: Invocation&) {
+    studio.decalBrush.vary = !studio.decalBrush.vary
+    studio.changed()
+}
+
+// ── In the view ─────────────────────────────────────────────────────────
+
+/** Whether the view needs what decals are drawn with: its depth, apart from the picture. */
+func showsDecals(studio: Studio!): Bool =
+    studio.mode3d && studio.viewMode != 2 &&
+        (storageLength<Decal>(ensureStorage(studio.scene)) > 0 || studio.decalBrush.active || studio.decalBrush.waiting)
+
+/** The pointer over the view with the tool in hand. */
+func decalPointer(studio: Studio!, rect: ViewRect&, input: FrameInput&) {
+    let brush: DecalBrush! = studio.decalBrush
+    brush.over = true
+    brush.ray = studio.camera.ray(rect, input.x, input.y)
+    if brush.waiting then return
+    brush.x = (input.x - rect.x) / rect.width
+    brush.y = (input.y - rect.y) / rect.height
+    if input.pressed then brush.wanted = true
+}
+
+/** Takes what the view was asked, puts down the decal a click waits for, and asks again; before the view is drawn. */
+func tendDecalBrush(studio: Studio!) {
+    if !studio.decalBrush.active && !studio.decalBrush.waiting && !studio.decalBrush.wanted then return
+    if !studio.mode3d || studio.viewMode == 2 {
+        if studio.decalBrush.wanted then studio.notify("Decals are placed in the 3D view, with its surfaces shown", 1)
+        studio.decalBrush.wanted = false
+        studio.decalBrush.waiting = false
+        return
+    }
+    var probe: SurfaceProbe = if hasResource<SurfaceProbe>(studio.scene) then takeResource<SurfaceProbe>(studio.scene)
+        else .()
+    var landed = false
+    let brush: DecalBrush! = studio.decalBrush
+    if probe.answered != brush.answered {
+        brush.answered = probe.answered
+        brush.found = probe.found
+        brush.at = probe.at.clone()
+        brush.normal = probe.normal.clone()
+    }
+    if brush.waiting && probe.answered == probe.asked {
+        brush.waiting = false
+        landed = true
+    }
+    if brush.wanted || (brush.active && brush.over && !brush.waiting) then probe.ask(brush.x, brush.y)
+    if brush.wanted {
+        brush.wanted = false
+        brush.waiting = true
+    }
+    insertResource(studio.scene, take probe)
+    if landed then placeDecal(studio)
+}
+
+/** Leaves the decal in hand where the view was asked. */
+func placeDecal(studio: Studio!) {
+    if !studio.decalBrush.found {
+        studio.notify("There is no surface there to put a decal on", 1)
+        return
+    }
+    fin brush = studio.decalBrush.clone()
+    fin entity = newWorldEntity(studio, decalName(brush.look.material), brush.at)
+    storageInsert<Transform>(ensureStorage(studio.scene), entity,
+        .(brush.at.clone(), decalTurn(brush.normal, brush.turn), brush.size.clone()))
+    storageInsert<Decal>(ensureStorage(studio.scene), entity, brush.look.clone())
+    studio.record(entity, "", -1, "place decal")
+    studio.select(entity)
+    // The golden angle: no two that follow each other look alike.
+    if brush.vary then studio.decalBrush.turn = wrapDegrees(brush.turn + 137.5)
+    if brush.look.kind == .Laid && !pavedNear(studio.scene, brush.at) then studio.notify(
+        "${studio.nameOf(entity)} is Laid, and shows on roads only. For this surface choose Projected.", 1)
+    else studio.message("Put down ${studio.nameOf(entity)}")
+}
+
+/** Whether a road's surface is at [at], where a laid decal is cut out of it. */
+func pavedNear(world: World!, at: Vec3&): Bool {
+    refreshGround(world, .(paving: true))
+    for layer in groundOf(world).layers {
+        fin paved = pavedHeight(layer.paving, at.x, at.z)
+        if paved.found && absValue(paved.height - at.y) < 0.5 then return true
+    }
+    return false
+}
+
+/** "Textures/Decals/tyre-marks/surface.aztexture" as "Tyre Marks". */
+func decalName(path: String): String {
+    fin parts = split(path, "/")
+    fin word = if parts.size > 1 then parts[parts.size - 2] else path
+    var name = ""
+    for part in split(word, "-") {
+        if part == "" then continue
+        if name != "" then name += " "
+        name += "${strToUpper(substring(part, 0, 1))}${substring(part, 1, stringLength(part))}"
+    }
+    return if name == "" then "Decal" else name
+}
+
+/**
+ * Where the decal under the pointer is: on the plane of the surface last found, so that it keeps up with the pointer.
+ */
+func decalGhostPlace(brush: DecalBrush&): Transform {
+    var at = brush.at.clone()
+    fin steep = brush.ray.direction.dot(brush.normal)
+    if steep * steep > 1.0e-6 {
+        fin along = (brush.at - brush.ray.origin).dot(brush.normal) / steep
+        fin there = brush.ray.origin + brush.ray.direction * along
+        if along > 0.0 && there.distanceTo(brush.at) < max(brush.size.x, brush.size.z) * 2.0 then at = there.clone()
+    }
+    return .(take at, decalTurn(brush.normal, brush.turn), brush.size.clone())
+}
+
+/**
+ * The decal under the pointer as a real one, for the frame that is being drawn: it is taken away before anything else
+ * looks at the scene. Nobody's id is kept by it, and nothing saves it.
+ */
+func showDecalGhost(studio: Studio!): Entity {
+    fin brush = studio.decalBrush.clone()
+    if !brush.active || !brush.over || !brush.found || brush.look.material == "" then return ::invalid
+    fin ghost = studio.scene.spawn()
+    storageInsert<Transform>(ensureStorage(studio.scene), ghost, decalGhostPlace(brush))
+    storageInsert<Decal>(ensureStorage(studio.scene), ghost, brush.look.clone())
+    return ghost
+}
+
+/** The edge of the decal in hand, and a line towards the foot of its picture. */
+func drawDecalBrush(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
+    fin brush = studio.decalBrush.clone()
+    if !brush.active || !brush.over || !brush.found then return
+    fin place = decalGhostPlace(brush)
+    fin turn = transformQuat(place.rotation)
+    fin right = turn.rotate(Vec3::right) * (brush.size.x * 0.5)
+    fin foot = turn.rotate(Vec3::forward) * (brush.size.z * 0.5)
+    fin middle = place.translation + brush.normal * 0.02
+    fin corners = [middle - right - foot, middle + right - foot, middle + right + foot, middle - right + foot]
+    for i: Int in 0..<4 then app.worldLine(viewProj, rect, corners[i], corners[(i + 1) % 4], 1.5, studioTheme.accent)
+    app.worldLine(viewProj, rect, middle, middle + foot, 1.5, studioTheme.accent.withAlpha(0.6))
+}
+
+/** The decal the view shows at [at], of those in the scene itself: the highest one whose box holds the place. */
+func decalAt(studio: Studio!, at: Vec3&): Entity {
+    let decals = ensureStorage<Decal>(studio.scene)
+    let streamed = ensureStorage<Streamed>(studio.scene)
+    var best = Entity::invalid
+    var highest = -1000000
+    for i: Int in 0..<storageLength<Decal>(decals) {
+        fin entity = storageEntityAt<Decal>(decals, i)
+        fin decal = decals.values[i].&
+        if decal.material == "" || decal.order < highest || !visibleInWorld(studio.scene, entity) ||
+            storageHas<Streamed>(streamed, entity) then continue
+        fin local = mat4Inverse(worldMatrix(studio.scene, entity)).transformPoint(at)
+        if max(max(absValue(local.x), absValue(local.y)), absValue(local.z)) > 0.5 then continue
+        best = entity
+        highest = decal.order
+    }
+    return best
+}

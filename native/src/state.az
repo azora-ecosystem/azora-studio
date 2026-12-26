@@ -7,6 +7,7 @@ import std.string
 import engine.core
 import engine.atmosphere
 import engine.audio.output
+import engine.decals
 import engine.weather.state
 import engine.ecs
 import engine.math
@@ -160,6 +161,38 @@ pack FoliageBrush {
     var landscape: Entity = ::invalid
     var before: String = ""
     var last: Vec3 = .(0.0,0.0,0.0)
+}
+
+/** The decal in hand, and where the view was asked about a surface for it. */
+pack DecalBrush derives Clone {
+    var active: Bool = false
+    /** What it is to look like; its width, height and length in metres; and its turn on the surface, in degrees. */
+    var look: Decal = .()
+    var size: Vec3 = .(2.0, 1.0, 2.0)
+    var turn: Double = 0.0
+    /** Whether each one that is put down is turned another way. */
+    var vary: Bool = false
+    /** The pointer: whether it is over the view, where from 0 to 1 across and down it, and its ray. */
+    var over: Bool = false
+    var x: Double = 0.5
+    var y: Double = 0.5
+    var ray: Ray = .(.(0.0, 0.0, 0.0), .(0.0, 0.0, -1.0))
+    /** The last answer about what is there. */
+    var answered: Int = 0
+    var found: Bool = false
+    var at: Vec3 = .(0.0, 0.0, 0.0)
+    var normal: Vec3 = .(0.0, 1.0, 0.0)
+    /** Whether a click has yet to ask, and whether it waits for its answer. */
+    var wanted: Bool = false
+    var waiting: Bool = false
+}
+
+/** A texture set the decal tool offers: from the Engine's [library] while the project has no copy. */
+pack DecalChoice derives Clone {
+    var name: String
+    var library: Bool = false
+    var picture: Long = 0
+    var tried: Bool = false
 }
 
 /**
@@ -570,6 +603,9 @@ pack Studio {
     var roadTarget: Entity = ::invalid
     var roadPlacement: Int = 0
     var foliageBrush: FoliageBrush = .()
+    var decalBrush: DecalBrush = .()
+    var decalSets: Array<DecalChoice> = []
+    var decalSetsListed: Bool = false
     var vehicleKind: VehicleKind = .Car
     var vehicleTune: VehicleSetup = .()
     var humanStyle: HumanStyle = .Portrait
@@ -798,8 +834,9 @@ impl Studio {
         self.draggedLimb = ::invalid
         self.viewDrag = 0
         self.roadTarget = ::invalid
-        self.roadPlacement = 0
+        self.putToolsDown()
         self.foliageBrush = .()
+        self.decalBrush.answered = 0
         self.poseMode = 0
         self.poseRig = ::invalid
         self.breezeRig = ::invalid
@@ -811,6 +848,19 @@ impl Studio {
         self.recomputeShadows = true
         self.sceneViewReset = true
         self.changed()
+    }
+
+    /** Puts away whatever answers the pointer in the view in place of picking. */
+    func !.putToolsDown() {
+        self.roadPlacement = 0
+        self.foliageBrush.mode = 0
+        self.decalBrush.active = false
+        self.decalBrush.found = false
+        self.decalBrush.wanted = false
+        self.decalBrush.waiting = false
+        self.pluginTool = ""
+        self.pluginToolOwner = ""
+        self.pluginHit = .()
     }
 
     /** Start a new clock interval at the current displayed time before editing its speed or switch. */

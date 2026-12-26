@@ -62,6 +62,10 @@ selected entity's component settings.
 - Choose **World → Foliage Paint…** to paint or erase grass and firs on a
   landscape. Drag in the viewport and set brush radius and density in the
   Foliage panel. Each stroke supports Undo and Redo and is saved with the scene.
+- Choose **World → Decals…** to put dirt, cracks, oil, leaves or paint on
+  whatever is in view. Pick a picture, look at it under the pointer, click.
+  Escape puts the tool away; the decal is then moved, turned, sized and deleted
+  like any other object. `Laid` is for paint and arrows on roads.
 - Choose **Run App** to drive. Use WASD or the arrows, Shift for the handbrake,
   and Space to switch between car and motorcycle. Edit the vehicle's tuning on
   its start entity and the weather preset on the atmosphere entity.

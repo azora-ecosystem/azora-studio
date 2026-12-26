@@ -27,7 +27,7 @@ pack ScriptStep derives (Copy, Clone) {
 
 func scriptNumber(script: Long, offset: Int, end: Int): Int {
     var index = offset
-    while index < end && azsBufferByte(script, index) == 32 then index = index + 1
+    while index < end && azsBufferByte(script, index) <= 32 then index = index + 1
     var negative = false
     if index < end && azsBufferByte(script, index) == 45 { negative = true
         index += 1 }
@@ -41,8 +41,8 @@ func scriptNumber(script: Long, offset: Int, end: Int): Int {
 
 func scriptSkipWord(script: Long, offset: Int, end: Int): Int {
     var index = offset
-    while index < end && azsBufferByte(script, index) == 32 then index = index + 1
-    while index < end && azsBufferByte(script, index) != 32 then index = index + 1
+    while index < end && azsBufferByte(script, index) <= 32 then index = index + 1
+    while index < end && azsBufferByte(script, index) > 32 then index = index + 1
     return index
 }
 
@@ -64,7 +64,7 @@ func parseScript(script: Long): Array<ScriptStep> {
         var end = start
         while end < size && azsBufferByte(script, end) != 59 then end = end + 1
         var word = start
-        while word < end && azsBufferByte(script, word) == 32 then word = word + 1
+        while word < end && azsBufferByte(script, word) <= 32 then word = word + 1
         if word < end {
             fin wordEnd = scriptSkipWord(script, word, end)
             fin name = scriptWord(script, word, wordEnd)
@@ -93,7 +93,7 @@ func parseScript(script: Long): Array<ScriptStep> {
                 "rrelease" then steps.add(ScriptStep(12, 0, 0, 0, 0))
                 "scroll" then steps.add(ScriptStep(13, scriptNumber(script, argument, end), 0, 0, 0))
                 "menu" then steps.add(ScriptStep(14, 0, 0, textStart, end))
-                else { }
+                else { println("script: no step '${name}'") }
             }
         }
         start = end + 1

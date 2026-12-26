@@ -279,44 +279,28 @@ func popupAddEntity(studio: Studio!, call: Invocation&): Unit {
 
 @Command(title: "Select Tool", menu: "View", group: 0, order: 0, key: "1", hotkey: "q")
 func toolSelect(studio: Studio!, call: Invocation&): Unit {
-    studio.roadPlacement = 0
-    studio.foliageBrush.mode = 0
-    studio.pluginTool = ""
-    studio.pluginToolOwner = ""
-    studio.pluginHit = .()
+    studio.putToolsDown()
     studio.tool = 0
     studio.changed()
 }
 
 @Command(title: "Move Tool", menu: "View", group: 0, order: 1, key: "2", hotkey: "w")
 func toolMove(studio: Studio!, call: Invocation&): Unit {
-    studio.roadPlacement = 0
-    studio.foliageBrush.mode = 0
-    studio.pluginTool = ""
-    studio.pluginToolOwner = ""
-    studio.pluginHit = .()
+    studio.putToolsDown()
     studio.tool = 1
     studio.changed()
 }
 
 @Command(title: "Rotate Tool", menu: "View", group: 0, order: 2, key: "3", hotkey: "e")
 func toolRotate(studio: Studio!, call: Invocation&): Unit {
-    studio.roadPlacement = 0
-    studio.foliageBrush.mode = 0
-    studio.pluginTool = ""
-    studio.pluginToolOwner = ""
-    studio.pluginHit = .()
+    studio.putToolsDown()
     studio.tool = 2
     studio.changed()
 }
 
 @Command(title: "Scale Tool", menu: "View", group: 0, order: 3, key: "4", hotkey: "r")
 func toolScale(studio: Studio!, call: Invocation&): Unit {
-    studio.roadPlacement = 0
-    studio.foliageBrush.mode = 0
-    studio.pluginTool = ""
-    studio.pluginToolOwner = ""
-    studio.pluginHit = .()
+    studio.putToolsDown()
     studio.tool = 3
     studio.changed()
 }

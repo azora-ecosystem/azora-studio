@@ -57,12 +57,14 @@ func addAtmosphere(studio: Studio!, call: Invocation&) {
 
 @Command(title: "Add Vehicle Start", menu: "World", group: 2, order: 0)
 func addVehicleStart(studio: Studio!, call: Invocation&) {
+    studio.putToolsDown()
     studio.roadPlacement = 5
     studio.message("Click the ground or pavement to place a vehicle start")
 }
 
 @Command(title: "Place Forest Grove", menu: "World", group: 0, order: 2)
 func placeForestGrove(studio: Studio!, call: Invocation&) {
+    studio.putToolsDown()
     studio.roadPlacement = 6
     studio.message("Click the terrain to plant a forest grove")
 }
@@ -97,26 +99,29 @@ func placeRoadPoints(studio: Studio!, call: Invocation&) {
         return
     }
     studio.roadTarget = entity
-    studio.roadPlacement = if studio.roadPlacement == 1 then 0 else 1
-    studio.pluginTool = ""
-    studio.pluginToolOwner = ""
+    fin mode = if studio.roadPlacement == 1 then 0 else 1
+    studio.putToolsDown()
+    studio.roadPlacement = mode
     studio.message(if studio.roadPlacement == 1 then "Click the terrain to add road points in order" else "Road point placement ended")
 }
 
 @Command(title: "Place T-Junction", menu: "World", group: 4, order: 0)
 func placeRoadT(studio: Studio!, call: Invocation&) {
+    studio.putToolsDown()
     studio.roadPlacement = 2
     studio.message("Click the terrain to place a T-junction")
 }
 
 @Command(title: "Place Crossroads", menu: "World", group: 4, order: 1)
 func placeRoadX(studio: Studio!, call: Invocation&) {
+    studio.putToolsDown()
     studio.roadPlacement = 3
     studio.message("Click the terrain to place a crossroads")
 }
 
 @Command(title: "Place Roundabout", menu: "World", group: 4, order: 2)
 func placeRoadRoundabout(studio: Studio!, call: Invocation&) {
+    studio.putToolsDown()
     studio.roadPlacement = 4
     studio.message("Click the terrain to place a roundabout")
 }
