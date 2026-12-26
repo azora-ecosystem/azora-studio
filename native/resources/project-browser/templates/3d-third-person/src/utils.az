@@ -126,7 +126,7 @@ func collideWithSolid(body: ArenaCollider!, solid: ArenaCollider&, player: Bool,
     fin half: Vec3 = .(solid.half.x, halfY, solid.half.z)
     fin center = solid.center.add(.(0.0, halfY - solid.half.y, 0.0))
     when boxContact3d(body.center, body.half, center, half) {
-        .Touching(contact) -> {
+        .Touching(contact) {
             fin rise = center.y + half.y - (body.center.y - body.half.y)
             // While grounded, cross a low stair riser without stopping at its face.
             if player && canStep && contact.normal.y == 0.0 && rise > 0.0 && rise <= 0.25 && body.velocity.y <= 0.0 {
@@ -140,13 +140,13 @@ func collideWithSolid(body: ArenaCollider!, solid: ArenaCollider&, player: Bool,
                 if contact.normal.y > 0.5 then body.supported = true
             }
         }
-        .Separate() -> {}
+        .Separate() {}
     }
 }
 
 func collideMoving(a: ArenaCollider!, b: ArenaCollider!) {
     when boxContact3d(a.center, a.half, b.center, b.half) {
-        .Touching(contact) -> {
+        .Touching(contact) {
             fin sum = a.inverseMass + b.inverseMass
             fin normal = contact.normal
             fin separation = normal.scale((contact.penetration + 0.0001) / sum)
@@ -162,7 +162,7 @@ func collideMoving(a: ArenaCollider!, b: ArenaCollider!) {
             if normal.y > 0.5 then a.supported = true
             if normal.y < -0.5 then b.supported = true
         }
-        .Separate() -> {}
+        .Separate() {}
     }
 }
 

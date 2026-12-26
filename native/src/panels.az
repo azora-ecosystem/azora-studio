@@ -87,12 +87,12 @@ func entityIcon(studio: Studio&, entity: Entity): String {
         return "puzzle"
     }
     return when {
-        storageHas<Camera3d>(storageOf(studio.scene), entity) -> "video"
-        storageHas<Light3d>(storageOf(studio.scene), entity) -> "sun"
-        storageHas<HeightfieldTerrain>(storageOf(studio.scene), entity) -> "mountain"
-        storageHas<Mesh3d>(storageOf(studio.scene), entity) -> "box"
-        storageHas<Sprite>(storageOf(studio.scene), entity) -> "image"
-        else -> "circle-dashed"
+        storageHas<Camera3d>(storageOf(studio.scene), entity) then "video"
+        storageHas<Light3d>(storageOf(studio.scene), entity) then "sun"
+        storageHas<HeightfieldTerrain>(storageOf(studio.scene), entity) then "mountain"
+        storageHas<Mesh3d>(storageOf(studio.scene), entity) then "box"
+        storageHas<Sprite>(storageOf(studio.scene), entity) then "image"
+        else "circle-dashed"
     }
 }
 
@@ -406,9 +406,9 @@ impl pack AssetsPanel {
 
 func severityColor(severity: Int): Rgba {
     return when severity {
-        0 -> studioTheme.error
-        1 -> studioTheme.warning
-        else -> studioTheme.info
+        0 then studioTheme.error
+        1 then studioTheme.warning
+        else studioTheme.info
     }
 }
 
@@ -444,18 +444,18 @@ impl pack ProblemsPanel {
 // loaded plugins add. Both compose from [Studio] alone, like every panel.
 
 func pluginStateColor(state: Int): Rgba = when state {
-    1 -> studioTheme.yellow
-    2 -> studioTheme.green
-    3, 4 -> studioTheme.error
-    else -> studioTheme.muted
+    1 then studioTheme.yellow
+    2 then studioTheme.green
+    3, 4 then studioTheme.error
+    else studioTheme.muted
 }
 
 func pluginStateLabel(state: Int): String = when state {
-    0 -> "Queued"
-    1 -> "Building"
-    2 -> "Loaded"
-    3 -> "Failed"
-    else -> "Incompatible"
+    0 then "Queued"
+    1 then "Building"
+    2 then "Loaded"
+    3 then "Failed"
+    else "Incompatible"
 }
 
 react func (anchor: Anchor!).renderPreference(command: String, option: String, title: String, selected: Bool, app: App&) {

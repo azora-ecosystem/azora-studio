@@ -72,28 +72,28 @@ func parseScript(script: Long): Array<ScriptStep> {
             fin second = scriptSkipWord(script, argument, end)
             fin textStart = if argument < end then argument + 1 else end
             when name {
-                "wait" -> steps.add(ScriptStep(0, scriptNumber(script, argument, end), 0, 0, 0))
-                "waitPlay" -> steps.add(ScriptStep(15, scriptNumber(script, argument, end), 0, 0, 0))
-                "command" -> steps.add(ScriptStep(1, 0, 0, textStart, end))
-                "click" -> steps.add(ScriptStep(2, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
-                "dclick" -> {
+                "wait" then steps.add(ScriptStep(0, scriptNumber(script, argument, end), 0, 0, 0))
+                "waitPlay" then steps.add(ScriptStep(15, scriptNumber(script, argument, end), 0, 0, 0))
+                "command" then steps.add(ScriptStep(1, 0, 0, textStart, end))
+                "click" then steps.add(ScriptStep(2, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
+                "dclick" {
                     fin click: ScriptStep = .(2, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0)
                     steps.add(click)
                     steps.add(click)
                 }
-                "type" -> steps.add(ScriptStep(3, 0, 0, textStart, end))
-                "key" -> steps.add(ScriptStep(4, scriptNumber(script, argument, end), 0, 0, 0))
-                "quit" -> steps.add(ScriptStep(5, 0, 0, 0, 0))
-                "meta" -> steps.add(ScriptStep(6, scriptNumber(script, argument, end), 0, 0, 0))
-                "shot" -> steps.add(ScriptStep(7, 0, 0, textStart, end))
-                "move" -> steps.add(ScriptStep(8, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
-                "press" -> steps.add(ScriptStep(9, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
-                "release" -> steps.add(ScriptStep(10, 0, 0, 0, 0))
-                "rpress" -> steps.add(ScriptStep(11, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
-                "rrelease" -> steps.add(ScriptStep(12, 0, 0, 0, 0))
-                "scroll" -> steps.add(ScriptStep(13, scriptNumber(script, argument, end), 0, 0, 0))
-                "menu" -> steps.add(ScriptStep(14, 0, 0, textStart, end))
-                else -> { }
+                "type" then steps.add(ScriptStep(3, 0, 0, textStart, end))
+                "key" then steps.add(ScriptStep(4, scriptNumber(script, argument, end), 0, 0, 0))
+                "quit" then steps.add(ScriptStep(5, 0, 0, 0, 0))
+                "meta" then steps.add(ScriptStep(6, scriptNumber(script, argument, end), 0, 0, 0))
+                "shot" then steps.add(ScriptStep(7, 0, 0, textStart, end))
+                "move" then steps.add(ScriptStep(8, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
+                "press" then steps.add(ScriptStep(9, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
+                "release" then steps.add(ScriptStep(10, 0, 0, 0, 0))
+                "rpress" then steps.add(ScriptStep(11, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
+                "rrelease" then steps.add(ScriptStep(12, 0, 0, 0, 0))
+                "scroll" then steps.add(ScriptStep(13, scriptNumber(script, argument, end), 0, 0, 0))
+                "menu" then steps.add(ScriptStep(14, 0, 0, textStart, end))
+                else { }
             }
         }
         start = end + 1
@@ -155,40 +155,40 @@ impl ScriptPlayer {
         if step.kind == 15 && gameFrames >= 0 && gameFrames < (step.a as Long) then return cue
         self.index++
         when step.kind {
-            0 -> { self.waitUntil = frames + step.a }
-            15 -> { println("script: published game frames ${gameFrames}") }
-            1 -> {
+            0 { self.waitUntil = frames + step.a }
+            15 { println("script: published game frames ${gameFrames}") }
+            1 {
                 fin end = scriptSkipWord(self.script, step.start, step.end)
                 cue.command = scriptWord(self.script, step.start, end)
                 if end < step.end then cue.argument = scriptWord(self.script, end + 1, step.end)
             }
-            14 -> { cue.menu = scriptWord(self.script, step.start, step.end) }
-            2 -> {
+            14 { cue.menu = scriptWord(self.script, step.start, step.end) }
+            2 {
                 self.point(step)
                 cue.click = true
             }
-            3 -> { cue.typed = scriptWord(self.script, step.start, step.end) }
-            4 -> { cue.key = step.a }
-            5 -> { app.quit() }
-            6 -> {
+            3 { cue.typed = scriptWord(self.script, step.start, step.end) }
+            4 { cue.key = step.a }
+            5 { app.quit() }
+            6 {
                 cue.key = step.a
                 cue.meta = true
             }
-            7 -> { cue.shot = scriptWord(self.script, step.start, step.end) }
-            8 -> { self.point(step) }
-            9 -> {
+            7 { cue.shot = scriptWord(self.script, step.start, step.end) }
+            8 { self.point(step) }
+            9 {
                 self.point(step)
                 self.down = true
             }
-            10 -> { self.down = false }
-            11 -> {
+            10 { self.down = false }
+            11 {
                 self.point(step)
                 self.rightDown = true
                 cue.rightClick = true
             }
-            12 -> { self.rightDown = false }
-            13 -> { cue.scroll = step.a as Double }
-            else -> { }
+            12 { self.rightDown = false }
+            13 { cue.scroll = step.a as Double }
+            else { }
         }
         return cue
     }

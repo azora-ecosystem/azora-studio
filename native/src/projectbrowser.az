@@ -55,18 +55,18 @@ func projectTemplates(root: String): Array<ProjectTemplate> {
         if manifest != 0 {
             fin metadata = decodeSerialValue(azsBufferText(manifest), serializerOptions()) catch SerialValue.Null
             when metadata {
-                .Object(fields) -> {
+                .Object(fields) {
                     for field in fields {
                         when field.name {
-                            "title" -> { item.title = serialAsText(field.value) catch folder }
-                            "icon" -> { item.icon = serialAsText(field.value) catch "box" }
-                            "color" -> { item.color = serialAsText(field.value) catch "" }
-                            "order" -> { item.order = serialAsInt(field.value) catch 1000 }
-                            else -> { }
+                            "title" { item.title = serialAsText(field.value) catch folder }
+                            "icon" { item.icon = serialAsText(field.value) catch "box" }
+                            "color" { item.color = serialAsText(field.value) catch "" }
+                            "order" { item.order = serialAsInt(field.value) catch 1000 }
+                            else { }
                         }
                     }
                 }
-                else -> { }
+                else { }
             }
             azsBufferClose(manifest)
         }

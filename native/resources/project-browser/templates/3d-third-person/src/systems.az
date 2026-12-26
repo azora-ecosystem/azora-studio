@@ -109,10 +109,10 @@ func presentThirdPerson(frame: Game!, players: @query [ThirdPersonPlayer!, Arena
         fin skin = storageIndexOf<SkinnedMesh>(skins, player.sam)
         if skin >= 0 {
             fin clip = when {
-                !arena.grounded -> samJump()
-                walking && player.running -> samRun()
-                walking -> samWalk()
-                else -> samIdle()
+                !arena.grounded then samJump()
+                walking && player.running then samRun()
+                walking then samWalk()
+                else samIdle()
             }
             animateSam(skins.values[skin], clip, dt)
         }

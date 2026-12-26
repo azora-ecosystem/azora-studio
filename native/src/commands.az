@@ -34,8 +34,8 @@ import studio.play
 func hasProjectPackages(manifest: String): Bool {
     fin root = decodeSerialValue(manifest, serializerOptions()) catch SerialValue.Null
     return when root {
-        .Object(fields) -> memberAt(fields, "dependencies") >= 0
-        else -> indexOf(manifest, "dependencies:") >= 0
+        .Object(fields) then memberAt(fields, "dependencies") >= 0
+        else indexOf(manifest, "dependencies:") >= 0
     }
 }
 
@@ -82,15 +82,15 @@ func readPresets(text: String): Array<EntityPresetSlot> {
     var presets: Array<EntityPresetSlot> = []
     fin root = decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
     when root {
-        .Object(members) -> {
+        .Object(members) {
             fin listAt = presetMember(members, "presets")
             if listAt < 0 then return presets
             when members[listAt].value {
-                .Array(items) -> {
+                .Array(items) {
                     var index = 0
                     while index < items.size {
                         when items[index] {
-                            .Object(fields) -> {
+                            .Object(fields) {
                                 fin nameAt = presetMember(fields, "name")
                                 fin iconAt = presetMember(fields, "icon")
                                 fin componentsAt = presetMember(fields, "components")
@@ -101,15 +101,15 @@ func readPresets(text: String): Array<EntityPresetSlot> {
                                         encodeSerialValue(fields[componentsAt].value, serializerOptions()) catch "{}"))
                                 }
                             }
-                            else -> { }
+                            else { }
                         }
                         index++
                     }
                 }
-                else -> { }
+                else { }
             }
         }
-        else -> { }
+        else { }
     }
     return presets
 }
@@ -353,10 +353,10 @@ func viewportQualityMenu(studio: Studio!, call: Invocation&) {
 }
 
 func parseViewportQuality(text: String): ViewportQuality = when text {
-    "Low" -> .Low
-    "Medium" -> .Medium
-    "Ultra" -> .Ultra
-    else -> .High
+    "Low" then .Low
+    "Medium" then .Medium
+    "Ultra" then .Ultra
+    else .High
 }
 
 @Command
@@ -532,7 +532,7 @@ func loadRenderPreferences(studio: Studio!, home: String) {
     if source == "" then return
     fin document = decodeSerialValue(source, serializerOptions()) catch SerialValue.Null
     when document {
-        .Object(fields) -> {
+        .Object(fields) {
             studio.indirectLighting = memberText(fields, "lighting", "photon") != "standard"
             studio.virtualShadows = memberText(fields, "shadows", "virtual") != "computed"
             fin upscaling = memberText(fields, "upscaling", "temporal")
@@ -554,7 +554,7 @@ func loadRenderPreferences(studio: Studio!, home: String) {
                 studio.pauseViewportDuringPlay = serialAsBool(fields[pauseViewport].value) catch true
             }
         }
-        else -> {}
+        else {}
     }
 }
 
@@ -649,9 +649,9 @@ func setProjectName(studio: Studio!, text: String) {
 @Command
 func preferencesGameCamera(studio: Studio!, call: Invocation&) {
     fin mode: GameCameraPreference = when call.text {
-        "scene" -> .Scene
-        "engine" -> .Engine
-        else -> .ProjectDefault
+        "scene" then .Scene
+        "engine" then .Engine
+        else .ProjectDefault
     }
     if !studio.sceneGame || mode == studio.gameCamera then return
     fin value: SerialValue = if mode == .ProjectDefault then .Null else .Bool(mode == .Scene)

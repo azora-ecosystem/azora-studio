@@ -109,10 +109,10 @@ pack Theme derives Clone {
 fin studioTheme: Theme = .()
 
 func hexDigit(code: Int): Int = when {
-    code >= 48 && code <= 57 -> code - 48
-    code >= 65 && code <= 70 -> code - 55
-    code >= 97 && code <= 102 -> code - 87
-    else -> -1
+    code >= 48 && code <= 57 then code - 48
+    code >= 65 && code <= 70 then code - 55
+    code >= 97 && code <= 102 then code - 87
+    else -1
 }
 
 /** `#RRGGBB` or `#RRGGBBAA` as a colour, or [fallback] when it is neither. */
@@ -145,7 +145,7 @@ scope return for i: Int in 0..<fields.size {
 func loadTheme(text: String): Bool {
     fin root = decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
     when root {
-        .Object(fields) -> {
+        .Object(fields) {
             inline for f in reflect<Theme>.fields {
                 fin at = themeMember(fields, f.name)
                 if at >= 0 {
@@ -162,7 +162,7 @@ func loadTheme(text: String): Bool {
             }
             return true
         }
-        else -> return false
+        else return false
     }
 }
 
@@ -196,16 +196,16 @@ func dockStyle(): DockStyle {
 
 /** The palette color used for a component category in the picker and inspector. */
 func componentCategoryColor(category: String): Rgba = when category {
-    "Rendering" -> studioTheme.componentRendering
-    "Lighting" -> studioTheme.blue
-    "Water" -> studioTheme.cyan
-    "Terrain", "Landscape" -> studioTheme.green
-    "Gameplay", "Vehicles" -> studioTheme.orange
-    "Physics" -> studioTheme.yellow
-    "Weather", "Atmosphere" -> studioTheme.teal
-    "Roads", "Paths", "2D" -> studioTheme.pink
-    "Effects", "World", "Plugins" -> studioTheme.purple
-    else -> studioTheme.muted
+    "Rendering" then studioTheme.componentRendering
+    "Lighting" then studioTheme.blue
+    "Water" then studioTheme.cyan
+    "Terrain", "Landscape" then studioTheme.green
+    "Gameplay", "Vehicles" then studioTheme.orange
+    "Physics" then studioTheme.yellow
+    "Weather", "Atmosphere" then studioTheme.teal
+    "Roads", "Paths", "2D" then studioTheme.pink
+    "Effects", "World", "Plugins" then studioTheme.purple
+    else studioTheme.muted
 }
 
 // ── Tokens as modifier links ────────────────────────────────────────────

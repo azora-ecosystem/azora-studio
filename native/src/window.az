@@ -215,10 +215,10 @@ impl pack TopBar {
 impl pack StatusBar {
     react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
         fin tint = when studio.statusKind {
-            3 -> studioTheme.error
-            1 -> studioTheme.warning
-            2 -> studioTheme.green
-            else -> studioTheme.faint
+            3 then studioTheme.error
+            1 then studioTheme.warning
+            2 then studioTheme.green
+            else studioTheme.faint
         }
         fin errors = studio.countProblems(0)
         fin warnings = studio.countProblems(1)
@@ -315,7 +315,7 @@ react func (anchor: Anchor!).addComponentOption(studio: Studio&, app: App&, opti
 /** Rows of the active popup. */
 react func (anchor: Anchor!).popupRows(studio: Studio&, app: App&) {
     when studio.popup.kind {
-        "addComponent" -> {
+        "addComponent" {
             Text("ADD COMPONENT", modifier: ::fillMaxWidth().height(26.0).padding(start: 10.0).caption(), key: "caption")
             fin options = addComponentOptions(studio)
             var category = ""
@@ -328,7 +328,7 @@ react func (anchor: Anchor!).popupRows(studio: Studio&, app: App&) {
                 anchor.addComponentOption(studio, app, option)
             }
         }
-        "addEntity" -> {
+        "addEntity" {
             Text("ADD ENTITY", modifier: ::fillMaxWidth().height(26.0).padding(start: 10.0).caption(), key: "caption")
             var index = 0
             while index < studio.presets.size {
@@ -341,7 +341,7 @@ react func (anchor: Anchor!).popupRows(studio: Studio&, app: App&) {
                 index++
             }
         }
-        "viewportQuality" -> {
+        "viewportQuality" {
             fin choices: Array<ViewportQuality> = [.Low, .Medium, .High, .Ultra]
             for quality in choices {
                 fin label = viewportQualityLabel(quality)
@@ -354,7 +354,7 @@ react func (anchor: Anchor!).popupRows(studio: Studio&, app: App&) {
                 }
             }
         }
-        else -> { }
+        else { }
     }
 }
 
@@ -1248,13 +1248,13 @@ react func main() {
                     studio.busy = action != "inspect"
                     if action != "inspect" { studio.output("$ azora ${action}\n") }
                     studio.notify(when action {
-                        "android-devices" -> "Looking for Android devices…"
-                        "android-build" -> "Building Android APK…"
-                        "android-run" -> "Building and deploying to ${studio.androidDevice}…"
-                        "inspect" -> "Checking ${studio.entrySource}…"
-                        "play" -> "Building and running the app…"
-                        "pie" -> "Building the game to play in the viewport…"
-                        else -> "Building with the native compiler…"
+                        "android-devices" then "Looking for Android devices…"
+                        "android-build" then "Building Android APK…"
+                        "android-run" then "Building and deploying to ${studio.androidDevice}…"
+                        "inspect" then "Checking ${studio.entrySource}…"
+                        "play" then "Building and running the app…"
+                        "pie" then "Building the game to play in the viewport…"
+                        else "Building with the native compiler…"
                     }, 1)
                 }
             } else { studio.notify(azsError(), 3) }
@@ -1279,21 +1279,21 @@ react func main() {
                     studio.output(if output == "" { "$ azora ${studio.processAction}\n(no output)" } else { "$ azora ${studio.processAction}\n${output}" })
                     if result == 0 && studio.processAction == "pie" { startPlaySession(studio, app, root) }
                     else if result == 0 { studio.notify(when studio.processAction {
-                        "android-run" -> "Running on ${studio.androidDevice} · Vulkan"
-                        "android-build" -> "Android APK built · .azora-build/vulkan-android"
-                        "play" -> "Run finished"
-                        "build" -> "Build succeeded"
-                        else -> "Check finished"
+                        "android-run" then "Running on ${studio.androidDevice} · Vulkan"
+                        "android-build" then "Android APK built · .azora-build/vulkan-android"
+                        "play" then "Run finished"
+                        "build" then "Build succeeded"
+                        else "Check finished"
                     }, 2) }
                     else {
                         fin action = when studio.processAction {
-                            "android-run" -> "Run on Android"
-                            "android-devices" -> "Find Android devices"
-                            "android-build" -> "Build Android APK"
-                            "pie" -> "Play in Viewport"
-                            "play" -> "Run"
-                            "build" -> "Build"
-                            else -> "Check"
+                            "android-run" then "Run on Android"
+                            "android-devices" then "Find Android devices"
+                            "android-build" then "Build Android APK"
+                            "pie" then "Play in Viewport"
+                            "play" then "Run"
+                            "build" then "Build"
+                            else "Check"
                         }
                         studio.showPanel = "ConsolePanel"
                         studio.notify("${action} failed (exit ${result}) · See Console for details", 3)

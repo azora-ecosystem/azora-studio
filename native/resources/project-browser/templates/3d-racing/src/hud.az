@@ -185,12 +185,12 @@ func raceButton(window: App&, id: Int): RaceButton {
     fin bottom = h - u * 0.39
     fin right = w - 0.52*u
     return when id {
-        0 -> .(0.52*u, bottom - 1.68*u, 1.68*u, 1.68*u)
-        2 -> .(right - 0.88*u, bottom - 1.64*u, 0.88*u, 1.64*u)
-        3 -> .(right - 2.10*u, bottom - 1.26*u, 1.05*u, 1.26*u)
-        4 -> .(0.68*u, bottom - 2.40*u, 1.36*u, 0.56*u)
-        5 -> .(w*0.5 - 1.30*u, 0.16*u, 1.22*u, 0.44*u)
-        else -> .(w*0.5 + 0.08*u, 0.16*u, 1.22*u, 0.44*u)
+        0 then .(0.52*u, bottom - 1.68*u, 1.68*u, 1.68*u)
+        2 then .(right - 0.88*u, bottom - 1.64*u, 0.88*u, 1.64*u)
+        3 then .(right - 2.10*u, bottom - 1.26*u, 1.05*u, 1.26*u)
+        4 then .(0.68*u, bottom - 2.40*u, 1.36*u, 0.56*u)
+        5 then .(w*0.5 - 1.30*u, 0.16*u, 1.22*u, 0.44*u)
+        else .(w*0.5 + 0.08*u, 0.16*u, 1.22*u, 0.44*u)
     }
 }
 
@@ -239,7 +239,7 @@ func raceTouchHud(window: App!) {
         fin round = if i < 4 then b.w*0.19 else b.h*0.48
         fin cx = b.x + b.w*0.5
         fin cy = b.y + b.h*(if i < 4 then 0.73 else 0.5)
-        fin label = when i { 2 -> "GAS" 3 -> "BRAKE" 4 -> "DRIFT" 5 -> "CAMERA" else -> "RESET" }
+        fin label = when i { 2 then "GAS" 3 then "BRAKE" 4 then "DRIFT" 5 then "CAMERA" else "RESET" }
         fin size = b.w * (if i == 2 then 0.225 else if i == 3 then 0.166 else if i == 4 then 0.155 else 0.129)
         window.uiRoundRectGradient(b.x,b.y,b.w,b.h,round,hudTop,hudBottom)
         window.uiRoundRect(b.x,b.y,b.w,b.h,round,ink.r,ink.g,ink.b, if pressed then 0.39 else if i < 4 then 0.09 else 0.0)
@@ -294,7 +294,7 @@ func drawCountdown(window: App!, w: Double, h: Double, clock: Double) {
 /** Which one is first, second, third… */
 func placeName(place: Int): String {
     fin last = if place % 100 / 10 == 1 then 0 else place % 10
-    return "${place}${when last { 1 -> "ST" 2 -> "ND" 3 -> "RD" else -> "TH" }}"
+    return "${place}${when last { 1 then "ST" 2 then "ND" 3 then "RD" else "TH" }}"
 }
 
 /** The player's place among the racers, and how far ahead the next car is. */

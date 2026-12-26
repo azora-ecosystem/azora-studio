@@ -72,16 +72,16 @@ impl pack Label {
         centerInk: Bool = false
     ): Entity {
         fin font = when {
-            bold -> uiFontSemibold
-            mono -> uiFontMonospace
-            else -> uiFontRegular
+            bold then uiFontSemibold
+            mono then uiFontMonospace
+            else uiFontRegular
         }
         fin width = app.uiTextWidthFont(text, size, font) + 2.0
         fin look = Modifier::width(width).fontSize(size).ink(color).textAlign(.Start)
         fin styled = when {
-            bold -> look.semibold()
-            mono -> look.monospace()
-            else -> take look
+            bold then look.semibold()
+            mono then look.monospace()
+            else take look
         }
         return Text(text, modifier: if centerInk then styled.centerTextInk() else styled, :key)
     }

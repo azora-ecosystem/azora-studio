@@ -58,11 +58,11 @@ func rigSam(world: World!, actor: Entity) {
         fin wrist = skinJoint(world,elbow,"Wrist ${suffix}",arm+3,.(0.49*sign,1.09,0.195))
         for digit: Int in 0..<5 {
             fin label = when digit {
-                0 -> "Index"
-                1 -> "Middle"
-                2 -> "Little"
-                3 -> "Ring"
-                else -> "Thumb"
+                0 then "Index"
+                1 then "Middle"
+                2 then "Little"
+                3 then "Ring"
+                else "Thumb"
             }
             fin x: Double = if digit == 4 then 0.49 else 0.53+0.009*(digit as Double)
             fin z: Double = if digit == 4 then 0.25 else if digit == 2 then 0.249 else if digit == 3 then 0.268 else 0.306-0.017*(digit as Double)

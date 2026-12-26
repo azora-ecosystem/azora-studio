@@ -25,12 +25,12 @@ func boxOf(window: App&, hold: Hold): ScreenBox {
     fin bottom = h - u * 0.39
     fin right = w - 0.52 * u
     return when hold {
-        .Wheel -> .(0.52 * u, bottom - 1.68 * u, 1.68 * u, 1.68 * u)
-        .Gas -> .(right - 0.88 * u, bottom - 1.64 * u, 0.88 * u, 1.64 * u)
-        .Brake -> .(right - 2.10 * u, bottom - 1.26 * u, 1.05 * u, 1.26 * u)
-        .Drift -> .(0.68 * u, bottom - 2.40 * u, 1.36 * u, 0.56 * u)
-        .View -> .(w - 2.72 * u, bottom - 2.40 * u, 1.05 * u, 0.44 * u)
-        .Again -> .(w - 1.57 * u, bottom - 2.40 * u, 1.05 * u, 0.44 * u)
+        .Wheel then .(0.52 * u, bottom - 1.68 * u, 1.68 * u, 1.68 * u)
+        .Gas then .(right - 0.88 * u, bottom - 1.64 * u, 0.88 * u, 1.64 * u)
+        .Brake then .(right - 2.10 * u, bottom - 1.26 * u, 1.05 * u, 1.26 * u)
+        .Drift then .(0.68 * u, bottom - 2.40 * u, 1.36 * u, 0.56 * u)
+        .View then .(w - 2.72 * u, bottom - 2.40 * u, 1.05 * u, 0.44 * u)
+        .Again then .(w - 1.57 * u, bottom - 2.40 * u, 1.05 * u, 0.44 * u)
     }
 }
 

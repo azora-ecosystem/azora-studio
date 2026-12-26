@@ -60,12 +60,12 @@ func readReleases(text: String, catalogUrl: String, releases: Array<StudioVersio
     var schema = 0
     var foundList = false
     when data {
-        .Object(members) -> {
+        .Object(members) {
             for member in members {
                 if member.name == "schema" then schema = serialAsInt(member.value) catch 0
                 if member.name != "studio" then continue
                 when member.value {
-                    .Array(entries) -> {
+                    .Array(entries) {
                         foundList = true
                         for entry in entries {
                             var version = ""
@@ -74,7 +74,7 @@ func readReleases(text: String, catalogUrl: String, releases: Array<StudioVersio
                             var label = ""
                             var build = 0
                             when entry {
-                                .Object(fields) -> {
+                                .Object(fields) {
                                     for field in fields {
                                         if field.name == "version" then version = serialAsText(field.value) catch ""
                                         if field.name == "file" then file = serialAsText(field.value) catch ""
@@ -83,18 +83,18 @@ func readReleases(text: String, catalogUrl: String, releases: Array<StudioVersio
                                         if field.name == "versionCode" then build = serialAsInt(field.value) catch 0
                                     }
                                 }
-                                else -> { }
+                                else { }
                             }
                             if releaseFilePart(version) && releaseFilePart(label) && build > 0 && releaseFilePart(file) && endsWith(file, ".zip") && releaseDigest(digest) {
                                 releases.add(StudioVersion(version, "", false, label, 0, build, "${base}${file}", digest))
                             }
                         }
                     }
-                    else -> { }
+                    else { }
                 }
             }
         }
-        else -> { }
+        else { }
     }
     return schema == 1 && foundList
 }

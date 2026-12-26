@@ -12,17 +12,17 @@ func projectManifestWithSetting(source: String, key: String, value: SerialValue)
     var fields = arrayListOf<SerialField>()
     var details = arrayListOf<SerialField>()
     when data {
-        .Object(members) -> {
+        .Object(members) {
             for member in members {
                 if member.name == "project" {
                     when member.value {
-                        .Object(original) -> { for field in original { if field.name != key then details.add(field.clone()) } }
-                        else -> return ""
+                        .Object(original) { for field in original { if field.name != key then details.add(field.clone()) } }
+                        else return ""
                     }
                 } else { fields.add(member.clone()) }
             }
         }
-        else -> return ""
+        else return ""
     }
     if value != .Null then details.add(SerialField(key, take value))
     fields.add(SerialField("project", SerialValue.Object(take details)))
@@ -129,38 +129,38 @@ func projectFiles(project: Long): ProjectFiles {
     var sceneGame = false
     var gameCamera: GameCameraPreference = .ProjectDefault
     when data {
-        .Object(members) -> {
+        .Object(members) {
             for member in members {
                 if member.name == "project" {
                     when member.value {
-                        .Object(fields) -> {
+                        .Object(fields) {
                             for field in fields {
                                 when field.value {
-                                    .Text(text) -> {
+                                    .Text(text) {
                                         if field.name == "entry" && endsWith(text, ".az") && indexOf(text, "/") < 0 then entry = text
                                         if field.name == "src" && text != "" && indexOf(text, "..") < 0 && !startsWith(text, "/") then folder = text
                                         if field.name == "scene" && isProjectScenePath(text) then scene = text
                                         if field.name == "name" then name = trim(text)
                                     }
-                                    .Bool(enabled) -> {
+                                    .Bool(enabled) {
                                         if field.name == "editorSceneCamera" then editorSceneCamera = enabled
                                         if field.name == "useSceneCamera" then gameCamera = if enabled then .Scene else .Engine
                                     }
-                                    else -> { }
+                                    else { }
                                 }
                             }
                         }
-                        else -> { }
+                        else { }
                     }
                 } else if member.name == "dependencies" {
                     when member.value {
-                        .Object(fields) -> { for field in fields { if field.name == "azora-game" then sceneGame = true } }
-                        else -> { }
+                        .Object(fields) { for field in fields { if field.name == "azora-game" then sceneGame = true } }
+                        else { }
                     }
                 }
             }
         }
-        else -> { }
+        else { }
     }
     return .("${folder}/${entry}", "${scene}", name, editorSceneCamera, sceneGame, gameCamera)
 }
@@ -173,9 +173,9 @@ func documentPanel(path: String, entry: String): String = if path == entry then 
 
 /** The project file dock [panel] edits, or "" when it edits none. */
 func panelDocument(panel: String, entry: String): String = when {
-    panel == "CodePanel" -> entry
-    startsWith(panel, filePanelPrefix) -> substring(panel, stringLength(filePanelPrefix), stringLength(panel))
-    else -> ""
+    panel == "CodePanel" then entry
+    startsWith(panel, filePanelPrefix) then substring(panel, stringLength(filePanelPrefix), stringLength(panel))
+    else ""
 }
 
 /** How many edits undo can walk back. */

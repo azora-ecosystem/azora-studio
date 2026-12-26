@@ -206,10 +206,10 @@ pack Popup derives Clone {
 enum ViewportQuality { Low, Medium, High, Ultra }
 
 func viewportQualityLabel(quality: ViewportQuality): String = when quality {
-    .Low -> "Low"
-    .Medium -> "Medium"
-    .High -> "High"
-    .Ultra -> "Ultra"
+    .Low then "Low"
+    .Medium then "Medium"
+    .High then "High"
+    .Ultra then "Ultra"
 }
 
 // ── Plugins ─────────────────────────────────────────────────────────────
@@ -629,30 +629,30 @@ func readFileKinds(text: String): Array<FileKind> {
     var kinds: Array<FileKind> = []
     fin root = decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
     when root {
-        .Object(members) -> {
+        .Object(members) {
             var index = 0
             while index < members.size {
                 when members[index].value {
-                    .Object(fields) -> {
+                    .Object(fields) {
                         var kind: FileKind = .(members[index].name)
                         var field = 0
                         while field < fields.size {
                             when fields[field].name {
-                                "icon" -> { kind.icon = serialAsText(fields[field].value) catch kind.icon }
-                                "color" -> { kind.color = serialAsText(fields[field].value) catch kind.color }
-                                "text" -> { kind.text = serialAsBool(fields[field].value) catch false }
-                                else -> { }
+                                "icon" { kind.icon = serialAsText(fields[field].value) catch kind.icon }
+                                "color" { kind.color = serialAsText(fields[field].value) catch kind.color }
+                                "text" { kind.text = serialAsBool(fields[field].value) catch false }
+                                else { }
                             }
                             field++
                         }
                         kinds.add(take kind)
                     }
-                    else -> { }
+                    else { }
                 }
                 index++
             }
         }
-        else -> { }
+        else { }
     }
     return kinds
 }
@@ -1110,8 +1110,8 @@ func clearComponents(world: World!, entity: Entity) {
 func replaceComponents(world: World!, entity: Entity, text: String) {
     fin root = decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
     when root {
-        .Object(fields) -> readComponents(world, entity, fields)
-        else -> { }
+        .Object(fields) then readComponents(world, entity, fields)
+        else { }
     }
 }
 
@@ -1143,9 +1143,9 @@ func removeComponent(world: World!, entity: Entity, component: String) {
 /** [value] kept within [min]..[max]. */
 func clampTo(value: Double, min: Double, max: Double): Double {
     return when {
-        value < min -> min
-        value > max -> max
-        else -> value
+        value < min then min
+        value > max then max
+        else value
     }
 }
 
@@ -1163,17 +1163,17 @@ func fieldNumber(world: World!, entity: Entity, component: String, field: String
                     inline if f.typeName == "Int" { return value.${f.name} as Double }
                     inline if f.typeName == "Vec3" {
                         return when axis {
-                            0 -> value.${f.name}.x
-                            1 -> value.${f.name}.y
-                            else -> value.${f.name}.z
+                            0 then value.${f.name}.x
+                            1 then value.${f.name}.y
+                            else value.${f.name}.z
                         }
                     }
                     inline if f.typeName == "Rgba" {
                         return when axis {
-                            0 -> value.${f.name}.r
-                            1 -> value.${f.name}.g
-                            2 -> value.${f.name}.b
-                            else -> value.${f.name}.a
+                            0 then value.${f.name}.r
+                            1 then value.${f.name}.g
+                            2 then value.${f.name}.b
+                            else value.${f.name}.a
                         }
                     }
                 }
@@ -1212,18 +1212,18 @@ func setFieldNumber(world: World!, entity: Entity, component: String, field: Str
                     inline if f.typeName == "Int" { value.${f.name} = bounded as Int }
                     inline if f.typeName == "Vec3" {
                         when axis {
-                            0 -> { value.${f.name}.x = bounded }
-                            1 -> { value.${f.name}.y = bounded }
-                            else -> { value.${f.name}.z = bounded }
+                            0 { value.${f.name}.x = bounded }
+                            1 { value.${f.name}.y = bounded }
+                            else { value.${f.name}.z = bounded }
                         }
                     }
                     inline if f.typeName == "Rgba" {
                         fin unit = clampTo(number, 0.0, 1.0)
                         when axis {
-                            0 -> { value.${f.name}.r = unit }
-                            1 -> { value.${f.name}.g = unit }
-                            2 -> { value.${f.name}.b = unit }
-                            else -> { value.${f.name}.a = unit }
+                            0 { value.${f.name}.r = unit }
+                            1 { value.${f.name}.g = unit }
+                            2 { value.${f.name}.b = unit }
+                            else { value.${f.name}.a = unit }
                         }
                     }
                 }

@@ -146,13 +146,13 @@ func viewSkyEntity(studio: Studio&): Entity {
 func viewportSkyHour(studio: Studio&): Double {
     fin sky = viewSkyEntity(studio)
     return when {
-        !studio.scene.isAlive(sky) -> 0.0
-        storageHas<AetherSky>(storageOf(studio.scene), sky) -> {
+        !studio.scene.isAlive(sky) then 0.0
+        storageHas<AetherSky>(storageOf(studio.scene), sky) {
             fin atmosphere = storageGet<AetherSky>(storageOf(studio.scene), sky)
             wrapDegrees(runningHour(atmosphere, studio.editorTime.elapsedSecs - studio.skyTimeOffset) * 15.0) / 15.0
         }
-        storageHas<SkyEnvironment>(storageOf(studio.scene), sky) -> storageGet<SkyEnvironment>(storageOf(studio.scene), sky).hour
-        else -> 0.0
+        storageHas<SkyEnvironment>(storageOf(studio.scene), sky) then storageGet<SkyEnvironment>(storageOf(studio.scene), sky).hour
+        else 0.0
     }
 }
 
@@ -249,9 +249,9 @@ func pickMesh(app: App!, studio: Studio!, ray: Ray&): Entity {
             fin local = rayIntoEntity(studio.scene, entity, ray)
             fin half = mesh.size * 0.5
             fin t = when mesh.shape {
-                .Sphere -> rayOriginSphere(local, half)
-                .Plane -> rayBox(local, .(-half, -0.02, -half), .(half, 0.02, half))
-                else -> rayBox(local, .(-half, -half, -half), .(half, half, half))
+                .Sphere then rayOriginSphere(local, half)
+                .Plane then rayBox(local, .(-half, -0.02, -half), .(half, 0.02, half))
+                else rayBox(local, .(-half, -half, -half), .(half, half, half))
             }
             if t >= 0.0 && t < bestDistance {
                 bestDistance = t
@@ -348,19 +348,19 @@ func applyGizmo(studio: Studio!, entity: Entity, rect: ViewRect&, input: FrameIn
         Vec3(studio.gizmoStart.rotation.x, studio.gizmoStart.rotation.y, studio.gizmoStart.rotation.z)
         Vec3(studio.gizmoStart.scale.x, studio.gizmoStart.scale.y, studio.gizmoStart.scale.z))
     when studio.gizmo.mode {
-        0 -> {
+        0 {
             fin delta = studio.gizmo.translation(studio.camera, rect, input.x, input.y)
             transform.translation = v3add(transform.translation, delta)
         }
-        1 -> {
+        1 {
             fin angle = studio.gizmo.rotation(studio.camera, rect, input.x, input.y)
             when studio.gizmo.active {
-                1 -> { transform.rotation.x = transform.rotation.x + angle }
-                2 -> { transform.rotation.y = transform.rotation.y + angle }
-                else -> { transform.rotation.z = transform.rotation.z + angle }
+                1 { transform.rotation.x = transform.rotation.x + angle }
+                2 { transform.rotation.y = transform.rotation.y + angle }
+                else { transform.rotation.z = transform.rotation.z + angle }
             }
         }
-        else -> {
+        else {
             fin factor = studio.gizmo.scaling(studio.camera, rect, input.x, input.y)
             transform.scale = Vec3(transform.scale.x * factor.x, transform.scale.y * factor.y, transform.scale.z * factor.z)
         }
@@ -432,7 +432,7 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
     studio.camera.orthographic = !studio.mode3d
     fin selected = studio.selected()
     when studio.viewDrag {
-        1 -> {
+        1 {
             // The camera is drawn every frame and no panel shows it, so moving
             // it recomposes nothing.
             if input.rightDown {
@@ -449,21 +449,21 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
             }
             studio.viewDrag = 0
         }
-        5 -> {
+        5 {
             if input.down {
                 studio.camera.orbit(input.dx, input.dy)
                 return true
             }
             studio.viewDrag = 0
         }
-        2 -> {
+        2 {
             if input.rightDown || input.middleDown || input.down {
                 studio.camera.pan(input.dx, input.dy, rect)
                 return true
             }
             studio.viewDrag = 0
         }
-        7 -> {
+        7 {
             if input.down && rect.contains(input.x,input.y) {
                 foliagePointer(app,studio,studio.camera.ray(rect,input.x,input.y),false,true)
                 return true
@@ -472,7 +472,7 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
             studio.viewDrag = 0
             return true
         }
-        6 -> {
+        6 {
             // A plugin tool's stroke, from press to release.
             fin ray = studio.camera.ray(rect, input.x, input.y)
             if input.down && rect.contains(input.x, input.y) {
@@ -483,7 +483,7 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
             studio.viewDrag = 0
             return true
         }
-        3 -> {
+        3 {
             if input.down {
                 if studio.scene.isAlive(selected) then applyGizmo(studio, selected, rect, input)
                 return true
@@ -501,14 +501,14 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
             if studio.scene.isAlive(selected) {
                 studio.record(selected, studio.gizmoBefore, studio.scene.getParent(selected).id,
                     when studio.gizmo.mode {
-                        0 -> "move"
-                        1 -> "rotate"
-                        else -> "scale"
+                        0 then "move"
+                        1 then "rotate"
+                        else "scale"
                     })
             }
             return true
         }
-        else -> { }
+        else { }
     }
     if !rect.contains(input.x, input.y) then return false
     if studio.scene.isAlive(studio.portraitPreview) {
@@ -521,9 +521,9 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
     if input.pinch != 0.0 then studio.camera.zoom(input.pinch * 6.0)
     if input.scrollX != 0.0 || input.scrollY != 0.0 {
         when {
-            !input.preciseScroll -> studio.camera.zoom(input.scrollY * 0.35)
-            input.shift || !studio.mode3d -> studio.camera.pan(input.scrollX, input.scrollY, rect)
-            else -> studio.camera.orbit(input.scrollX, input.scrollY)
+            !input.preciseScroll then studio.camera.zoom(input.scrollY * 0.35)
+            input.shift || !studio.mode3d then studio.camera.pan(input.scrollX, input.scrollY, rect)
+            else studio.camera.orbit(input.scrollX, input.scrollY)
         }
     }
     fin hasHandles = hasPoseHandles(studio,selected)
@@ -751,9 +751,9 @@ inline fin streamedViewDistance: Double = 400.0
 
 /** A count as people read it: 980, 48.2k, 1.4M. */
 func countText(count: Int): String = when {
-    count >= 1000000 -> "${fixedDecimal((count as Double)/1000000.0,1)}M"
-    count >= 1000 -> "${fixedDecimal((count as Double)/1000.0,1)}k"
-    else -> "${count}"
+    count >= 1000000 then "${fixedDecimal((count as Double)/1000000.0,1)}M"
+    count >= 1000 then "${fixedDecimal((count as Double)/1000.0,1)}k"
+    else "${count}"
 }
 
 func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {

@@ -85,7 +85,7 @@ func readManifest(text: String, folder: String): Plugin {
     plugin.folder = folder
     fin root = decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
     when root {
-        .Object(fields) -> {
+        .Object(fields) {
             if memberText(fields, "format", "") != "azora-studio-plugin" then return plugin
             plugin.id = memberText(fields, "id", "")
             if !packageId(plugin.id) then plugin.id = ""
@@ -99,12 +99,12 @@ func readManifest(text: String, folder: String): Plugin {
             fin tintAt = memberAt(fields, "tint")
             if tintAt >= 0 {
                 when fields[tintAt].value {
-                    .Object(rgb) -> plugin.tint = .(memberReal(rgb, "r", 0.62), memberReal(rgb, "g", 0.66), memberReal(rgb, "b", 0.6), 1.0)
-                    else -> { }
+                    .Object(rgb) then plugin.tint = .(memberReal(rgb, "r", 0.62), memberReal(rgb, "g", 0.66), memberReal(rgb, "b", 0.6), 1.0)
+                    else { }
                 }
             }
         }
-        else -> { }
+        else { }
     }
     return plugin
 }
@@ -113,22 +113,22 @@ func readManifest(text: String, folder: String): Plugin {
 func listedObjects(text: String, name: String, visit: inline (List<SerialField>&) -> Unit) {
     fin root = decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
     when root {
-        .Object(fields) -> {
+        .Object(fields) {
             fin at = memberAt(fields, name)
             if at < 0 then return
             when fields[at].value {
-                .Array(items) -> {
+                .Array(items) {
                     for i: Int in 0..<items.size {
                         when items[i] {
-                            .Object(entry) -> visit(entry)
-                            else -> { }
+                            .Object(entry) then visit(entry)
+                            else { }
                         }
                     }
                 }
-                else -> { }
+                else { }
             }
         }
-        else -> { }
+        else { }
     }
 }
 
@@ -246,8 +246,8 @@ impl Studio {
                 // second; it is built once it has settled, not half-written.
                 fin settled = azsWallSeconds() - stamp > 1.0
                 when {
-                    !settled -> { }
-                    at < 0 -> {
+                    !settled { }
+                    at < 0 {
                         var found = readManifest(manifest, folder)
                         if found.id != "" && !replacesLegacyEditor(found.id) && self.pluginById(found.id) < 0 {
                             found.stamp = stamp
@@ -258,7 +258,7 @@ impl Studio {
                             self.changed()
                         }
                     }
-                    stamp > self.plugins[at].stamp && self.plugins[at].state != 1 -> {
+                    stamp > self.plugins[at].stamp && self.plugins[at].state != 1 {
                         // The sources changed: read the manifest again and rebuild.
                         var updated = readManifest(manifest, folder)
                         if updated.id != self.plugins[at].id {
@@ -277,7 +277,7 @@ impl Studio {
                         self.plugins[at] = updated
                         self.changed()
                     }
-                    else -> { }
+                    else { }
                 }
             }
             index++
@@ -385,8 +385,8 @@ impl Studio {
             return
         }
         when self.pluginStep {
-            1 -> self.startPluginLink(index)
-            else -> {
+            1 then self.startPluginLink(index)
+            else {
                 self.pluginBuilding = ""
                 self.loadPlugin(app, index, "${folder}/build/plugin-${self.plugins[index].builds}.dylib")
             }
@@ -552,7 +552,7 @@ impl Studio {
         if reply == "" then return
         fin root = decodeSerialValue(reply, serializerOptions()) catch SerialValue.Null
         when root {
-            .Object(fields) -> {
+            .Object(fields) {
                 fin message = memberText(fields, "message", "")
                 if message != "" then self.notify(message, 0)
                 fin failure = memberText(fields, "error", "")
@@ -565,7 +565,7 @@ impl Studio {
                 if hitAt >= 0 {
                     var hit: PluginHit = .()
                     when fields[hitAt].value {
-                        .Object(at) -> {
+                        .Object(at) {
                             hit.valid = true
                             hit.x = memberReal(at, "x", 0.0)
                             hit.y = memberReal(at, "y", 0.0)
@@ -578,12 +578,12 @@ impl Studio {
                             fin local = memberAt(fields, "local")
                             if local >= 0 then hit.local = serialAsBool(fields[local].value) catch false
                         }
-                        else -> { }
+                        else { }
                     }
                     self.pluginHit = hit
                 }
             }
-            else -> self.output("${plugin} answered something that is not AZON:\n${reply}")
+            else self.output("${plugin} answered something that is not AZON:\n${reply}")
         }
     }
 }

@@ -57,17 +57,17 @@ func drawChase(window: App!, world: World!, run: Getaway&, x: Double, y: Double,
     fin rules = world.get<Chase>(run.chase).clone()
     panel(window, x, y, w, 70.0, 14.0)
     fin word = when now.stage {
-        .Free -> "FREE"
-        .Chased -> if now.held > 0.05 then "KEEP MOVING" else "CHASED"
-        .Hidden -> "OUT OF SIGHT"
-        .Caught -> "CAUGHT"
-        .Away -> "AWAY"
+        .Free then "FREE"
+        .Chased then if now.held > 0.05 then "KEEP MOVING" else "CHASED"
+        .Hidden then "OUT OF SIGHT"
+        .Caught then "CAUGHT"
+        .Away then "AWAY"
     }
     fin tint = when now.stage {
-        .Chased -> red
-        .Caught -> red
-        .Hidden -> amber
-        else -> green
+        .Chased then red
+        .Caught then red
+        .Hidden then amber
+        else green
     }
     window.uiTextFont(word, x + 16.0, y + 11.0, 17.0, tint.r, tint.g, tint.b, uiFontSemibold)
     fin levels = QueryOf<ChaseLevel&>::provide(world).entities().size
@@ -78,10 +78,10 @@ func drawChase(window: App!, world: World!, run: Getaway&, x: Double, y: Double,
         spot(window, at, y + 21.0, 5.5, if lit then red.clone() else dark.clone())
     }
     when now.stage {
-        .Hidden -> bar(window, x + 16.0, y + 45.0, w - 32.0, 9.0, now.unseen / rules.escapeTime, amber)
-        .Chased -> bar(window, x + 16.0, y + 45.0, w - 32.0, 9.0, now.held / rules.catchTime, red)
-        .Caught -> bar(window, x + 16.0, y + 45.0, w - 32.0, 9.0, 1.0, red)
-        else -> {
+        .Hidden then bar(window, x + 16.0, y + 45.0, w - 32.0, 9.0, now.unseen / rules.escapeTime, amber)
+        .Chased then bar(window, x + 16.0, y + 45.0, w - 32.0, 9.0, now.held / rules.catchTime, red)
+        .Caught then bar(window, x + 16.0, y + 45.0, w - 32.0, 9.0, 1.0, red)
+        else {
             fin word = "Nobody is after you"
             window.uiTextFont(word, x + 16.0, y + 40.0, 14.0, muted.r, muted.g, muted.b, uiFontRegular)
         }
@@ -102,24 +102,24 @@ func drawNews(window: App!, run: Getaway&, w: Double, h: Double) {
     fin over = run.news == .Caught
     if run.news == .Nothing || (run.saidFor > 2.2 && !over) then return
     fin words = when run.news {
-        .Nothing -> ""
-        .Seen -> "THEY SAW YOU"
-        .Lost -> "THEY LOST YOU"
-        .Found -> "FOUND AGAIN"
-        .Hotter -> "MORE ARE COMING"
-        .Roadblock -> "ROADBLOCK AHEAD"
-        .Through -> "THROUGH!"
-        .Flat -> "FLAT TYRE"
-        .Away -> "YOU GOT AWAY"
-        .Caught -> "CAUGHT"
+        .Nothing then ""
+        .Seen then "THEY SAW YOU"
+        .Lost then "THEY LOST YOU"
+        .Found then "FOUND AGAIN"
+        .Hotter then "MORE ARE COMING"
+        .Roadblock then "ROADBLOCK AHEAD"
+        .Through then "THROUGH!"
+        .Flat then "FLAT TYRE"
+        .Away then "YOU GOT AWAY"
+        .Caught then "CAUGHT"
     }
     fin tint = when run.news {
-        .Lost -> green
-        .Through -> green
-        .Away -> green
-        .Roadblock -> amber
-        .Hotter -> amber
-        else -> red
+        .Lost then green
+        .Through then green
+        .Away then green
+        .Roadblock then amber
+        .Hotter then amber
+        else red
     }
     fin fade = if over then 1.0 else clampValue((2.2 - run.saidFor) / 0.3, 0.0, 1.0)
     fin size = clampValue(h * 0.052, 22.0, 46.0)
@@ -300,17 +300,17 @@ func drawTouch(window: App!) {
     for hold in [Hold.Gas, Hold.Brake, Hold.Drift, Hold.View, Hold.Again] {
         fin box = boxOf(window, hold)
         fin tint = when hold {
-            .Gas -> green
-            .Brake -> red
-            .Drift -> amber
-            else -> ink
+            .Gas then green
+            .Brake then red
+            .Drift then amber
+            else ink
         }
         fin word = when hold {
-            .Gas -> "GAS"
-            .Brake -> "BRAKE"
-            .Drift -> "DRIFT"
-            .View -> "VIEW"
-            else -> "AGAIN"
+            .Gas then "GAS"
+            .Brake then "BRAKE"
+            .Drift then "DRIFT"
+            .View then "VIEW"
+            else "AGAIN"
         }
         fin size = min(box.w * 0.2, box.h * 0.42)
         fin round = min(box.w, box.h) * 0.3

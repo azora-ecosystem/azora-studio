@@ -137,9 +137,9 @@ impl pack ToolButton {
     react ctor (anchor: Anchor!).(label: String, action: Int, width: Double = 62.0, style: Int = 0): Entity {
         fin base = Modifier::width(width).height(30.0).rounded(7.0)
         fin look = when style {
-            1 -> base.accent()
-            2 -> base.go()
-            else -> base.raised().hoverable()
+            1 then base.accent()
+            2 then base.go()
+            else base.raised().hoverable()
         }
         return Button(modifier: look, :action) {
             Text(label, modifier: ::fontSize(13.0))
@@ -173,26 +173,26 @@ impl pack PanelHeader {
 }
 
 func kindRed(kind: Int): Double = when kind {
-    0, 1 -> 0.306
-    else -> 1.0
+    0, 1 then 0.306
+    else 1.0
 }
 
 func kindGreen(kind: Int): Double = when kind {
-    0 -> 0.576
-    1 -> 0.788
-    else -> 0.757
+    0 then 0.576
+    1 then 0.788
+    else 0.757
 }
 
 func kindBlue(kind: Int): Double = when kind {
-    0 -> 0.918
-    1 -> 0.384
-    else -> 0.027
+    0 then 0.918
+    1 then 0.384
+    else 0.027
 }
 
 func kindName(kind: Int): String = when kind {
-    0 -> "Mesh"
-    1 -> "Camera"
-    else -> "Light"
+    0 then "Mesh"
+    1 then "Camera"
+    else "Light"
 }
 
 /** One row of a list: a coloured glyph, a label, and selection. */
@@ -364,8 +364,8 @@ impl pack ConsolePanel {
                 }
                 Button(
                     modifier: when {
-                        view.dockTab == 1 -> ::width(110.0).height(26.0).rounded(6.0).raised()
-                        else -> ::width(110.0).height(26.0).rounded(6.0).ghost()
+                        view.dockTab == 1 then ::width(110.0).height(26.0).rounded(6.0).raised()
+                        else ::width(110.0).height(26.0).rounded(6.0).ghost()
                     }
                     action: 31
                     key: "problems-tab"
@@ -373,9 +373,9 @@ impl pack ConsolePanel {
                     Text(
                         problemsLabel
                         modifier: when {
-                            view.errorCount() > 0 -> ::fontSize(12.0).textColor(0.95, 0.45, 0.40)
-                            view.dockTab == 1 -> ::fontSize(12.0)
-                            else -> ::fontSize(12.0).mutedText()
+                            view.errorCount() > 0 then ::fontSize(12.0).textColor(0.95, 0.45, 0.40)
+                            view.dockTab == 1 then ::fontSize(12.0)
+                            else ::fontSize(12.0).mutedText()
                         }
                     )
                 }

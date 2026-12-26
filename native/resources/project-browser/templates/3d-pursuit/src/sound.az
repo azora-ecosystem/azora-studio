@@ -40,16 +40,16 @@ func note(t: Double, pitch: Double, length: Double): Double {
 func newsSound(news: News, t: Double): Double {
     if t > 1.6 then return 0.0
     return when news {
-        .Seen -> note(t, 392.0, 0.3) + note(t - 0.12, 523.25, 0.5)
-        .Found -> note(t, 392.0, 0.3) + note(t - 0.12, 523.25, 0.5)
-        .Hotter -> note(t, 349.23, 0.3) + note(t - 0.12, 415.3, 0.3) + note(t - 0.24, 554.37, 0.6)
-        .Roadblock -> note(t, 440.0, 0.2) + note(t - 0.22, 440.0, 0.2) + note(t - 0.44, 440.0, 0.4)
-        .Lost -> note(t, 587.33, 0.35) + note(t - 0.14, 783.99, 0.6)
-        .Through -> note(t, 659.25, 0.3) + note(t - 0.1, 880.0, 0.5)
-        .Away -> note(t, 523.25, 0.5) + note(t - 0.13, 659.25, 0.5) + note(t - 0.26, 783.99, 0.6) +
+        .Seen then note(t, 392.0, 0.3) + note(t - 0.12, 523.25, 0.5)
+        .Found then note(t, 392.0, 0.3) + note(t - 0.12, 523.25, 0.5)
+        .Hotter then note(t, 349.23, 0.3) + note(t - 0.12, 415.3, 0.3) + note(t - 0.24, 554.37, 0.6)
+        .Roadblock then note(t, 440.0, 0.2) + note(t - 0.22, 440.0, 0.2) + note(t - 0.44, 440.0, 0.4)
+        .Lost then note(t, 587.33, 0.35) + note(t - 0.14, 783.99, 0.6)
+        .Through then note(t, 659.25, 0.3) + note(t - 0.1, 880.0, 0.5)
+        .Away then note(t, 523.25, 0.5) + note(t - 0.13, 659.25, 0.5) + note(t - 0.26, 783.99, 0.6) +
             note(t - 0.4, 1046.5, 1.2)
-        .Caught -> note(t, 311.13, 0.6) + note(t - 0.2, 261.63, 0.7) + note(t - 0.44, 196.0, 1.1)
-        else -> 0.0
+        .Caught then note(t, 311.13, 0.6) + note(t - 0.2, 261.63, 0.7) + note(t - 0.44, 196.0, 1.1)
+        else 0.0
     }
 }
 

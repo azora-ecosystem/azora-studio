@@ -251,9 +251,9 @@ func placeOnTerrain(app: App!, studio: Studio!, ray: Ray&) {
         return
     }
     fin label = when mode {
-        2 -> "T-Junction"
-        3 -> "Crossroads"
-        else -> "Roundabout"
+        2 then "T-Junction"
+        3 then "Crossroads"
+        else "Roundabout"
     }
     fin entity = newWorldEntity(studio,label,hit.position)
     storageInsert<RoadJunction>(ensureStorage<RoadJunction>(studio.scene),entity,
@@ -297,10 +297,10 @@ func drawPhysicalSky(app: App!, studio: Studio!, rect: ViewRect&, elapsed: Doubl
     // Cloud targets are a fraction of the viewport's pixel dimensions.
     fin pixels = if width > 0.0 then (app.gpu.depthW as Double)/width else 1.0
     fin divisor = when studio.viewportQuality {
-        .Low -> 16
-        .Medium -> 12
-        .High -> 8
-        .Ultra -> 4
+        .Low then 16
+        .Medium then 12
+        .High then 8
+        .Ultra then 4
     }
     ensureCloudTargets(app.gpu.device,studio.atmosphere,(rect.width*pixels) as Int,(rect.height*pixels) as Int,divisor)
     updateAetherTables(app.gpu.queue,studio.atmosphere,sky)

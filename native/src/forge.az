@@ -141,33 +141,33 @@ func forgeSetting(studio: Studio!, call: Invocation&) {
     let look: Anatomy! = studio.anatomy
     fin delta = call.arg as Double
     when call.target {
-        0 -> studio.vehicleKind = call.arg as? VehicleKind ?? .Car
-        1 -> tune.wheels = clampValue((tune.wheels+call.arg) as Double,3.0,16.0) as Int
-        2 -> tune.trackScale = clampValue(tune.trackScale+delta*0.05,0.5,2.0)
-        3 -> tune.wheelbaseScale = clampValue(tune.wheelbaseScale+delta*0.1,0.5,4.0)
-        4 -> tune.radiusScale = clampValue(tune.radiusScale+delta*0.05,0.6,2.0)
-        5 -> tune.powerScale = clampValue(tune.powerScale+delta*0.1,0.25,3.0)
-        6 -> tune.gripScale = clampValue(tune.gripScale+delta*0.05,0.25,2.0)
-        7 -> tune.springScale = clampValue(tune.springScale+delta*0.05,0.7,1.6)
-        10 -> {
+        0 then studio.vehicleKind = call.arg as? VehicleKind ?? .Car
+        1 then tune.wheels = clampValue((tune.wheels+call.arg) as Double,3.0,16.0) as Int
+        2 then tune.trackScale = clampValue(tune.trackScale+delta*0.05,0.5,2.0)
+        3 then tune.wheelbaseScale = clampValue(tune.wheelbaseScale+delta*0.1,0.5,4.0)
+        4 then tune.radiusScale = clampValue(tune.radiusScale+delta*0.05,0.6,2.0)
+        5 then tune.powerScale = clampValue(tune.powerScale+delta*0.1,0.25,3.0)
+        6 then tune.gripScale = clampValue(tune.gripScale+delta*0.05,0.25,2.0)
+        7 then tune.springScale = clampValue(tune.springScale+delta*0.05,0.7,1.6)
+        10 {
             look.kind = call.arg as? LifeKind ?? .Human
             look.pairs = if look.kind == .Creature then 4 else 2
             look.tail = if look.kind == .Human then 0 else 6
         }
-        11 -> look.pairs = clampValue((look.pairs+call.arg) as Double,0.0,12.0) as Int
-        12 -> look.tail = clampValue((look.tail+call.arg) as Double,0.0,24.0) as Int
-        13 -> look.height = clampValue(look.height+delta*0.05,0.2,12.0)
-        14 -> look.breadth = clampValue(look.breadth+delta*0.05,0.3,3.0)
-        15 -> look.headScale = clampValue(look.headScale+delta*0.05,0.4,3.0)
-        16 -> look.outfit = call.arg as? Outfit ?? .Base
-        17 -> look.hair = call.arg as? HairStyle ?? .None
-        18 -> look.skin = if call.arg == 0 then Rgba(0.38,0.21,0.14,1.0) else if call.arg == 1 then Rgba(0.64,0.40,0.28,1.0) else Rgba(0.83,0.61,0.48,1.0)
-        19 -> look.fabric = if call.arg == 0 then Rgba(0.10,0.36,0.58,1.0) else if call.arg == 1 then Rgba(0.15,0.46,0.36,1.0) else Rgba(0.66,0.19,0.14,1.0)
-        20 -> look.iris = if call.arg == 0 then Rgba(0.14,0.37,0.54,1.0) else if call.arg == 1 then Rgba(0.16,0.32,0.26,1.0) else Rgba(0.27,0.14,0.08,1.0)
-        21 -> look.face = call.arg as? FaceShape ?? .Oval
-        22 -> studio.humanStyle = call.arg as? HumanStyle ?? .Portrait
-        23 -> look.hairColor = if call.arg == 0 then Rgba(0.13,0.088,0.068,1.0) else if call.arg == 1 then Rgba(0.36,0.245,0.155,1.0) else Rgba(0.65,0.493,0.30,1.0)
-        else -> return
+        11 then look.pairs = clampValue((look.pairs+call.arg) as Double,0.0,12.0) as Int
+        12 then look.tail = clampValue((look.tail+call.arg) as Double,0.0,24.0) as Int
+        13 then look.height = clampValue(look.height+delta*0.05,0.2,12.0)
+        14 then look.breadth = clampValue(look.breadth+delta*0.05,0.3,3.0)
+        15 then look.headScale = clampValue(look.headScale+delta*0.05,0.4,3.0)
+        16 then look.outfit = call.arg as? Outfit ?? .Base
+        17 then look.hair = call.arg as? HairStyle ?? .None
+        18 then look.skin = if call.arg == 0 then Rgba(0.38,0.21,0.14,1.0) else if call.arg == 1 then Rgba(0.64,0.40,0.28,1.0) else Rgba(0.83,0.61,0.48,1.0)
+        19 then look.fabric = if call.arg == 0 then Rgba(0.10,0.36,0.58,1.0) else if call.arg == 1 then Rgba(0.15,0.46,0.36,1.0) else Rgba(0.66,0.19,0.14,1.0)
+        20 then look.iris = if call.arg == 0 then Rgba(0.14,0.37,0.54,1.0) else if call.arg == 1 then Rgba(0.16,0.32,0.26,1.0) else Rgba(0.27,0.14,0.08,1.0)
+        21 then look.face = call.arg as? FaceShape ?? .Oval
+        22 then studio.humanStyle = call.arg as? HumanStyle ?? .Portrait
+        23 then look.hairColor = if call.arg == 0 then Rgba(0.13,0.088,0.068,1.0) else if call.arg == 1 then Rgba(0.36,0.245,0.155,1.0) else Rgba(0.65,0.493,0.30,1.0)
+        else return
     }
     studio.changed()
 }
@@ -264,15 +264,15 @@ func adjustPortrait(studio: Studio!, field: Int, step: Int) {
     var material = storageGet<Portrait>(ensureStorage(studio.scene),head).clone()
     fin delta = (step as Double)*0.05
     when field {
-        30 -> material.iris = if step == 0 then Rgba(0.23,0.42,0.55,1.0) else if step == 1 then Rgba(0.27,0.42,0.28,1.0) else Rgba(0.39,0.28,0.16,1.0)
-        31 -> material.hair = if step == 0 then Rgba(0.13,0.088,0.068,1.0) else if step == 1 then Rgba(0.36,0.245,0.155,1.0) else Rgba(0.65,0.493,0.30,1.0)
-        32 -> material.hairLength = clampValue(material.hairLength+delta,0.0,1.65)
-        33 -> material.pores = clampValue(material.pores+delta,0.0,2.0)
-        34 -> material.gloss = clampValue(material.gloss+delta,0.0,1.0)
-        35 -> material.makeup = clampValue(material.makeup+delta,0.0,1.0)
-        36 -> material.fill = clampValue(material.fill+delta,0.0,1.0)
-        37 -> material.complexion = if step == 0 then Rgba(0.51,0.34,0.29,1.0) else if step == 1 then Rgba(0.78,0.70,0.57,1.0) else Rgba(1.0,1.0,1.0,1.0)
-        else -> return
+        30 then material.iris = if step == 0 then Rgba(0.23,0.42,0.55,1.0) else if step == 1 then Rgba(0.27,0.42,0.28,1.0) else Rgba(0.39,0.28,0.16,1.0)
+        31 then material.hair = if step == 0 then Rgba(0.13,0.088,0.068,1.0) else if step == 1 then Rgba(0.36,0.245,0.155,1.0) else Rgba(0.65,0.493,0.30,1.0)
+        32 then material.hairLength = clampValue(material.hairLength+delta,0.0,1.65)
+        33 then material.pores = clampValue(material.pores+delta,0.0,2.0)
+        34 then material.gloss = clampValue(material.gloss+delta,0.0,1.0)
+        35 then material.makeup = clampValue(material.makeup+delta,0.0,1.0)
+        36 then material.fill = clampValue(material.fill+delta,0.0,1.0)
+        37 then material.complexion = if step == 0 then Rgba(0.51,0.34,0.29,1.0) else if step == 1 then Rgba(0.78,0.70,0.57,1.0) else Rgba(1.0,1.0,1.0,1.0)
+        else return
     }
     storageInsert<Portrait>(ensureStorage(studio.scene),head,take material)
     studio.record(head,before,studio.scene.getParent(head).id,"Portrait material")
@@ -756,9 +756,9 @@ impl pack LifePanel {
                 }
                 Row(modifier: ::fillMaxWidth().height(26.0),spacing: 4.0,key: "voice-picker") {
                     fin preset = when line.voice {
-                        .AmericanFemale -> "American • Female"
-                        .AmericanMale -> "American • Male"
-                        .ScottishMale -> "Scottish • Male"
+                        .AmericanFemale then "American • Female"
+                        .AmericanMale then "American • Male"
+                        .ScottishMale then "Scottish • Male"
                     }
                     Press("fieldCycle",modifier: ::weight(1.0).height(25.0).sunken().rounded(4.0).hoverable(),
                         target: node.id,text: "Speech.voice",center: true,key: "speaker") {

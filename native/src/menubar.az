@@ -70,8 +70,8 @@ func positionOf(names: Array<String>&, name: String): Int {
 
 /** The key AppKit shows for a command's `key`: Backspace is ⌫, anything else itself. */
 func keyEquivalent(key: String): String = when key {
-    "backspace" -> "${'\u0008'}"
-    else -> key
+    "backspace" then "${'\u0008'}"
+    else key
 }
 
 impl Studio {

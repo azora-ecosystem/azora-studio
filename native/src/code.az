@@ -120,21 +120,21 @@ func offsetAt(source: Long, row: Int, column: Int): Int {
 func isKeyword(word: String): Bool = when word {
     "annot", "assoc", "bind", "binds", "ctor", "dtor", "enum", "error", "fin", "func",
     "graph", "impl", "import", "let", "macro", "module", "oper", "pack", "prop", "scope",
-    "spec", "test", "typealias", "union", "val", "var", "variant" -> true
+    "spec", "test", "typealias", "union", "val", "var", "variant" then true
     "as", "assert", "await", "break", "by", "catch", "continue", "defer", "delay", "derives",
     "else", "for", "if", "in", "includes", "is", "loop", "panic", "requires", "rescue",
-    "return", "seal", "then", "throw", "trace", "try", "using", "when", "where", "while", "with", "without" -> true
+    "return", "seal", "then", "throw", "trace", "try", "using", "when", "where", "while", "with", "without" then true
     "async", "bridge", "confined", "deepinline", "derive", "direct", "escaping", "exposed",
-    "factory", "inline", "lazy", "noinline", "out", "protected", "react", "scoped", "solo", "threadlocal" -> true
-    "alloc", "inject", "lend", "preserve", "purge", "take", "unsafe", "effect", "remember", "retain" -> true
-    "__float", "__int", "__uint", "false", "null", "true", "self", "Self" -> true
-    else -> false
+    "factory", "inline", "lazy", "noinline", "out", "protected", "react", "scoped", "solo", "threadlocal" then true
+    "alloc", "inject", "lend", "preserve", "purge", "take", "unsafe", "effect", "remember", "retain" then true
+    "__float", "__int", "__uint", "false", "null", "true", "self", "Self" then true
+    else false
 }
 
 /** Some reserved tokens can also name members or module path segments. */
 func keywordCanNameMember(word: String): Bool = when word {
-    "alloc", "async", "error", "macro", "preserve", "prop", "purge", "remember", "retain", "take", "test", "then", "union" -> true
-    else -> false
+    "alloc", "async", "error", "macro", "preserve", "prop", "purge", "remember", "retain", "take", "test", "then", "union" then true
+    else false
 }
 
 /** Draws one source line with token colours, from byte [start] to [end]. */
@@ -209,9 +209,9 @@ func drawProblems(app: App!, source: Long, problems: Array<Diagnostic>&, stale: 
         if problems[i].line == row {
             fin severity = problems[i].severity
             fin tint = when severity {
-                0 -> studioTheme.error
-                1 -> studioTheme.warning
-                else -> studioTheme.info
+                0 then studioTheme.error
+                1 then studioTheme.warning
+                else studioTheme.info
             }
             fin r = tint.r
             fin g = tint.g
@@ -344,9 +344,9 @@ func drawConsole(app: App!, output: Long, rect: Rect&) {
                 fin line = azsBufferSlice(output, start, offset)
                 if line != 0 {
                     fin tint = when {
-                        containsWord(output, start, offset, "error") -> studioTheme.error
-                        containsWord(output, start, offset, "warn") -> studioTheme.warning
-                        else -> studioTheme.codeText
+                        containsWord(output, start, offset, "error") then studioTheme.error
+                        containsWord(output, start, offset, "warn") then studioTheme.warning
+                        else studioTheme.codeText
                     }
                     app.uiTextFont(azsBufferText(line), rect.x + 12.0, y + (18.0 - textHeight) * 0.5, 12.0, tint.r, tint.g, tint.b, uiFontMonospace)
                     azsBufferClose(line)
@@ -363,14 +363,14 @@ func drawConsole(app: App!, output: Long, rect: Rect&) {
 /** The theme colour of a token kind: 0 plain, 1 keyword, 2 type, 3 string, 4 number, 5 comment, 6 punctuation, 7 call. */
 func tokenColor(kind: Int): Rgba {
     return when kind {
-        1 -> studioTheme.keyword
-        2 -> studioTheme.type
-        3 -> studioTheme.string
-        4 -> studioTheme.number
-        5 -> studioTheme.comment
-        6 -> studioTheme.punctuation
-        7 -> studioTheme.function
-        else -> studioTheme.codeText
+        1 then studioTheme.keyword
+        2 then studioTheme.type
+        3 then studioTheme.string
+        4 then studioTheme.number
+        5 then studioTheme.comment
+        6 then studioTheme.punctuation
+        7 then studioTheme.function
+        else studioTheme.codeText
     }
 }
 
@@ -770,10 +770,10 @@ impl pack ConsolePanel {
     scope return Column(modifier: ::fillMaxSize(), key: "console") {
         PanelBar {
             Shape(modifier: Modifier::size(8.0, 8.0).rounded(4.0).fill(when studio.statusKind {
-                3 -> studioTheme.error
-                1 -> studioTheme.warning
-                2 -> studioTheme.green
-                else -> studioTheme.faint
+                3 then studioTheme.error
+                1 then studioTheme.warning
+                2 then studioTheme.green
+                else studioTheme.faint
             }), key: "state")
             Label(studio.status, app, studioTheme.muted, key: "status")
             Spacer(key: "fill")

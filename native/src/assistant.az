@@ -221,20 +221,20 @@ func inBounds(v: Vec3&, low: Double, high: Double): Bool =
 func selectionEdit(kind: String): Bool = kind == "move" || kind == "rotate" || kind == "scale" || kind == "paint"
 
 func vehicleType(kind: String): VehicleKind? = when kind {
-    "car" -> VehicleKind.Car
-    "bicycle" -> VehicleKind.Bicycle
-    "motorcycle" -> VehicleKind.Motorcycle
-    "boat" -> VehicleKind.Boat
-    "helicopter" -> VehicleKind.Helicopter
-    "plane" -> VehicleKind.Plane
-    else -> null
+    "car" then VehicleKind.Car
+    "bicycle" then VehicleKind.Bicycle
+    "motorcycle" then VehicleKind.Motorcycle
+    "boat" then VehicleKind.Boat
+    "helicopter" then VehicleKind.Helicopter
+    "plane" then VehicleKind.Plane
+    else null
 }
 
 func lifeType(kind: String): LifeKind? = when kind {
-    "human" -> LifeKind.Human
-    "animal" -> LifeKind.Animal
-    "creature" -> LifeKind.Creature
-    else -> null
+    "human" then LifeKind.Human
+    "animal" then LifeKind.Animal
+    "creature" then LifeKind.Creature
+    else null
 }
 
 func validProposal(chat: AssistantSession!, source: String): Bool {
@@ -244,17 +244,17 @@ func validProposal(chat: AssistantSession!, source: String): Bool {
     var cost = 0
     fin root = decodeSerialValue(source,serializerOptions()) catch SerialValue.Null
     when root {
-        .Object(fields) -> {
+        .Object(fields) {
             fin answer = memberIndex(fields,"reply")
             fin actions = memberIndex(fields,"actions")
             if answer < 0 || actions < 0 then return false
             reply = serialAsText(fields[answer].value) catch ""
             when fields[actions].value {
-                .Array(items) -> {
+                .Array(items) {
                     if items.size > 24 then return false
                     for i: Int in 0..<items.size {
                         when items[i] {
-                            .Object(row) -> {
+                            .Object(row) {
                                 fin k = memberIndex(row,"kind")
                                 fin p = memberIndex(row,"position")
                                 fin s = memberIndex(row,"size")
@@ -290,14 +290,14 @@ func validProposal(chat: AssistantSession!, source: String): Bool {
                                 }
                                 changes.add(AssistantChange(kind,pos,size,tint,count))
                             }
-                            else -> return false
+                            else return false
                         }
                     }
                 }
-                else -> return false
+                else return false
             }
         }
-        else -> return false
+        else return false
     }
     chat.changes = take changes
     chatLine(chat,"Astra\n${reply}\n${description}")
