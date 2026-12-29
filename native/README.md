@@ -149,8 +149,49 @@ AZORA_STUDIO_PROJECT=/abs/project build/studio/azora-studio
 
 `wait N` skips frames, `action N` fires a control by its action code, `click X Y`
 hit-tests a point, `type TEXT` enters text, `key N` presses an Engine key code,
-`meta N` presses it with ⌘, `shot NAME` captures the window to
+`meta N` presses it with ⌘, `shift 1` holds ⇧ until `shift 0`, `command NAME TEXT`
+runs a command by its name, `shot NAME` captures the window to
 `$AZORA_STUDIO_SHOTS/NAME.png` (the script waits for the capture), `quit` exits.
+A command there is not is said on the console.
+
+## Drawing streets
+
+**World → Roads…** opens the panel. A type is picked by its picture; then
+**Straight**, **Curve**, **Free**, **Grid** or **Parallel** draws with it, and
+**Replace** and **Bulldoze** work on streets that are there. The street is seen in
+its place while the pointer moves, with its length, slope and tightest bend, and in
+red with the reason where it cannot be built. A click builds it, Escape lets go.
+
+| | |
+| --- | --- |
+| ↑ ↓ | the end higher or lower: 5 m and more above the land is a bridge |
+| ⇧ with Replace or Bulldoze | the whole run up to the next crossing |
+| Without a tool: drag a node, its arrow | move it, raise it |
+| Drag a street, or its two knobs | bend it |
+| ⇧ click on a street | put a node there |
+| Backspace | take away what is selected |
+
+Streets that cross at one height meet; one that is well above another goes over it.
+**Cross-section…** opens the strips of the type: add, drag, widen, turn round,
+remove, and save as a type of one's own. Every action is one undo, a grid of a
+hundred streets as well. **World → Convert to Network** makes streets of the old
+roads that are selected, or of all.
+
+Everything there is as a command, so scripts and the assistant can do it:
+
+| Command | |
+| --- | --- |
+| `roadPick street`, `roadMode Curve` | the type, the tool; `roadMode` alone puts it down |
+| `roadDraw x z x z`, with more places a curve | draws |
+| `roadGrid x z x z x z`, `roadBeside x z` | a grid by three corners; a street beside one |
+| `roadMove x z x z`, `roadBend x z x z`, `roadSplit x z` | changes what is there |
+| `roadRaise x z 6`, `roadForm Bridge`, `roadTurn x z` | height, bridge or tunnel, direction |
+| `roadReplace x z`, `roadRemove x z`, `roadSelect x z` | type, bulldozer, selection |
+| `roadSet lift 5`, `roadSnap grid` | numbers of the tool; what ends go to |
+| `sectionOpen`, `sectionCopy Name`, `sectionAdd Bike`, `sectionSet width 1.8` | the cross-section |
+| `roadsConvert` | old roads into streets |
+
+`tests/roads.sh` drives all of this as a person would and reads the saved files.
 
 ## Services and qualification
 

@@ -11,13 +11,16 @@ import studio.host
 // AZORA_STUDIO_SCRIPT drives the window through the same paths as a user:
 // `wait N`, `waitPlay N` (published game frames), `command NAME`, `click X Y`, `dclick X Y` (two clicks on
 // consecutive frames: a double click), `move X Y`, `press X Y`, `release`,
-// `rpress X Y`, `rrelease`, `scroll N`, `type TEXT`, `key N`, `meta N`,
+// `rpress X Y`, `rrelease`, `scroll N`, `shift 1` (held until `shift 0`), `type TEXT`, `key N`, `meta N`,
 // `shot NAME`, `quit`. Once a script moves the pointer, the real mouse is
 // ignored for the rest of the session.
 
 /** One parsed step of a script. */
 pack ScriptStep derives (Copy, Clone) {
-    /** 0 wait, 1 command, 2 click, 3 type, 4 key, 5 quit, 6 meta key, 7 shot, 8 move, 9 press, 10 release, 11 rpress, 12 rrelease, 13 scroll, 14 menu, 15 waitPlay. */
+    /**
+     * 0 wait, 1 command, 2 click, 3 type, 4 key, 5 quit, 6 meta key, 7 shot, 8 move, 9 press, 10 release, 11 rpress, 12
+     * rrelease, 13 scroll, 14 menu, 15 waitPlay, 16 shift.
+     */
     var kind: Int = 0
     var a: Int = 0
     var b: Int = 0
@@ -92,6 +95,7 @@ func parseScript(script: Long): Array<ScriptStep> {
                 "rpress" then steps.add(ScriptStep(11, scriptNumber(script, argument, end), scriptNumber(script, second, end), 0, 0))
                 "rrelease" then steps.add(ScriptStep(12, 0, 0, 0, 0))
                 "scroll" then steps.add(ScriptStep(13, scriptNumber(script, argument, end), 0, 0, 0))
+                "shift" then steps.add(ScriptStep(16, scriptNumber(script, argument, end), 0, 0, 0))
                 "menu" then steps.add(ScriptStep(14, 0, 0, textStart, end))
                 else { println("script: no step '${name}'") }
             }
@@ -134,6 +138,8 @@ pack ScriptPlayer {
     var y: Double = 0.0
     var down: Bool = false
     var rightDown: Bool = false
+    /** Whether the script holds the shift key. */
+    var shift: Bool = false
     /** The screenshot being taken; the script waits for it. */
     var shooting: Long = 0
 }
@@ -188,6 +194,7 @@ impl ScriptPlayer {
             }
             12 { self.rightDown = false }
             13 { cue.scroll = step.a as Double }
+            16 { self.shift = step.a != 0 }
             else { }
         }
         return cue

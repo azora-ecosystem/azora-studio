@@ -1,0 +1,175 @@
+/** Convert to Network: the roads that a scene has in the older form become streets of the network. */
+module studio.roadconvert
+
+import std.string
+import engine.core
+import engine.ecs
+import engine.io
+import engine.math
+import engine.scene
+import engine.roads
+import engine.roads.convert
+import engine.roads.curve
+import engine.roads.sketch
+import engine.roads.types
+import studio.roadlibrary
+import studio.roadstate
+import studio.roadtool
+import studio.state
+import studio.ui
+
+/**
+ * Turns the selected Spline Road or Road Junction into the new form, with a junction the roads that meet in it as well;
+ * without one of those selected all of them. What the new form has no place for is said, and a junction that loses
+ * something stays in the scene, switched off.
+ */
+@Command(title: "Convert to Network", menu: "World", group: 3, order: 2)
+func roadsConvert(studio: Studio!, call: Invocation&) {
+    fin selected = studio.selected()
+    fin roads = roadsMeant(studio.scene, selected)
+    fin junctions = junctionsMeant(studio.scene, selected)
+    if roads.size + junctions.size == 0 {
+        studio.notify("There are no Spline Roads to convert", 1)
+        return
+    }
+    studio.putToolsDown()
+    var places: Array<PlanPoint> = []
+    for road in roads then for knot in roadKnots(studio.scene, road)
+        then places.add(PlanPoint(knot.point.x, knot.point.z))
+    beginRoads(studio, places)
+    var lost: Array<String> = []
+    var converted: Array<Entity> = []
+    var made = 0
+    for road in roads {
+        fin type = convertedType(studio, road)
+        fin one = convertRoad(studio.scene, studio.roadTool.sketch, road, type)
+        if one.streets.size == 0 {
+            // Whoever began it may still go on with it.
+            lost.add("${studio.nameOf(road)}: it goes nowhere yet; it stays as it is")
+            continue
+        }
+        converted.add(road)
+        made += one.streets.size
+        for what in one.lost then lost.add("${studio.nameOf(road)}: ${what}")
+    }
+    if made > 0 && !endRoads(studio, "convert roads", checked: false) then return
+    if made == 0 && roads.size > 0 {
+        studio.roadTool.rest(studio.scene)
+        studio.notify(lost[0], 1)
+        return
+    }
+    var joined = made > 0
+    for road in converted {
+        for point in studio.scene.childrenOf(road) then if storageHas<RoadPoint>(ensureStorage(studio.scene), point) {
+            forget(studio, point, joined)
+            joined = true
+        }
+        // What else somebody hung under it stays, where it was.
+        for child in studio.scene.childrenOf(road) {
+            fin before = studio.snapshot(child)
+            studio.scene.removeParent(child)
+            studio.record(child, before, road.id, "convert roads", joined)
+            joined = true
+        }
+        forget(studio, road, joined)
+        joined = true
+    }
+    for junction in junctions {
+        fin what = loseJunction(studio, junction, joined)
+        if what != "" then lost.add(what)
+        joined = true
+    }
+    studio.select(::invalid)
+    listRoadTypes(studio)
+    fin news = "${converted.size} ${if converted.size == 1 then "road is" else "roads are"} ${made} streets now"
+    if lost.size == 0 {
+        studio.message(news)
+        return
+    }
+    var told = "${news}. What the network has no form for yet:\n"
+    for one in lost then told += "  ${one}\n"
+    studio.output(told)
+    studio.notify("${news}. ${lost.size} things could not come along, see the Console", 1)
+}
+
+/** Takes [entity] out of the scene as a part of an action. */
+func forget(studio: Studio!, entity: Entity, joined: Bool) {
+    fin before = studio.snapshot(entity)
+    fin parent = studio.scene.getParent(entity).id
+    studio.scene.despawn(entity)
+    studio.keep(SceneEdit(entity.id, before, "", parent, -1, "convert roads", joined))
+}
+
+/** The Spline Roads that [selected] stands for; all of them if it stands for none. */
+func roadsMeant(world: World!, selected: Entity): Array<Entity> {
+    if storageHas<SplineRoad>(ensureStorage(world), selected) then return [selected]
+    fin above = world.getParent(selected)
+    if storageHas<RoadPoint>(ensureStorage(world), selected) && storageHas<SplineRoad>(ensureStorage(world), above)
+        then return [above]
+    fin one = storageHas<RoadJunction>(ensureStorage(world), selected)
+    var roads: Array<Entity> = []
+    let all = ensureStorage<SplineRoad>(world)
+    for i: Int in 0..<storageLength<SplineRoad>(all) {
+        fin road = storageEntityAt<SplineRoad>(all, i)
+        if !world.isAlive(road) || !all.values[i].enabled ||
+            storageHas<Streamed>(ensureStorage(world), road) then continue
+        if !one || meets(world, road, selected) then roads.add(road)
+    }
+    return take roads
+}
+
+/** Whether [road] has a point in [junction]. */
+func meets(world: World!, road: Entity, junction: Entity): Bool {
+    fin middle = worldPosition(world, junction)
+    fin radius = storageGet<RoadJunction>(ensureStorage(world), junction).radius
+    for knot in roadKnots(world, road) then if roadHorizontal(knot.point, middle) < radius then return true
+    return false
+}
+
+/** The Road Junctions that go with what is converted: the selected one, or all where all roads go. */
+func junctionsMeant(world: World!, selected: Entity): Array<Entity> {
+    if storageHas<RoadJunction>(ensureStorage(world), selected) then return [selected]
+    if storageHas<SplineRoad>(ensureStorage(world), selected) || storageHas<RoadPoint>(ensureStorage(world), selected)
+        then return []
+    var junctions: Array<Entity> = []
+    let all = ensureStorage<RoadJunction>(world)
+    for i: Int in 0..<storageLength<RoadJunction>(all) {
+        fin one = storageEntityAt<RoadJunction>(all, i)
+        if world.isAlive(one) && all.values[i].enabled && !storageHas<Streamed>(ensureStorage(world), one)
+            then junctions.add(one)
+    }
+    return take junctions
+}
+
+/** Takes [junction] away, whose roads meet in a node now; or switches it off if it had more than that. What is lost. */
+func loseJunction(studio: Studio!, junction: Entity, joined: Bool): String {
+    fin site = storageGet<RoadJunction>(ensureStorage(studio.scene), junction).clone()
+    if site.kind == 2 then return "${studio.nameOf(junction)}: a roundabout is no node yet; it stays as it is"
+    fin lost = junctionLoss(site)
+    if lost.size == 0 {
+        forget(studio, junction, joined)
+        return ""
+    }
+    fin before = studio.snapshot(junction)
+    var off = site.clone()
+    off.enabled = false
+    storageInsert<RoadJunction>(ensureStorage<RoadJunction>(studio.scene), junction, take off)
+    studio.record(junction, before, studio.scene.getParent(junction).id, "convert roads", joined)
+    var what = lost[0]
+    for i: Int in 1..<lost.size then what += " and ${lost[i]}"
+    return "${studio.nameOf(junction)}: its ${what}; it stays in the scene, switched off"
+}
+
+/** The type in the project for [road]: one that is like it already, or a new file. */
+func convertedType(studio: Studio!, road: Entity): String {
+    fin type = typeOf(storageGet<SplineRoad>(ensureStorage(studio.scene), road))
+    fin path = convertedPath(type)
+    if !fileExists("${studio.root}/${path}") {
+        makeFolders("${studio.root}/${roadFolder}")
+        if !writeTextFile("${studio.root}/${path}", writeRoadType(type))
+            then studio.notify("Could not write ${path}", 3)
+    }
+    bringSurfaces(studio, type)
+    keepRoadType(studio.scene, path, type.clone())
+    return path
+}

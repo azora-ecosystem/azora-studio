@@ -21,6 +21,11 @@ import engine.scene.terrain
 import engine.render.scene
 import studio.plugins
 import studio.landscape
+import studio.roadsection
+import studio.roadstate
+import studio.roadtool
+import engine.scene.celldrafts
+import engine.scene.cells
 import engine.landscape
 import studio.os
 import engine.io
@@ -41,6 +46,8 @@ func hasProjectPackages(manifest: String): Bool {
 
 /** Runs the command declared as [name]. Answers whether there is one. */
 func runCommand(studio: Studio!, name: String, call: Invocation&): Bool {
+    // No command sees a road that is only shown under the pointer.
+    studio.roadTool.rest(studio.scene)
     inline for C in reflect<*>.withAnnot<Command> {
         if name == reflect<C>.declName {
             C(studio, call)
@@ -116,7 +123,9 @@ func readPresets(text: String): Array<EntityPresetSlot> {
 
 // ── File ────────────────────────────────────────────────────────────────
 
+/** Writes the scene [world] at [path], and what was changed in the squares of its World Partition. */
 func saveSceneWorld(project: Long, path: String, world: World!): Bool {
+    if hasResource<CellGrid>(world) && !saveCellDrafts(world, borrowResource<CellGrid>(world).clone()) then return false
     fin buffer = azsBufferNew(writeScene(world))
     fin written = if buffer == 0 then 0 else azsProjectWrite(project, path, buffer)
     if buffer != 0 then azsBufferClose(buffer)
@@ -125,6 +134,7 @@ func saveSceneWorld(project: Long, path: String, world: World!): Bool {
 
 func saveSceneDocument(studio: Studio!): Bool {
     if !saveLands(studio) then return false
+    if !saveRoadTypes(studio) then return false
     if !saveSceneWorld(studio.editor.project, studio.scenePath, studio.scene) {
         studio.notify(azsError(), 3)
         return false
@@ -205,6 +215,10 @@ func editDuplicate(studio: Studio!, call: Invocation&): Unit {
         studio.message("Create another object from its plugin tab")
         return
     }
+    if isRoadPart(studio.scene, selected) {
+        studio.message("Draw another road with the Roads tool; Parallel puts one beside this")
+        return
+    }
     fin copy = spawnFromAzon(studio.scene, studio.snapshot(selected), studio.scene.getParent(selected))
     if storageHas<Name>(ensureStorage(studio.scene), copy) {
         fin name = storageGet<Name>(ensureStorage(studio.scene), copy).value
@@ -229,6 +243,14 @@ func editDelete(studio: Studio!, call: Invocation&): Unit {
     if !studio.scene.isAlive(selected) then return
     if storageGetOrDefault<PluginObject>(ensureStorage(studio.scene), selected, .(landPlugin)).plugin != landPlugin {
         pluginDelete(studio, .(selected.id, 0, 0.0, ""))
+        return
+    }
+    if isRoadPart(studio.scene, selected) {
+        roadRemove(studio, .())
+        return
+    }
+    if storageHas<RoadGroup>(ensureStorage<RoadGroup>(studio.scene), selected) {
+        removeSceneRoads(studio)
         return
     }
     fin name = studio.nameOf(selected)

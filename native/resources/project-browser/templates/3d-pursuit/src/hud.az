@@ -322,7 +322,8 @@ func drawTouch(window: App!) {
 }
 
 @System(phase: .Render)
-func drawHud(window: App!, frame: Game!, runs: @query [Getaway&, TownMap&]) {
+func drawHud(frame: Game!, runs: @query [Getaway&, TownMap&]) {
+    let window: App! = frame.window
     let world: World! = frame.world
     fin w = window.width() as Double
     fin h = window.height() as Double

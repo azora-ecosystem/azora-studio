@@ -1,0 +1,238 @@
+/** What Studio keeps of the work on roads: the tool in hand, the plan it draws on, and the types to choose from. */
+module studio.roadstate
+
+import std.traits::{Copy, Clone}
+import engine.core
+import engine.ecs
+import engine.gizmos::Ray
+import engine.math
+import engine.roads.checks
+import engine.roads.curve
+import engine.roads.edit
+import engine.roads.network
+import engine.roads.sketch
+import engine.roads.snapping
+import engine.roads.types
+import engine.scene.cells
+
+/** What the pointer does to roads. Without a tool it takes hold of what is there. */
+enum RoadMode: Int { Hand(0) Straight(1) Curve(2) Free(3) Grid(4) Beside(5) Replace(6) Bulldoze(7) }
+
+/** What of a road the pointer has hold of. */
+enum RoadGrip: Int { Nothing(0) Node(1) Street(2) Height(3) Start(4) End(5) Line(6) }
+
+/** A node or a street by its key: the entities it is in the scene come and go. */
+pack RoadPick derives Clone {
+    var key: String = ""
+    var node: Bool = false
+}
+
+/** A road type that can be chosen: from the Engine's [library] while the project has no file of it. */
+pack RoadChoice derives Clone {
+    /** Below the project, as streets name it. */
+    var path: String
+    var type: RoadType
+    var library: Bool = false
+    var picture: Long = 0
+    var print: Long = 0
+}
+
+pack RoadTool {
+    var mode: RoadMode = .Hand
+    /** The type of new streets, as a path of the project. */
+    var type: String = ""
+    /** How high above the land the next end is, in metres. */
+    var lift: Double = 0.0
+    var rules: SnapRules = .()
+    /** Between the edges of a street and of the one that is drawn beside it, in metres. */
+    var gap: Double = 12.0
+    /** The sides of the blocks of a grid, at most, in metres. */
+    var blockLong: Double = 80.0
+    var blockDeep: Double = 60.0
+
+    /** The streets as they are, and with what is shown; [known] while it is of the world as it is. */
+    var sketch: RoadSketch = .()
+    var draft: RoadDraft = .()
+    var known: Bool = false
+    /** Those of the world's `RoadNet` and of what is asked for, when [sketch] was last right and last shown. */
+    var revision: Int = -1
+    var asked: Int = 0
+    var shown: Int = -1
+    /** The part of the world whose squares are there. */
+    var openLow: PlanPoint = .()
+    var openHigh: PlanPoint = .()
+    var opened: Bool = false
+
+    /** The ends that were put down so far, and the way a street has to leave the first. */
+    var ends: Array<SketchEnd> = []
+    /** So many ends are put down before the next click builds. */
+    var needed: Int = 1
+    var way: PlanPoint = .()
+    /** What was drawn by hand. */
+    var line: Array<PlanPoint> = []
+
+    /** The pointer: whether it is over the view, its ray, and what it means. */
+    var over: Bool = false
+    var shift: Bool = false
+    var x: Double = 0.0
+    var y: Double = 0.0
+    var ray: Ray = .(.(0.0, 0.0, 0.0), Vec3(0.0, -1.0, 0.0))
+    var found: Bool = false
+    var land: Vec3 = .(0.0, 0.0, 0.0)
+    var reach: Double = 3.0
+    var end: SnappedEnd = .()
+    var click: Bool = false
+
+    /** What it has hold of, and whether it moved it already. */
+    var grip: RoadGrip = .Nothing
+    var held: RoadPick = .()
+    var heldPart: Double = 0.0
+    var pressedX: Double = 0.0
+    var pressedY: Double = 0.0
+    var moving: Bool = false
+    var release: Bool = false
+
+    /** What is selected, and what is under the pointer. */
+    var pick: RoadPick = .()
+    var hover: RoadPick = .()
+
+    /**
+     * The streets that are shown in [sketch] because of the tool, what is wrong with them, and what is said of them.
+     */
+    var pieces: Array<Int> = []
+    var faults: Array<StreetCheck> = []
+    var note: String = ""
+
+    var types: Array<RoadChoice> = []
+    var listed: Bool = false
+    var search: String = ""
+    var family: String = ""
+    /** Whether the Roads panel is open: then nodes are shown as well. */
+    var panel: Bool = false
+}
+
+/** The cross-section that is being changed. */
+pack RoadSection {
+    /** Its file; empty for none. */
+    var path: String = ""
+    var type: RoadType = .()
+    /** The types that were changed and not written to their files yet. */
+    var unsaved: Array<String> = []
+    var strip: Int = 0
+    /** While the pointer has hold of strip [strip], or of its right border: where it began. */
+    var grip: SectionGrip = .Nothing
+    var pressedX: Double = 0.0
+    var width: Double = 0.0
+    var target: Int = -1
+}
+
+enum SectionGrip: Int { Nothing(0) Strip(1) Border(2) }
+
+/** Whether [entity] is a node or a street of the network. */
+func isRoadPart(world: World!, entity: Entity): Bool = world.isAlive(entity) &&
+    (storageHas<RoadNode>(ensureStorage<RoadNode>(world), entity) ||
+    storageHas<RoadSegment>(ensureStorage<RoadSegment>(world), entity))
+
+func pickOf(world: World!, entity: Entity): RoadPick {
+    if !isRoadPart(world, entity) then return .()
+    if storageHas<RoadNode>(ensureStorage<RoadNode>(world), entity)
+        then return .(storageGet<RoadNode>(ensureStorage<RoadNode>(world), entity).key, true)
+    return .(storageGet<RoadSegment>(ensureStorage<RoadSegment>(world), entity).key)
+}
+
+impl RoadTool {
+    /** The entity of what is selected; invalid where it is not there. */
+    func &.pickedEntity(world: World!): Entity {
+        if self.pick.key == "" then return ::invalid
+        fin holders = holdersOf(world, self.pick.key, self.pick.node)
+        return if holders.size == 0 then ::invalid else holders[0]
+    }
+
+    /**
+     * Leaves the streets of [world] as they are without what the tool shows; it shows it again when it is over the
+     * view.
+     */
+    func !.rest(world: World!) {
+        if self.draft.before.size > 0 || self.draft.shown.size > 0 {
+            if self.revision != netRevision(world) then self.known = false
+            self.draft.takeBack(world)
+            self.revision = netRevision(world)
+        }
+        self.sketch.rollBack()
+        self.pieces = []
+        self.faults = []
+        self.note = ""
+        self.shown = -1
+    }
+
+    /** Has the plan be of [world] as it is, without what is shown. */
+    func !.renew(world: World!) {
+        planRoads(world)
+        if self.known && self.revision == netRevision(world) {
+            self.sketch.rollBack()
+            return
+        }
+        self.known = false
+        self.rest(world)
+        self.sketch = sketchOf(world)
+        self.revision = netRevision(world)
+        self.known = true
+        for i: Int in 0..<self.ends.size then self.ends[i] = self.sketch.again(self.ends[i])
+    }
+
+    /** Has the squares between [low] and [high] there that a change can reach into, and the plan with them. */
+    func !.open(world: World!, low: PlanPoint, high: PlanPoint) {
+        if !self.opened || low.x < self.openLow.x || low.z < self.openLow.z || high.x > self.openHigh.x ||
+            high.z > self.openHigh.z {
+            self.rest(world)
+            self.openLow = .(low.x - openMargin, low.z - openMargin)
+            self.openHigh = .(high.x + openMargin, high.z + openMargin)
+            self.opened = true
+            openStreets(world, self.openLow, self.openHigh, openName)
+        }
+        self.renew(world)
+    }
+
+    /** Lets the squares go that [open] brought. */
+    func !.close(world: World!) {
+        leaveCells(world, openName)
+        self.opened = false
+    }
+
+    /** Forgets everything of a world that is not looked at any more, but not what is in hand. */
+    func !.leave() {
+        self.sketch = .()
+        self.draft = .()
+        self.known = false
+        self.revision = -1
+        self.shown = -1
+        self.opened = false
+        self.pick = .()
+        self.hover = .()
+        self.drop()
+    }
+
+    /** Lets go of everything that was begun. */
+    func !.drop() {
+        self.ends = []
+        self.way = .()
+        self.line = []
+        self.grip = .Nothing
+        self.held = .()
+        self.moving = false
+        self.release = false
+        self.click = false
+        self.pieces = []
+        self.faults = []
+        self.note = ""
+        self.asked++
+    }
+}
+
+/** Squares are brought in so much further around than they are asked for, so that not every movement asks. */
+inline fin openMargin: Double = 48.0
+/** Who keeps those squares there; see [holdCells]. */
+inline fin openName: String = "road plan"
+
+func netRevision(world: World!): Int =
+    if hasResource<RoadNet>(world) then borrowResource<RoadNet>(world).revision else 0

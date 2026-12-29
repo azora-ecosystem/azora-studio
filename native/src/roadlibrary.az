@@ -1,0 +1,287 @@
+/** The road types there are to choose from: those of the project, and the Engine's examples. */
+module studio.roadlibrary
+
+import std.math
+import std.serializer
+import std.string
+import engine.core
+import engine.gpu.draw
+import engine.io
+import engine.math
+import engine.platform
+import engine.roads.surface
+import engine.roads.tiledrawing
+import engine.roads.types
+import engine.scene.io
+import studio.decaltool
+import studio.host
+import studio.roadstate
+import studio.state
+import studio.ui
+
+/** Where the types of a project are, below it. */
+inline fin roadFolder: String = "Roads"
+
+/** The Engine's materials, below its folder: in `roads`, `standard` and `decals`. */
+func engineLibrary(name: String): String = "${azsEnvironment("AZORA_ENGINE_HOME")}/materials/${name}"
+
+// ── The list ────────────────────────────────────────────────────────────
+
+/** Lists the types of the project, and those of the Engine it has no file for. */
+func listRoadTypes(studio: Studio!) {
+    fin old = take studio.roadTool.types
+    studio.roadTool.types = []
+    studio.roadTool.listed = true
+    for library in [false, true] {
+        fin root = if library then engineLibrary("roads") else studio.root
+        for path in filesIn(root, roadFolder) {
+            if !endsWith(path, ".azon") || roadChoice(studio, path) >= 0 then continue
+            fin type = readRoadType(typeText("${root}/${path}"))
+            if type.strips.size == 0 then continue
+            fin print = typePrint(type)
+            insertChoice(studio.roadTool.types, .(path, take type, library, print: print))
+        }
+    }
+    // A picture that was drawn is not drawn again, unless the type is another by now.
+    for one in old {
+        fin at = roadChoice(studio, one.path)
+        if at >= 0 && studio.roadTool.types[at].print == one.print then studio.roadTool.types[at].picture = one.picture
+        else App::releaseTexture(one.picture)
+    }
+    studio.changed()
+}
+
+/** Puts [one] among [types]: with its family, the narrow ones first. */
+func insertChoice(types: Array<RoadChoice>!, one: RoadChoice) {
+    var at = types.size
+    for i: Int in 0..<types.size then if types[i].type.family == one.type.family {
+        at = i + 1
+        if types[i].type.width > one.type.width {
+            at = i
+            break
+        }
+    }
+    types.insert(at, take one)
+}
+
+/** The files in [folder] of [root], as paths below that. */
+func filesIn(root: String, folder: String): Array<String> {
+    var files: Array<String> = []
+    fin project = azsProjectOpen(root, 0)
+    if project == 0 then return take files
+    fin listing = azsProjectList(project, folder)
+    azsProjectClose(project)
+    if listing == 0 then return take files
+    for entry in split(azsBufferText(listing), "\n")
+        then if startsWith(entry, "f ") then files.add("${folder}/${substring(entry, 2, stringLength(entry))}")
+    azsBufferClose(listing)
+    return take files
+}
+
+/** The place of the type at [path] among those to choose from, or -1. */
+func roadChoice(studio: Studio&, path: String): Int {
+    for i: Int in 0..<studio.roadTool.types.size then if studio.roadTool.types[i].path == path then return i
+    return -1
+}
+
+/** The families of the types there are, in the order they come. */
+func roadFamilies(studio: Studio&): Array<String> {
+    var families: Array<String> = []
+    for one in studio.roadTool.types then if !families.contains(one.type.family) then families.add(one.type.family)
+    return take families
+}
+
+/** Whether [one] is among what is looked for in the panel. */
+func isWanted(tool: RoadTool&, one: RoadChoice&): Bool =
+    (tool.family == "" || one.type.family == tool.family) && (tool.search == "" ||
+    contains(strToLower("${one.type.name} ${one.type.family} ${one.type.notes}"), strToLower(tool.search)))
+
+// ── Choosing ────────────────────────────────────────────────────────────
+
+/**
+ * Takes the type at [call.text] for new streets; one of the Engine's comes into the project, with what it is made of.
+ */
+@Command
+func roadPick(studio: Studio!, call: Invocation&) {
+    fin path = if contains(call.text, "/") then call.text else "${roadFolder}/${call.text}.azon"
+    if !studio.roadTool.listed then listRoadTypes(studio)
+    if !fileExists("${studio.root}/${path}") && !bringFile(studio, engineLibrary("roads"), path) {
+        studio.notify("There is no road type at ${path}", 3)
+        return
+    }
+    fin type = readRoadType(typeText("${studio.root}/${path}"))
+    if type.strips.size == 0 {
+        studio.notify("${path} is not a road type", 3)
+        return
+    }
+    bringSurfaces(studio, type)
+    fin at = roadChoice(studio, path)
+    if at < 0 then listRoadTypes(studio) else studio.roadTool.types[at].library = false
+    openRoadTypes(studio.scene, studio.root)
+    studio.roadTool.type = path
+    studio.roadTool.asked++
+    studio.message("${type.name} · ${formatDecimal(type.width, 1)} m wide")
+}
+
+/** Copies [path] from the Engine's [library] to the same place in the project, unless it is there. */
+func bringFile(studio: Studio!, library: String, path: String): Bool {
+    if fileExists("${studio.root}/${path}") then return true
+    var file = readFile("${library}/${path}")
+    defer { file.release() }
+    if !file.ok() then return false
+    fin parts = split(path, "/")
+    fin folder = substring(path, 0, stringLength(path) - stringLength(parts[parts.size - 1]) - 1)
+    makeFolders("${studio.root}/${folder}")
+    return writeBinaryFile("${studio.root}/${path}", file.data, file.size as Long)
+}
+
+/** Brings the materials of what [type] is covered and painted with into the project, those it has not. */
+func bringSurfaces(studio: Studio!, type: RoadType&) {
+    var brought = 0
+    for strip in type.strips {
+        fin material = surfaceMaterial(strip.surface.value)
+        if !fileExists("${studio.root}/${material}") {
+            fin library = engineLibrary(if startsWith(material, "Materials/Roads/") then "roads" else "standard")
+            if bringFile(studio, library, material) then brought++
+            for texture in texturesOf(typeText("${library}/${material}")) then bringFile(studio, library, texture)
+        }
+        if strip.line == .None then continue
+        bringFile(studio, engineLibrary("decals"), if strip.paint == .Yellow then yellowPaint else whitePaint)
+    }
+    if brought == 0 then return
+    studio.shaderCookRequested = true
+    studio.refreshAssets()
+}
+
+/** The textures that the `@Material` note of a material names. */
+func texturesOf(material: String): Array<String> {
+    var textures: Array<String> = []
+    for line in split(material, "\n") {
+        fin at = indexOf(line, "@Material ")
+        if at < 0 then continue
+        fin text = substring(line, at + 10, stringLength(line))
+        fin note = decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
+        fin named = serialField(note, "textures") catch SerialValue.Null
+        when named {
+            .Array(items) {
+                for i: Int in 0..<items.size then textures.add(serialAsText(items[i]) catch "")
+            }
+            else { }
+        }
+    }
+    return take textures
+}
+
+// ── Pictures ────────────────────────────────────────────────────────────
+
+inline fin roadPictureWidth: Int = 208
+inline fin roadPictureHeight: Int = 116
+
+/** The metres that a picture shows from side to side, so that a wide road looks wider than a narrow one. */
+inline fin roadPictureMetres: Double = 24.0
+
+/** Draws the picture of one type that has none yet, a frame at a time. */
+func tickRoadTypes(app: App!, studio: Studio!) {
+    for i: Int in 0..<studio.roadTool.types.size {
+        if studio.roadTool.types[i].picture != 0 then continue
+        fin pixels = roadPicture(studio.roadTool.types[i].type, roadPictureWidth, roadPictureHeight)
+        studio.roadTool.types[i].picture = app.newTexture(roadPictureWidth, roadPictureHeight, pixels)
+        azFree(pixels)
+        studio.changed()
+        return
+    }
+}
+
+/** A road of [type] from above, on grass, driving up on the right. */
+func roadPicture(type: RoadType&, width: Int, height: Int): Long {
+    fin pixels = azAlloc((width * height * 4) as Long)
+    fin metres = max(roadPictureMetres, type.width * 1.15)
+    fin scale = metres / (width as Double)
+    fin left = type.width * 0.5
+    for x: Int in 0..<width {
+        fin aside = ((x as Double) + 0.5 - (width as Double) * 0.5) * scale + left
+        fin at = stripAt(type, aside)
+        fin color = if at.strip < 0 then surfaceColor(RoadSurface.Grass.value)
+            else surfaceColor(type.strips[at.strip].surface.value)
+        for y: Int in 0..<height {
+            fin along = ((height - y) as Double) * scale
+            // A little unevenness, the same in every picture.
+            fin grain = (((x * 73 + y * 151 + x * y * 7) % 17) as Double) / 17.0 * 0.05 + 0.97
+            var shown = color * (1.9 * grain)
+            if at.strip >= 0 {
+                fin strip = type.strips[at.strip].&
+                fin before = if at.strip > 0 then type.strips[at.strip - 1].height else 0.0
+                // The edge of what is higher is lit on one side and dark on the other.
+                fin edge: Double = if strip.height > before then 1.45 else 0.55
+                if at.into < scale * 1.5 && absValue(strip.height - before) > 0.02 then shown = shown * edge
+                if isArrow(strip, at.into, along, scale) then shown = .(0.75, 0.77, 0.78)
+            }
+            fin line = lineAt(type, aside, along, scale)
+            if line == 1 then shown = .(0.9, 0.9, 0.88)
+            if line == 2 then shown = .(0.86, 0.66, 0.2)
+            azPoke32(pixels, ((y * width + x) * 4) as Long, wordOf(shown))
+        }
+    }
+    return pixels
+}
+
+func wordOf(color: Vec3&): Int {
+    var word = 255 << 24
+    word |= (clamp(color.x, 0.0, 1.0) * 255.0) as Int
+    word |= ((clamp(color.y, 0.0, 1.0) * 255.0) as Int) << 8
+    return word | (((clamp(color.z, 0.0, 1.0) * 255.0) as Int) << 16)
+}
+
+/** The strip of a type under a place, or -1 beside it, and how far into it that is. */
+pack StripPlace derives (Copy, Clone) {
+    var strip: Int = -1
+    var into: Double = 0.0
+}
+
+/** What is [aside] metres from the left edge of [type]. */
+func stripAt(type: RoadType&, aside: Double): StripPlace {
+    if aside < 0.0 then return .()
+    var from: Double = 0.0
+    for i: Int in 0..<type.strips.size {
+        if aside < from + type.strips[i].width then return .(i, aside - from)
+        from += type.strips[i].width
+    }
+    return .()
+}
+
+/** Whether an arrow is drawn there that says which way [strip] is used. */
+func isArrow(strip: RoadStrip&, into: Double, along: Double, scale: Double): Bool {
+    if strip.way == .None || strip.way == .Both || strip.width < 1.0 then return false
+    fin size = min(strip.width * 0.24, 0.7)
+    fin pace = roadPictureMetres * 0.28
+    fin here = along - (floor(along / pace) as Double) * pace - pace * 0.5
+    fin ahead = if strip.way == .Forward then here else -here
+    fin off = absValue(into - strip.width * 0.5)
+    // A tip above and a shaft below it.
+    return (ahead >= 0.0 && ahead < size * 1.6 && off < size * (1.0 - ahead / (size * 1.6))) ||
+        (ahead < 0.0 && ahead > -size * 1.8 && off < max(size * 0.28, scale * 0.6))
+}
+
+/** 1 for white paint there, 2 for yellow, 0 for none. */
+func lineAt(type: RoadType&, aside: Double, along: Double, scale: Double): Int {
+    var border: Double = 0.0
+    for strip in type.strips {
+        border += strip.width
+        if strip.line == .None then continue
+        fin half = max(strip.lineWidth, scale * 1.2) * 0.5
+        fin off = aside - border
+        fin whole = max(strip.dash + strip.gap, 0.1)
+        fin dashed = along - (floor(along / whole) as Double) * whole < strip.dash
+        fin two = half * 2.0
+        fin painted = when strip.line {
+            .Solid then absValue(off) < half
+            .Dashed then absValue(off) < half && dashed
+            .Double then absValue(absValue(off) - two) < half
+            .SolidDashed then absValue(off + two) < half || (absValue(off - two) < half && dashed)
+            .DashedSolid then absValue(off - two) < half || (absValue(off + two) < half && dashed)
+            .None then false
+        }
+        if painted then return if strip.paint == .Yellow then 2 else 1
+    }
+    return 0
+}

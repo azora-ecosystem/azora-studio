@@ -48,7 +48,9 @@ The **World** menu has the built-in
 landscape, vehicle start, atmosphere and road tools. The inspector edits the
 selected entity's component settings.
 
-- Choose **New Spline Road**, then click the terrain to lay out ordered control
+- Choose **World → Roads…** for streets. Pick a type, click where the street begins and where it ends: it is there with
+  asphalt, curbs, sidewalks and lines, and cars drive on it. See [Drawing streets](native/README.md#drawing-streets).
+- The older roads are still there. Choose **New Spline Road**, then click the terrain to lay out ordered control
   points. Choose **Select** to end placement. Adjust a point with the transform
   gizmo, and set lanes in each direction, lane width, shoulder and grading on
   the road entity. The terrain adapts to the authored road profile.

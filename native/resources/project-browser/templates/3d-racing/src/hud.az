@@ -313,7 +313,8 @@ func drawPlace(window: App!, now: Standing&, x: Double, y: Double, w: Double) {
 }
 
 @System(phase: .Render)
-func raceHud(window: App!, frame: Game!, races: @query [RaceRun&]) {
+func raceHud(frame: Game!, races: @query [RaceRun&]) {
+    let window: App! = frame.window
     fin w = window.width() as Double
     fin h = window.height() as Double
     let world: World! = frame.world

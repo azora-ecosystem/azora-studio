@@ -1,3 +1,5 @@
+// Before all others: the checker names the types of this module by where it meets it first.
+import std.serializer
 import engine.physics.core
 import std.io
 import std.format
@@ -44,6 +46,11 @@ import studio.plugins
 import studio.worldtools
 import studio.foliagetool
 import studio.decaltool
+import studio.roadlibrary
+import studio.roadpanel
+import studio.roadsection
+import studio.roadtool
+import studio.roadconvert
 import studio.forge
 import studio.assistant
 import engine.driving
@@ -54,6 +61,9 @@ import engine.game
 import engine.audio.output
 import engine.atmosphere.view
 import engine.roads
+// What marks its functions and components for others is seen from where the program starts, or not at all.
+import engine.landscape.answers
+import engine.world.partition
 import studio.menubar
 import studio.play
 import studio.startup
@@ -86,12 +96,16 @@ func canvasPointer(panel: String, app: App!, studio: Studio!, rect: ViewRect&, i
     return false
 }
 
-/** Whether [panel] is declared for the right of the window, where the inspector is. */
-func belongsRight(panel: String): Bool {
+/** The panel beside which [panel] opens: the inspector on the right, the assets at the bottom; "" for the middle. */
+func neighbourOf(panel: String): String {
     inline for P in reflect<*>.withAnnot<Panel> {
-        if panel == reflect<P>.declName then return reflect<P>.annotMeta<Panel>.area == .Right
+        if panel == reflect<P>.declName then return when reflect<P>.annotMeta<Panel>.area {
+            .Right then "InspectorPanel"
+            .Bottom then "AssetsPanel"
+            else ""
+        }
     }
-    return false
+    return ""
 }
 
 /** Has the `@Canvas` panel [panel] draw into [rect]. */
@@ -543,6 +557,24 @@ func pressedKeyName(app: App&, injected: Int): String {
 
 // ── Fields ──────────────────────────────────────────────────────────────
 
+/** Whether the fields of [component] are those of a tool, which no entity carries. */
+func isToolField(component: String): Bool =
+    component == "DecalBrush" || component == "RoadTool" || component == "RoadSection"
+
+func toolNumber(studio: Studio&, component: String, field: String): Double = when component {
+    "DecalBrush" then decalBrushNumber(studio.decalBrush, field)
+    "RoadTool" then roadNumber(studio, field)
+    else sectionNumber(studio, field)
+}
+
+func setToolNumber(studio: Studio!, component: String, field: String, value: Double) {
+    when component {
+        "DecalBrush" { setDecalBrushNumber(studio.decalBrush, field, value) }
+        "RoadTool" { setRoadNumber(studio, field, value) }
+        else { setSectionNumber(studio, field, value) }
+    }
+}
+
 /** Ends typing into a field, keeping what was typed. */
 func commitField(studio: Studio!) {
     if !studio.focus.typing then return
@@ -570,9 +602,12 @@ func commitField(studio: Studio!) {
         if !focus.replace then setPhysicsRate(studio, focus.text)
     } else if focus.component == "CameraSpeed" {
         if !focus.replace then setViewportCameraSpeed(studio, focus.text)
-    } else if focus.component == "DecalBrush" {
-        if !focus.replace then setDecalBrushNumber(studio.decalBrush, focus.field,
-            parseNumber(focus.text, decalBrushNumber(studio.decalBrush, focus.field)))
+    } else if isToolField(focus.component) {
+        if !focus.replace && focus.numeric then setToolNumber(studio, focus.component, focus.field,
+            parseNumber(focus.text, toolNumber(studio, focus.component, focus.field)))
+        else if !focus.replace then setSectionText(studio, focus.field, focus.text)
+    } else if focus.component == "RoadSearch" {
+        studio.roadTool.search = focus.text
     } else if studio.scene.isAlive(entity) && !focus.replace {
         if focus.numeric {
             fin number = parseNumber(focus.text, fieldNumber(studio.scene, entity, focus.component, focus.field, focus.axis))
@@ -636,6 +671,7 @@ func typeIntoField(studio: Studio!, app: App&, typed: String, injected: Int) {
         studio.changed()
     }
     if finding then refreshSourceFind(studio, studio.focus.text, reveal: true)
+    if studio.focus.component == "RoadSearch" then studio.roadTool.search = studio.focus.text
 }
 
 // ── Layout persistence ──────────────────────────────────────────────────
@@ -898,7 +934,7 @@ react func main() {
         input.rightPressed = if player.pointing then cue.rightClick else app.mouseClicked(.Right)
         input.dx = if frames == 1 then 0.0 else input.x - lastX
         input.dy = if frames == 1 then 0.0 else input.y - lastY
-        input.shift = app.keyDown(.Shift)
+        input.shift = app.keyDown(.Shift) || player.shift
         input.alt = app.keyDown(.Alt)
         input.command = app.keyDown(.Meta) || injectedMeta
         if tracing && (app.mouseClicked(.Left) || input.pressed || input.released) {
@@ -914,7 +950,10 @@ react func main() {
         tickPlaySession(studio, app)
 
         if scriptCommand != "" {
-            if !runCommand(studio, scriptCommand, .(0, 0, 0.0, cue.argument)) { studio.notify("No command '${scriptCommand}'", 3) }
+            if !runCommand(studio, scriptCommand, .(0, 0, 0.0, cue.argument)) {
+                studio.notify("No command '${scriptCommand}'", 3)
+                println("script: No command '${scriptCommand}'")
+            }
         }
 
         // ── Keys: ⌘ chords and hotkeys run commands.
@@ -940,8 +979,13 @@ react func main() {
             if injectedKey == KeyCode.Escape.value || app.keyPressed(.Escape) {
                 studio.popup = Popup()
                 if studio.decalBrush.active then decalPutAway(studio, .())
+                roadEscape(studio)
                 studio.changed()
             }
+            fin steps: Double = if app.keyDown(.Shift) then 5.0 else 1.0
+            if pressedKey(app, injectedKey, .Up) || pressedKey(app, injectedKey, .PageUp) then liftRoads(studio, steps)
+            if pressedKey(app, injectedKey, .Down) || pressedKey(app, injectedKey, .PageDown)
+                then liftRoads(studio, -steps)
             fin name = pressedKeyName(app, injectedKey)
             if name != "" {
                 fin command = commandForHotkey(name)
@@ -1110,10 +1154,16 @@ react func main() {
                 } else if binding.component == "CameraSpeed" {
                     studio.focus = FieldFocus(binding.component, binding.field, 0, true, false,
                         formatDecimal(studio.camera.speed, 2), input.x, 0.0, 0.0, "", true, true)
-                } else if binding.component == "DecalBrush" {
+                } else if isToolField(binding.component) && binding.numeric {
                     studio.focus = FieldFocus(binding.component, binding.field, 0, true, false,
-                        formatDecimal(decalBrushNumber(studio.decalBrush, binding.field), 3), input.x, 0.0, 0.0,
+                        formatDecimal(toolNumber(studio, binding.component, binding.field), 3), input.x, 0.0, 0.0,
                         "", true, true)
+                } else if isToolField(binding.component) {
+                    studio.focus = FieldFocus(binding.component, binding.field, 0, true, false,
+                        sectionText(studio, binding.field), input.x, 0.0, 0.0, "", false, true)
+                } else if binding.component == "RoadSearch" {
+                    studio.focus = FieldFocus(binding.component, binding.field, 0, true, false, studio.roadTool.search,
+                        input.x, 0.0, 0.0, "", false)
                 } else if binding.numeric {
                     studio.focus = FieldFocus(binding.component, binding.field, binding.axis, false, true, "", input.x,
                         fieldNumber(studio.scene, entity, binding.component, binding.field, binding.axis)
@@ -1215,9 +1265,10 @@ react func main() {
                 if pass.world.isAlive(group) then dockAddTab(pass.world, group, studio.showPanel, title: substring(path, lastSlash(path) + 1, stringLength(path)))
             } else {
                 // Keep brush settings beside the viewport that receives the stroke.
-                fin inspector = if belongsRight(studio.showPanel) then dockFindPanel(pass.world, "InspectorPanel")
-                    else Entity::invalid
-                fin group = if pass.world.isAlive(inspector) then dockParent(pass.world,inspector) else mainDockGroup(pass.world)
+                fin beside = neighbourOf(studio.showPanel)
+                fin neighbour = if beside == "" then Entity::invalid else dockFindPanel(pass.world, beside)
+                fin group = if pass.world.isAlive(neighbour) then dockParent(pass.world, neighbour)
+                    else mainDockGroup(pass.world)
                 if pass.world.isAlive(group) then dockAddTab(pass.world,group,studio.showPanel)
             }
             focusDockPanel(studio, studio.showPanel, app.timeNow())
@@ -1333,6 +1384,11 @@ react func main() {
         if !studio.decalSetsListed && pass.world.isAlive(dockFindPanel(pass.world, "DecalPanel"))
             then listDecalSets(studio)
         tickDecalSets(app, studio)
+        studio.roadTool.panel = pass.world.isAlive(dockFindPanel(pass.world, "RoadPanel"))
+        if studio.roadTool.panel {
+            if !studio.roadTool.listed then listRoadTypes(studio)
+            tickRoadTypes(app, studio)
+        }
         syncPluginPanels(studio, pass.world)
         if cue.menu != "" && !chooseMenuItem(cue.menu) then println("script: no menu item '${cue.menu}'")
         // The menu bar's choices run as the same commands a button or a key runs.

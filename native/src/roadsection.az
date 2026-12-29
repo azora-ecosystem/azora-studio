@@ -1,0 +1,582 @@
+/** The cross-section editor: the strips of a road type side by side, to be dragged, widened, added and taken out. */
+module studio.roadsection
+
+import std.math
+import std.reflection
+import std.string
+import engine.core
+import engine.gizmos
+import engine.gpu.draw
+import engine.io
+import engine.math
+import engine.platform
+import engine.scene
+import engine.scene.io
+import engine.roads.network
+import engine.roads.tiledrawing
+import engine.roads.types
+import engine.ui.compose
+import engine.ui.docking
+import engine.ui.node
+import studio.fields
+import studio.host
+import studio.panels
+import studio.roadlibrary
+import studio.roadstate
+import studio.state
+import studio.theme
+import studio.ui
+
+// A type is shared: whatever is changed here, all roads that have it change with it, at once. Each change is one undo.
+// The file is written when the project is saved. Who wants a type of their own makes a copy first.
+
+// ── The type that is open ───────────────────────────────────────────────
+
+/** Opens the type at [call.text], or that of the selected road, or the one in hand. */
+@Command
+func sectionOpen(studio: Studio!, call: Invocation&) {
+    var path = call.text
+    if path == "" && studio.roadTool.pick.key != "" && !studio.roadTool.pick.node {
+        fin entity = studio.roadTool.pickedEntity(studio.scene)
+        path = storageGetOrDefault<RoadSegment>(ensureStorage<RoadSegment>(studio.scene), entity, .()).type
+    }
+    if path == "" then path = studio.roadTool.type
+    if path == "" {
+        studio.notify("Choose a type of road first", 1)
+        return
+    }
+    if !fileExists("${studio.root}/${path}") {
+        fin held = studio.roadTool.type
+        roadPick(studio, .(text: path))
+        if held != "" then studio.roadTool.type = held
+    }
+    openRoadTypes(studio.scene, studio.root)
+    studio.roadSection.path = path
+    studio.roadSection.type = roadTypeAt(studio.scene, path)
+    studio.roadSection.strip = 0
+    studio.roadSection.grip = .Nothing
+    studio.showPanel = "RoadSectionPanel"
+    studio.changed()
+}
+
+/** Has [type] be what the open type is, for all roads of it, as one action called [label]. */
+func changeSection(studio: Studio!, type: RoadType, label: String) {
+    fin path = studio.roadSection.path
+    fin before = writeRoadType(roadTypeAt(studio.scene, path))
+    fin after = writeRoadType(type)
+    if before == after then return
+    setRoadType(studio, path, after)
+    studio.keep(SceneEdit(label: label, typePath: path, before: before, after: after))
+}
+
+/** Writes the files of the types that were changed. */
+func saveRoadTypes(studio: Studio!): Bool {
+    while studio.roadSection.unsaved.size > 0 {
+        fin path = studio.roadSection.unsaved[studio.roadSection.unsaved.size - 1]
+        if !writeTextFile("${studio.root}/${path}", writeRoadType(roadTypeAt(studio.scene, path))) {
+            studio.notify("Could not write ${path}", 3)
+            return false
+        }
+        studio.roadSection.unsaved.removeLast()
+    }
+    return true
+}
+
+/** How many roads of the scene have the type at [path]. */
+func roadsOf(world: World&, path: String): Int {
+    if !hasResource<RoadNet>(world) then return 0
+    var count = 0
+    for one in borrowResource<RoadNet>(world).segments then if one.holders.size > 0 && one.type == path then count++
+    return count
+}
+
+/** Makes a copy of the open type with the name [call.text], or one of its own, and opens that. */
+@Command
+func sectionCopy(studio: Studio!, call: Invocation&) {
+    if studio.roadSection.path == "" then return
+    var type = studio.roadSection.type.clone()
+    type.name = freeTypeName(studio, if call.text == "" then type.name else call.text)
+    fin path = freeTypePath(studio, type.name)
+    makeFolders("${studio.root}/${roadFolder}")
+    if !writeTextFile("${studio.root}/${path}", writeRoadType(type)) {
+        studio.notify("Could not write ${path}", 3)
+        return
+    }
+    listRoadTypes(studio)
+    studio.refreshAssets()
+    studio.roadTool.type = path
+    sectionOpen(studio, .(text: path))
+    studio.message("${type.name} is a type of its own now, in ${path}")
+}
+
+/** [wanted], with a number behind it if there is such a type already. */
+func freeTypeName(studio: Studio!, wanted: String): String {
+    if !studio.roadTool.listed then listRoadTypes(studio)
+    var name = wanted
+    var number = 2
+    while hasTypeName(studio, name) {
+        name = "${wanted} ${number}"
+        number++
+    }
+    return name
+}
+
+func hasTypeName(studio: Studio&, name: String): Bool {
+    for one in studio.roadTool.types then if one.type.name == name then return true
+    return false
+}
+
+/** A file for a type called [name] that is not there yet. */
+func freeTypePath(studio: Studio&, name: String): String {
+    var word = ""
+    fin small = strToLower(name)
+    for i: Int in 0..<stringLength(small) {
+        fin letter = substring(small, i, i + 1)
+        if contains("abcdefghijklmnopqrstuvwxyz0123456789", letter) then word += letter
+        else if word != "" && !endsWith(word, "-") then word += "-"
+    }
+    if endsWith(word, "-") then word = substring(word, 0, stringLength(word) - 1)
+    if word == "" then word = "road"
+    var path = "${roadFolder}/${word}.azon"
+    var number = 2
+    while fileExists("${studio.root}/${path}") {
+        path = "${roadFolder}/${word}-${number}.azon"
+        number++
+    }
+    return path
+}
+
+// ── What is done to its strips ──────────────────────────────────────────
+
+/** The strip that is chosen, or -1. */
+func chosenStrip(section: RoadSection&): Int =
+    if section.strip >= 0 && section.strip < section.type.strips.size then section.strip else -1
+
+@Command
+func sectionSelect(studio: Studio!, call: Invocation&) {
+    studio.roadSection.strip = clamp(if call.text == "" then call.arg else parseNumber(call.text, 0.0) as Int, 0,
+        max(studio.roadSection.type.strips.size - 1, 0))
+    studio.changed()
+}
+
+/** Adds a strip for the use [call.text] right of the chosen one: like one that is there already, if there is one. */
+@Command
+func sectionAdd(studio: Studio!, call: Invocation&) {
+    if studio.roadSection.path == "" then return
+    fin use = useNamed(call.text) catch .Lane
+    var type = studio.roadSection.type.clone()
+    fin at = min(chosenStrip(studio.roadSection) + 1, type.strips.size)
+    type.strips.insert(at, stripLike(type, use))
+    if changeStrips(studio, take type, "add ${strToLower(call.text)}") then studio.roadSection.strip = at
+}
+
+func stripLike(type: RoadType&, use: StripUse): RoadStrip {
+    for strip in type.strips then if strip.use == use {
+        var like = strip.clone()
+        like.line = .None
+        return take like
+    }
+    // Sizes to begin with, and no country's.
+    return when use {
+        .Lane then .(.Lane, 3.25, .Forward)
+        .Parking then .(.Parking, 2.2, .None)
+        .Bike then .(.Bike, 1.6, .Forward)
+        .Shoulder then .(.Shoulder, 1.0)
+        .Gutter then .(.Gutter, 0.3, surface: .Concrete)
+        .Curb then .(.Curb, 0.15, height: 0.12, surface: .Curbstone)
+        .Sidewalk then .(.Sidewalk, 2.0, height: 0.12, surface: .Paving)
+        .Median then .(.Median, 2.0, height: 0.12, surface: .Grass)
+        .Verge then .(.Verge, 1.5, height: 0.12, surface: .Grass)
+    }
+}
+
+/** Has the open type be [type], if it can be; whether it is. */
+func changeStrips(studio: Studio!, type: RoadType, label: String): Bool {
+    if type.strips.size == 0 {
+        studio.notify("A road needs at least one strip", 1)
+        return false
+    }
+    bringSurfaces(studio, type)
+    changeSection(studio, take type, label)
+    return true
+}
+
+@Command
+func sectionRemove(studio: Studio!, call: Invocation&) {
+    fin at = chosenStrip(studio.roadSection)
+    if at < 0 then return
+    var type = studio.roadSection.type.clone()
+    fin gone = type.strips.removeAt(at)
+    if changeStrips(studio, take type, "remove ${strToLower(sceneCaseName("${gone.use}"))}")
+        then studio.roadSection.strip = max(min(at, studio.roadSection.type.strips.size - 1), 0)
+}
+
+/** Moves the chosen strip so many places to the right, or to the left. */
+@Command
+func sectionMove(studio: Studio!, call: Invocation&) {
+    fin at = chosenStrip(studio.roadSection)
+    if at < 0 then return
+    fin steps = if call.text == "" then call.arg else parseNumber(call.text, 0.0) as Int
+    moveStrip(studio, at, clamp(at + steps, 0, studio.roadSection.type.strips.size - 1))
+}
+
+func moveStrip(studio: Studio!, from: Int, to: Int) {
+    if from == to then return
+    var type = studio.roadSection.type.clone()
+    fin strip = type.strips.removeAt(from)
+    type.strips.insert(to, take strip)
+    if changeStrips(studio, take type, "move strip") then studio.roadSection.strip = to
+}
+
+/** Turns the chosen strip round, or with `all` the whole type. */
+@Command
+func sectionTurn(studio: Studio!, call: Invocation&) {
+    fin at = chosenStrip(studio.roadSection)
+    if at < 0 then return
+    var type = studio.roadSection.type.clone()
+    if call.text == "all" then type.strips = turnedStrips(type.strips)
+    else type.strips[at].way = when type.strips[at].way {
+        .None then .Forward
+        .Forward then .Backward
+        .Backward then .Both
+        .Both then if type.strips[at].use == .Lane then .Forward else .None
+    }
+    changeStrips(studio, take type, if call.text == "all" then "turn road type round" else "turn strip round")
+}
+
+/** Sets a choice of the chosen strip: `surface Paving`, `line Dashed`, `paint Yellow`, `use Bike`. */
+@Command
+func sectionChoose(studio: Studio!, call: Invocation&) {
+    fin at = chosenStrip(studio.roadSection)
+    fin space = indexOf(call.text, " ")
+    if at < 0 || space < 0 then return
+    fin name = substring(call.text, 0, space)
+    fin value = substring(call.text, space + 1, stringLength(call.text))
+    var type = studio.roadSection.type.clone()
+    let strip: RoadStrip! = type.strips[at]
+    when name {
+        "surface" { strip.surface = surfaceNamed(value) catch strip.surface }
+        "line" { strip.line = lineNamed(value) catch strip.line }
+        "paint" { strip.paint = paintNamed(value) catch strip.paint }
+        "use" { strip.use = useNamed(value) catch strip.use }
+        else { }
+    }
+    changeStrips(studio, take type, "change ${name}")
+}
+
+func sectionNumber(studio: Studio&, name: String): Double {
+    fin section = studio.roadSection.&
+    if name == "speed" then return section.type.speed * 3.6
+    if name == "fall" then return section.type.fall * 100.0
+    fin at = chosenStrip(section)
+    if at < 0 then return 0.0
+    fin strip = section.type.strips[at].&
+    return when name {
+        "width" then strip.width
+        "height" then strip.height
+        "lineWidth" then strip.lineWidth
+        "dash" then strip.dash
+        "gap" then strip.gap
+        else 0.0
+    }
+}
+
+func setSectionNumber(studio: Studio!, name: String, value: Double) {
+    var type = studio.roadSection.type.clone()
+    fin at = chosenStrip(studio.roadSection)
+    if name == "speed" then type.speed = clamp(value, 0.0, 700.0) / 3.6
+    else if name == "fall" then type.fall = clamp(value, 0.0, 10.0) * 0.01
+    else if at < 0 then return
+    else {
+        let strip: RoadStrip! = type.strips[at]
+        when name {
+            "width" { strip.width = clamp(value, narrowestStrip, widestStrip) }
+            "height" { strip.height = clamp(value, 0.0, 1.0) }
+            "lineWidth" { strip.lineWidth = clamp(value, 0.02, 1.0) }
+            "dash" { strip.dash = clamp(value, 0.1, 100.0) }
+            "gap" { strip.gap = clamp(value, 0.0, 100.0) }
+            else { }
+        }
+    }
+    changeStrips(studio, take type, "change ${name}")
+}
+
+/** Changes a number: `width 3.5`, `height 0.12`, `speed 50`. */
+@Command
+func sectionSet(studio: Studio!, call: Invocation&) {
+    fin space = indexOf(call.text, " ")
+    if space < 0 || studio.roadSection.path == "" then return
+    fin name = substring(call.text, 0, space)
+    setSectionNumber(studio, name, parseNumber(substring(call.text, space + 1, stringLength(call.text)),
+        sectionNumber(studio, name)))
+}
+
+/** The name of the open type, or its family. */
+func sectionText(studio: Studio&, name: String): String =
+    if name == "family" then studio.roadSection.type.family else studio.roadSection.type.name
+
+func setSectionText(studio: Studio!, name: String, text: String) {
+    if text == "" || studio.roadSection.path == "" then return
+    var type = studio.roadSection.type.clone()
+    if name == "family" then type.family = text else type.name = text
+    changeSection(studio, take type, "rename road type")
+}
+
+// ── The panel ───────────────────────────────────────────────────────────
+
+@Canvas
+@Panel(title: "Cross-Section", icon: "sliders-horizontal", area: .Bottom, order: 4, initiallyOpen: false)
+impl pack RoadSectionPanel {
+    react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
+        fin section = studio.roadSection.&
+        fin at = chosenStrip(section)
+        return Column(modifier: ::fillMaxSize(), key: "section") {
+            PanelBar(key: "bar") {
+                if section.path == "" then Label("Open the type of a road from the Roads panel", app, studioTheme.muted,
+                    key: "none")
+                else {
+                    Row(modifier: ::size(170.0, 24.0), key: "name") {
+                        TextField("RoadSection", "name", section.type.name, studio.focus, key: "value")
+                    }
+                    fin roads = roadsOf(studio.scene, section.path)
+                    fin count = if roads == 1 then "1 road" else "${roads} roads"
+                    Label("${formatDecimal(section.type.width, 2)} m · ${count}",
+                        app, studioTheme.muted, key: "width")
+                    Row(modifier: ::size(116.0, 24.0), spacing: 4.0, key: "speed") {
+                        Label("km/h", app, studioTheme.muted, size: 12.0, key: "caption")
+                        NumberField("RoadSection", "speed", 0, sectionNumber(studio, "speed"), studio.focus,
+                            key: "value")
+                    }
+                    BarButton("sectionCopy", app, icon: "copy", label: "Save as a new type", key: "copy")
+                    PressText("sectionTurn", app, "all", "Turn round", false, key: "turn")
+                }
+            }
+            if section.path != "" {
+                FlowRow(modifier: ::fillMaxWidth().padding(start: 6.0, end: 6.0, bottom: 4.0), spacing: 4.0,
+                    key: "adds") {
+                    for use in ["Lane", "Bike", "Parking", "Sidewalk", "Curb", "Median", "Verge", "Shoulder", "Gutter"]
+                        then PressText("sectionAdd", app, use, "+ ${use}", false, key: "add-${use}")
+                }
+            }
+            Surface("RoadSectionPanel", studioTheme.sunken, key: "surface")
+            if at >= 0 && section.path != "" then stripFields(studio, app, section.type.strips[at], at)
+        }
+    }
+
+    func draw(app: App!, studio: Studio!, rect: ViewRect&) {
+        drawSection(app, studio, rect)
+    }
+
+    func pointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameInput&): Bool =
+        sectionPointer(studio, rect, input)
+}
+
+/** A button with only a text, that hands [text] to [command]. */
+impl pack PressText {
+    react ctor (anchor: Anchor!).(command: String, app: App&, text: String, label: String, active: Bool,
+        key: String = ""): Entity {
+        fin look = Modifier::width(app.uiTextWidth(label, 12.0) + 16.0).height(24.0).rounded(5.0)
+        return Press(command, modifier: if active then look.selected() else look.raised(), text: text, center: true,
+            :key) {
+            Label(label, app, if active then studioTheme.text else studioTheme.muted, size: 12.0, key: "label")
+        }
+    }
+}
+
+react func (anchor: Anchor!).stripFields(studio: Studio&, app: App&, strip: RoadStrip&, at: Int) {
+    FlowRow(modifier: ::fillMaxWidth().padding(all: 6.0), spacing: 4.0, key: "fields") {
+        PressText("sectionTurn", app, "", "${sceneCaseName("${strip.use}")} · ${wayLabel(strip.way)}", true, key: "way")
+        BarButton("sectionMove", app, icon: "chevron-left", arg: -1, key: "left")
+        BarButton("sectionMove", app, icon: "chevron-right", arg: 1, key: "right")
+        BarButton("sectionRemove", app, icon: "trash-2", key: "remove")
+        for field in [("width", "Width"), ("height", "Height")] {
+            Row(modifier: ::size(118.0, 24.0), spacing: 4.0, key: "field-${field.0}") {
+                Label(field.1, app, studioTheme.muted, size: 12.0, key: "caption")
+                NumberField("RoadSection", field.0, 0, sectionNumber(studio, field.0), studio.focus, key: "value")
+            }
+        }
+        for surface in ["Asphalt", "Concrete", "Paving", "Curbstone", "Gravel", "Dirt", "Grass"]
+            then PressText("sectionChoose", app, "surface ${surface}", surface,
+            sceneCaseName("${strip.surface}") == surface, key: "surface-${surface}")
+        for line in ["None", "Solid", "Dashed", "Double", "SolidDashed", "DashedSolid"]
+            then PressText("sectionChoose", app, "line ${line}", if line == "None" then "No line" else fieldLabel(line),
+            sceneCaseName("${strip.line}") == line, key: "line-${line}")
+        if strip.line != .None {
+            for paint in ["White", "Yellow"] then PressText("sectionChoose", app, "paint ${paint}", paint,
+                sceneCaseName("${strip.paint}") == paint, key: "paint-${paint}")
+            for field in [("lineWidth", "Line"), ("dash", "Dash"), ("gap", "Gap")] {
+                Row(modifier: ::size(104.0, 24.0), spacing: 4.0, key: "field-${field.0}") {
+                    Label(field.1, app, studioTheme.muted, size: 12.0, key: "caption")
+                    NumberField("RoadSection", field.0, 0, sectionNumber(studio, field.0), studio.focus, key: "value")
+                }
+            }
+        }
+    }
+}
+
+func wayLabel(way: StripWay): String = when way {
+    .Forward then "ahead ↑"
+    .Backward then "against ↓"
+    .Both then "both ways ↕"
+    .None then "no traffic"
+}
+
+// ── The drawing ─────────────────────────────────────────────────────────
+
+/** How the strips lie in the panel. */
+pack SectionView {
+    var left: Double = 0.0
+    var base: Double = 0.0
+    /** Points of the screen for a metre. */
+    var scale: Double = 1.0
+}
+
+func sectionView(section: RoadSection&, rect: ViewRect&): SectionView {
+    fin width = max(section.type.width, 1.0)
+    fin scale = min((rect.width - 48.0) / max(width, 8.0), 60.0)
+    // Below the strips there is room for the arrows in any case.
+    return .(rect.x + (rect.width - width * scale) * 0.5, rect.y + min(rect.height * 0.62, rect.height - 35.0), scale)
+}
+
+/** The left border of strip [i], or the right border of the last one, in points. */
+func borderAt(section: RoadSection&, view: SectionView&, i: Int): Double {
+    var x = view.left
+    for k: Int in 0..<min(i, section.type.strips.size) then x += section.type.strips[k].width * view.scale
+    return x
+}
+
+/** The strip at [x], or -1. */
+func stripUnder(section: RoadSection&, view: SectionView&, x: Double): Int {
+    var right = view.left
+    if x < right then return -1
+    for i: Int in 0..<section.type.strips.size {
+        right += section.type.strips[i].width * view.scale
+        if x < right then return i
+    }
+    return -1
+}
+
+/** A curb is seen as higher than it is: so many times, where there is room for it under what is written. */
+inline fin raisedLook: Double = 2.2
+
+/** Where the name and the width of a strip end, in points below the upper edge of the drawing. */
+inline fin writingEnd: Double = 38.0
+
+func drawSection(app: App!, studio: Studio!, rect: ViewRect&) {
+    fin section = studio.roadSection.&
+    if section.path == "" then return
+    fin view = sectionView(section, rect)
+    var highest = 0.0 as Double
+    for strip in section.type.strips then highest = max(highest, strip.height * view.scale)
+    fin room = max(view.base - rect.y - writingEnd, 4.0)
+    fin look = if highest * raisedLook > room then room / highest else raisedLook
+    app.setScissor(rect.x, rect.y, rect.width, rect.height)
+    app.uiRect(rect.x, view.base + 14.0, rect.width, rect.y + rect.height - view.base - 14.0, 0.13, 0.115, 0.10, 1.0)
+    for i: Int in 0..<section.type.strips.size {
+        fin strip = section.type.strips[i].&
+        fin x = borderAt(section, view, i)
+        fin wide = strip.width * view.scale
+        fin up = strip.height * view.scale * look
+        fin color = surfaceColor(strip.surface.value) * 1.7
+        fin top = view.base - up
+        app.uiRect(x, top, wide, 14.0 + up, color.x, color.y, color.z, 1.0)
+        app.uiRect(x, top, wide, 2.0, color.x * 1.4, color.y * 1.4, color.z * 1.4, 1.0)
+        app.uiRect(x, top, 1.0, 14.0 + up, 0.0, 0.0, 0.0, 0.35)
+        if i == section.strip {
+            fin c = studioTheme.accent
+            app.uiRoundRectStroke(x + 1.0, rect.y + 6.0, max(wide - 2.0, 3.0), view.base + 14.0 - rect.y - 6.0, 5.0,
+                1.5, c.r, c.g, c.b, 1.0)
+        }
+        fin middle = x + wide * 0.5
+        if wide > 26.0 {
+            fin name = sceneCaseName("${strip.use}")
+            fin size = formatDecimal(strip.width, 2)
+            sayAt(app, if app.uiTextWidth(name, 11.0) < wide - 4.0 then name else "", middle, rect.y + 11.0,
+                studioTheme.text)
+            sayAt(app, size, middle, rect.y + 24.0, studioTheme.muted)
+        }
+        if strip.way != .None && wide > 10.0 then drawWay(app, strip.way, middle, view.base + 22.0)
+        if strip.line != .None {
+            fin tint = if strip.paint == .Yellow then studioTheme.yellow else studioTheme.text
+            fin edge = x + wide
+            fin two = strip.line != .Solid && strip.line != .Dashed
+            fin thick = max(strip.lineWidth * view.scale, 2.0)
+            if two then app.uiRect(edge - thick * 1.5, view.base - 4.0, thick, 4.0, tint.r, tint.g, tint.b, 1.0)
+            app.uiRect(if two then edge + thick * 0.5 else edge - thick * 0.5, view.base - 4.0, thick, 4.0, tint.r,
+                tint.g, tint.b, if strip.line == .Dashed then 0.65 else 1.0)
+        }
+    }
+    if section.grip == .Strip && section.target >= 0 {
+        fin c = studioTheme.accent
+        app.uiRect(borderAt(section, view, section.target) - 1.5, rect.y + 6.0, 3.0, view.base + 14.0 - rect.y - 6.0,
+            c.r, c.g, c.b, 1.0)
+    }
+    app.clearScissor()
+}
+
+func sayAt(app: App!, text: String, middle: Double, y: Double, color: Rgba) {
+    if text != "" then app.uiTextColored(text, middle - app.uiTextWidth(text, 11.0) * 0.5, y, 11.0, color.r, color.g,
+        color.b)
+}
+
+/** Which way somebody goes on a strip: away from whoever looks, towards them, or both. */
+func drawWay(app: App!, way: StripWay, x: Double, y: Double) {
+    fin c = studioTheme.text
+    if way != .Backward then app.uiTriangle(x - 5.0, y + 1.0, x + 5.0, y + 1.0, x, y - 7.0, c.r, c.g, c.b, 0.9)
+    if way != .Forward then app.uiTriangle(x - 5.0, y + 3.0, x + 5.0, y + 3.0, x, y + 11.0, c.r, c.g, c.b, 0.9)
+}
+
+/** Choosing a strip, dragging it to another place, or dragging its right border. */
+func sectionPointer(studio: Studio!, rect: ViewRect&, input: FrameInput&): Bool {
+    if studio.roadSection.path == "" then return false
+    let section: RoadSection! = studio.roadSection
+    fin view = sectionView(section, rect)
+    if input.pressed && rect.contains(input.x, input.y) {
+        section.pressedX = input.x
+        section.target = -1
+        // A border first: a curb is not wider than a hand is exact.
+        for i: Int in 0..<section.type.strips.size
+            then if absValue(borderAt(section, view, i + 1) - input.x) < 4.0 && section.grip == .Nothing {
+            section.strip = i
+            section.grip = .Border
+            section.width = section.type.strips[i].width
+        }
+        if section.grip == .Nothing {
+            fin at = stripUnder(section, view, input.x)
+            if at < 0 then return false
+            section.strip = at
+            section.grip = .Strip
+        }
+        studio.viewDrag = 9
+        studio.changed()
+        return true
+    }
+    if section.grip == .Nothing then return false
+    if input.down {
+        if section.grip == .Border {
+            // To five centimetres, at the size it had when it was taken hold of.
+            fin wide = section.width + (input.x - section.pressedX) * 2.0 / view.scale
+            fin round5 = (round(wide * 20.0) as Double) / 20.0
+            section.type.strips[section.strip].width = clamp(round5, narrowestStrip, widestStrip)
+            studio.changed()
+        } else if absValue(input.x - section.pressedX) > 5.0 {
+            var place = 0
+            while place < section.type.strips.size &&
+                (borderAt(section, view, place) + borderAt(section, view, place + 1)) * 0.5 < input.x then place++
+            section.target = place
+        }
+        return true
+    }
+    fin grip = section.grip
+    fin target = section.target
+    fin strip = section.strip
+    section.grip = .Nothing
+    section.target = -1
+    studio.viewDrag = 0
+    if grip == .Border {
+        fin wanted = section.type.clone()
+        changeSection(studio, wanted.clone(), "widen strip")
+    } else if target >= 0 then moveStrip(studio, strip, if target > strip then target - 1 else target)
+    studio.changed()
+    return true
+}

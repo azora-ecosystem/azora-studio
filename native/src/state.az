@@ -29,11 +29,14 @@ import engine.landscape.drafts
 import engine.landscape.field
 import engine.landscape.land
 import engine.lifeforge
+import engine.roads.edit
+import engine.roads.types
 import engine.ui.docking
 import engine.ui.node
 import studio.host
 import studio.editor
 import studio.problems
+import studio.roadstate
 import studio.ui
 import studio.os
 
@@ -95,6 +98,10 @@ pack SceneEdit derives Clone {
     var joined: Bool = false
     /** The other state of a land that was sculpted: before the stroke, or after it once that is undone. */
     var land: LandMemory = .()
+    /** Every node and street of the road network that an action changed, however many. */
+    var roads: RoadEdit = .()
+    /** The road type that was changed: [before] and [after] are the texts of its file then. */
+    var typePath: String = ""
 }
 
 enum HumanStyle: Int { Sculpted(0) Portrait(1) }
@@ -606,6 +613,8 @@ pack Studio {
     var decalBrush: DecalBrush = .()
     var decalSets: Array<DecalChoice> = []
     var decalSetsListed: Bool = false
+    var roadTool: RoadTool = .()
+    var roadSection: RoadSection = .()
     var vehicleKind: VehicleKind = .Car
     var vehicleTune: VehicleSetup = .()
     var humanStyle: HumanStyle = .Portrait
@@ -803,6 +812,8 @@ impl Studio {
         fin current = self.sceneTabIndex(self.scenePath)
         if current == index then return
         self.finishLandStroke()
+        self.roadTool.rest(self.scene)
+        self.roadTool.leave()
         let before: SceneTab! = self.sceneTabs[current]
         before.world = take self.scene
         before.camera = self.camera.clone()
@@ -858,6 +869,9 @@ impl Studio {
         self.decalBrush.found = false
         self.decalBrush.wanted = false
         self.decalBrush.waiting = false
+        self.roadTool.rest(self.scene)
+        self.roadTool.drop()
+        self.roadTool.mode = .Hand
         self.pluginTool = ""
         self.pluginToolOwner = ""
         self.pluginHit = .()
@@ -1023,6 +1037,7 @@ impl Studio {
             self.pluginTool = ""
             self.pluginHit = .()
         }
+        self.roadTool.pick = pickOf(self.scene, entity)
         self.focus = FieldFocus()
         self.changed()
     }
@@ -1043,7 +1058,27 @@ impl Studio {
     func !.record(entity: Entity, before: String, parentBefore: Int, label: String, joined: Bool = false) {
         fin after = self.snapshot(entity)
         if before == after && parentBefore == self.scene.getParent(entity).id then return
+        // What is changed on a road changes the ones beside it, and is written into the squares of the world.
+        if before != "" && isRoadPart(self.scene, entity) {
+            self.keepRoads(editByHand(self.scene, entity, before), label, joined)
+            return
+        }
         self.keep(SceneEdit(entity.id, before, after, parentBefore, self.scene.getParent(entity).id, label, joined))
+    }
+
+    /** Records what was done to roads, and keeps selected what was: its entity can be another one now. */
+    func !.keepRoads(edit: RoadEdit, label: String, joined: Bool = false) {
+        if edit.before.size == 0 then return
+        self.keep(SceneEdit(label: label, joined: joined, roads: take edit))
+        self.holdPick()
+    }
+
+    /** Selects the road that was selected by its key, wherever it is now. */
+    func !.holdPick() {
+        if self.roadTool.pick.key == "" || self.scene.isAlive(self.selected()) then return
+        fin pick = self.roadTool.pick.clone()
+        self.select(self.roadTool.pickedEntity(self.scene))
+        self.roadTool.pick = take pick
     }
 
     /** Adds [edit] to the history, in place of what was undone. */
@@ -1114,36 +1149,49 @@ impl Studio {
         return entity.id
     }
 
+    /** Takes back edit [at] of the history, or does it again. */
+    func !.step(at: Int, back: Bool) {
+        fin edit = self.history[at].clone()
+        when {
+            edit.land.kept.size > 0 then self.swapStroke(at)
+            edit.typePath != "" then setRoadType(self, edit.typePath, if back then edit.before else edit.after)
+            edit.roads.before.size > 0 && back then putRoads(self.scene, edit.roads.after, edit.roads.before)
+            edit.roads.before.size > 0 then putRoads(self.scene, edit.roads.before, edit.roads.after)
+            back then self.restore(edit.entity, edit.before, edit.parentBefore)
+            else self.restore(edit.entity, edit.after, edit.parentAfter)
+        }
+    }
+
     func !.undo(): Bool {
         self.finishLandStroke()
+        self.roadTool.rest(self.scene)
         if self.historyAt == 0 then return false
         self.historyAt--
-        fin edit = self.history[self.historyAt].clone()
-        if edit.land.kept.size > 0 then self.swapStroke(self.historyAt)
-            else self.restore(edit.entity, edit.before, edit.parentBefore)
+        fin label = self.history[self.historyAt].label
+        self.step(self.historyAt, back: true)
         while self.historyAt > 0 && self.history[self.historyAt].joined {
             self.historyAt--
-            fin previous = self.history[self.historyAt].clone()
-            self.restore(previous.entity,previous.before,previous.parentBefore)
+            self.step(self.historyAt, back: true)
         }
+        self.holdPick()
         self.sceneDirty = true
-        self.message("Undid ${edit.label}")
+        self.message("Undid ${label}")
         return true
     }
 
     func !.redo(): Bool {
+        self.roadTool.rest(self.scene)
         if self.historyAt >= self.history.size then return false
-        fin edit = self.history[self.historyAt].clone()
+        fin label = self.history[self.historyAt].label
+        self.step(self.historyAt, back: false)
         self.historyAt++
-        if edit.land.kept.size > 0 then self.swapStroke(self.historyAt - 1)
-            else self.restore(edit.entity, edit.after, edit.parentAfter)
         while self.historyAt < self.history.size && self.history[self.historyAt].joined {
-            fin next = self.history[self.historyAt].clone()
+            self.step(self.historyAt, back: false)
             self.historyAt++
-            self.restore(next.entity,next.after,next.parentAfter)
         }
+        self.holdPick()
         self.sceneDirty = true
-        self.message("Redid ${edit.label}")
+        self.message("Redid ${label}")
         return true
     }
 }
@@ -1397,4 +1445,24 @@ func parseNumber(text: String, fallback: Double): Double {
 func ownedText(buffer: Long): String {
     fin padded = "${azsBufferText(buffer)} "
     return substring(padded, 0, stringLength(padded) - 1)
+}
+
+/**
+ * Has the road type at [path] be what [text] says, for every road that has it; its file has it when the project is
+ * saved.
+ */
+func setRoadType(studio: Studio!, path: String, text: String) {
+    fin type = readRoadType(text)
+    if type.strips.size == 0 then return
+    keepRoadType(studio.scene, path, type.clone())
+    if studio.roadSection.path == path then studio.roadSection.type = type.clone()
+    if !studio.roadSection.unsaved.contains(path) then studio.roadSection.unsaved.add(path)
+    for i: Int in 0..<studio.roadTool.types.size then if studio.roadTool.types[i].path == path {
+        App::releaseTexture(studio.roadTool.types[i].picture)
+        studio.roadTool.types[i].picture = 0
+        studio.roadTool.types[i].type = type.clone()
+        studio.roadTool.types[i].print = typePrint(type)
+    }
+    studio.roadTool.asked++
+    studio.changed()
 }

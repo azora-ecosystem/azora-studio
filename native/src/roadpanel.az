@@ -1,0 +1,167 @@
+/**
+ * The Roads panel: the tools, the types to choose from, how ends are put, and what can be done with the selected road.
+ */
+module studio.roadpanel
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.platform
+import engine.scene
+import engine.roads
+import engine.roads.network
+import engine.roads.solve
+import engine.roads.types
+import engine.ui.compose
+import engine.ui.docking
+import engine.ui.node
+import studio.fields
+import studio.panels
+import studio.roadlibrary
+import studio.roadsection
+import studio.roadstate
+import studio.roadtool
+import studio.state
+import studio.theme
+import studio.ui
+
+@Command(title: "Roads…", menu: "World", group: 0, order: 3)
+func showRoads(studio: Studio!, call: Invocation&) {
+    listRoadTypes(studio)
+    if studio.roadTool.type == "" && roadChoice(studio, "${roadFolder}/street.azon") >= 0
+        then studio.roadTool.type = "${roadFolder}/street.azon"
+    studio.showPanel = "RoadPanel"
+    studio.changed()
+}
+
+/** Lists the types under the family [call.text] only, or all of them again. */
+@Command
+func roadFamily(studio: Studio!, call: Invocation&) {
+    studio.roadTool.family = if studio.roadTool.family == call.text then "" else call.text
+    studio.changed()
+}
+
+/** The tools as they are offered: the mode, its icon and its label. */
+fin roadModes: Array<(String, String, String)> = [
+    ("Straight", "route", "Straight"), ("Curve", "orbit", "Curve"), ("Free", "waves", "Free"),
+    ("Grid", "grid-3x3", "Grid"), ("Beside", "layers", "Parallel"), ("Replace", "refresh-cw", "Replace"),
+    ("Bulldoze", "trash-2", "Bulldoze"),
+]
+
+@Panel(title: "Roads", icon: "route", area: .Right, stack: 1, order: 5, initiallyOpen: false)
+impl pack RoadPanel {
+    react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
+        fin tool = studio.roadTool.&
+        return ScrollColumn(modifier: ::fillMaxSize().padding(all: 8.0), spacing: 6.0, key: "roads") {
+            FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "tools") {
+                fin inHand = sceneCaseName("${tool.mode}")
+                for one in roadModes then modeButton(app, one.0, one.1, one.2, one.0 == inHand, key: one.0)
+            }
+            if tool.pick.key != "" then selectedRoad(studio, app)
+            Row(modifier: ::fillMaxWidth().height(26.0), spacing: 4.0, key: "search") {
+                TextField("RoadSearch", "text", tool.search, studio.focus, placeholder: "Search roads", key: "text")
+                BarButton("showRoads", app, icon: "refresh-cw", key: "refresh")
+            }
+            FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "families") {
+                for family in roadFamilies(studio)
+                    then PressText("roadFamily", app, family, family, tool.family == family, key: "family-${family}")
+            }
+            FlowRow(modifier: ::fillMaxWidth(), spacing: 6.0, key: "types") {
+                for one in tool.types then if isWanted(tool, one) then roadTile(app, one, one.path == tool.type)
+            }
+            Row(modifier: ::fillMaxWidth().height(26.0), spacing: 4.0, key: "section") {
+                BarButton("sectionOpen", app, icon: "sliders-horizontal", label: "Cross-section…", key: "open")
+                if oldRoads(studio.scene) > 0
+                    then BarButton("roadsConvert", app, icon: "wrench", label: "Convert to Network", key: "convert")
+            }
+            FieldCaption("Ends go to", key: "snap-caption")
+            FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "snap") {
+                PressText("roadSnap", app, "roads", "Roads", tool.rules.nodes, key: "roads")
+                PressText("roadSnap", app, "angles", "Angles", tool.rules.angles, key: "angles")
+                PressText("roadSnap", app, "lengths", "Lengths", tool.rules.lengths, key: "lengths")
+                PressText("roadSnap", app, "grid", "Grid", tool.rules.grid, key: "grid")
+            }
+            for line in roadNumbers(tool) {
+                FieldLine(line.1, key: line.0) {
+                    NumberField("RoadTool", line.0, 0, roadNumber(studio, line.0), studio.focus, key: "value")
+                }
+            }
+        }
+    }
+}
+
+/** The numbers that matter for the tool in hand, so that nobody is asked for what has no effect. */
+func roadNumbers(tool: RoadTool&): Array<(String, String)> {
+    var numbers: Array<(String, String)> = [("lift", "Height ↑ ↓")]
+    if tool.mode == .Beside then numbers.add(("gap", "Distance"))
+    if tool.mode == .Grid {
+        numbers.add(("blockLong", "Block length"))
+        numbers.add(("blockDeep", "Block depth"))
+    }
+    if tool.rules.lengths || tool.rules.grid then numbers.add(("step", "Step"))
+    if tool.rules.angles then numbers.add(("turn", "Angle"))
+    return take numbers
+}
+
+react func (anchor: Anchor!).modeButton(
+    app: App&, mode: String, icon: String, label: String, active: Bool, key: String
+) {
+    fin look = Modifier::width(86.0).height(28.0).rounded(6.0).padding(start: 6.0, end: 4.0)
+    Press("roadMode", modifier: if active then look.selected() else look.raised(), text: mode, spacing: 5.0, :key) {
+        Icon(icon, if active then studioTheme.text else studioTheme.muted, size: 15.0, key: "icon")
+        Label(label, app, if active then studioTheme.text else studioTheme.muted, size: 12.0, key: "label")
+    }
+}
+
+/** A type with its picture; pressing it takes it in hand, pressing it twice opens its cross-section. */
+react func (anchor: Anchor!).roadTile(app: App&, one: RoadChoice&, active: Bool) {
+    fin look = Modifier::size(128.0, 96.0).rounded(7.0).clip()
+    Press("roadPick", modifier: if active then look.selected() else look.ghost(), text: one.path, double: "sectionOpen",
+        key: "type-${one.path}") {
+        Column(modifier: ::fillMaxSize().padding(top: 6.0), horizontalAlignment: .Center, spacing: 3.0, key: "stack") {
+            ImageView(one.picture, modifier: ::size(116.0, 65.0).rounded(5.0).clip(), key: "picture")
+            Text(one.type.name, modifier: ::fillMaxWidth().height(16.0).fontSize(11.5)
+                .ink(if one.library then studioTheme.muted else studioTheme.text), key: "name")
+        }
+    }
+}
+
+/** What there is to do with the selected road or node. */
+react func (anchor: Anchor!).selectedRoad(studio: Studio&, app: App&) {
+    fin pick = studio.roadTool.pick.&
+    fin entity = selectedEntity(studio)
+    fin segments = storageOf<RoadSegment>(studio.scene)
+    fin row = storageIndexOf<RoadSegment>(segments, entity)
+    if pick.node then FieldCaption("Node · drag it, or its arrow for the height", key: "selected-caption")
+    else FieldCaption("${entityName(studio, entity)} · drag it to bend it, ⇧ click splits it", key: "selected-caption")
+    FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "selected-actions") {
+        if !pick.node {
+            PressText("roadReplace", app, "", "Use this type", false, key: "replace")
+            PressText("roadHalve", app, "", "Split", false, key: "split")
+            PressText("roadTurn", app, "", "Turn round", false, key: "turn")
+        }
+        PressText("roadRaise", app, "1", "Raise", false, key: "raise")
+        PressText("roadRaise", app, "-1", "Lower", false, key: "lower")
+        PressText("roadRemove", app, "", "Remove", false, key: "remove")
+    }
+    if row >= 0 {
+        fin elevation = storageGetOrDefault<RoadElevation>(storageOf(studio.scene), entity, .())
+        fin form = sceneCaseName("${elevation.form}")
+        FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "selected-form") {
+            for one in [("Automatic", "Automatic"), ("OnGround", "On the ground"), ("Bridge", "Bridge"),
+                ("Tunnel", "Tunnel")] then PressText("roadForm", app, one.0, one.1, one.0 == form, key: one.0)
+        }
+    }
+}
+
+/** How many roads of the older form the scene has. */
+func oldRoads(world: World&): Int = storageLength<SplineRoad>(storageOf(world))
+
+/** Splits the selected street in its middle. */
+@Command
+func roadHalve(studio: Studio!, call: Invocation&) {
+    fin streets = streetsMeant(studio, "")
+    if streets.size != 1 then return
+    fin middle = studio.roadTool.sketch.streets[streets[0]].curve.pointAt(0.5)
+    roadSplit(studio, .(text: "${middle.x} ${middle.z}"))
+}

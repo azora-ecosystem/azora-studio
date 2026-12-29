@@ -39,6 +39,8 @@ import studio.plugins
 import studio.worldtools
 import studio.foliagetool
 import studio.decaltool
+import studio.roadstate
+import studio.roadview
 import engine.decals
 import studio.landscape
 import engine.roads
@@ -299,6 +301,11 @@ func pickMesh(app: App!, studio: Studio!, ray: Ray&): Entity {
         }
         index++
     }
+    fin (street, away) = pickStreet(studio, ray, bestDistance)
+    if studio.scene.isAlive(street) {
+        best = street
+        bestDistance = away
+    }
     // A decal lies on what was met, or on a road over it.
     if bestDistance >= 1000000000.0 || storageLength<Decal>(ensureStorage(studio.scene)) == 0 then return best
     fin on = decalAt(studio, standingPoint(studio.scene, ray, .(distance: bestDistance)))
@@ -331,7 +338,7 @@ func pickMarker(studio: Studio!, viewProj: Mat4&, rect: ViewRect&, x: Double, y:
  * animation keys. Other tools edit transforms at rest. */
 func hasPoseHandles(studio: Studio!, node: Entity): Bool {
     if studio.foliageBrush.mode != 0 || studio.decalBrush.active || studio.pluginTool != "" || studio.tool == 0 ||
-        !studio.scene.isAlive(node) then return false
+        !studio.scene.isAlive(node) || studio.roadTool.mode != .Hand || isRoadPart(studio.scene, node) then return false
     if studio.poseMode == 0 || !studio.poseRig.isValid || rigOwner(studio.scene,node) != studio.poseRig then return true
     return studio.poseMode == 1 && studio.tool == 1 && storageHas<LimbIK>(ensureStorage(studio.scene),node)
 }
@@ -478,6 +485,10 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
             studio.viewDrag = 0
             return true
         }
+        8 {
+            roadDrag(studio, rect, input)
+            return true
+        }
         6 {
             // A plugin tool's stroke, from press to release.
             fin ray = studio.camera.ray(rect, input.x, input.y)
@@ -573,6 +584,11 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
         decalPointer(studio,rect,input)
         return input.pressed
     }
+    if studio.roadTool.mode != .Hand && studio.mode3d && !input.alt {
+        if roadPress(studio, rect, input) then studio.viewDrag = 8
+        return input.pressed
+    }
+    if worksOnRoads(studio) && !input.alt then roadPointer(studio, rect, input)
     if studio.roadPlacement > 0 && input.pressed && !input.alt {
         placeOnTerrain(app,studio,studio.camera.ray(rect,input.x,input.y))
         return true
@@ -609,10 +625,18 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
         return true
     }
     fin viewProj = studio.camera.viewProj(rect.aspect())
+    fin handle = roadHandleAt(studio, viewProj, rect, input.x, input.y)
+    if handle != .Nothing {
+        gripRoad(studio, rect, input, handle)
+        return true
+    }
     var hit = pickMarker(studio, viewProj, rect, input.x, input.y)
+    if !studio.scene.isAlive(hit) then hit = pickRoadNode(studio, viewProj, rect, input.x, input.y)
     if !studio.scene.isAlive(hit) then hit = pickMesh(app, studio, studio.camera.ray(rect, input.x, input.y))
     studio.select(hit)
     if studio.scene.isAlive(hit) { studio.message("Selected ${studio.nameOf(hit)}") }
+    if studio.roadTool.pick.key != "" && studio.mode3d
+        then gripRoad(studio, rect, input, if studio.roadTool.pick.node then .Node else .Street)
     return true
 }
 
@@ -830,6 +854,7 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     fin water = !portrait && studio.mode3d && (storageLength<Ocean>(ensureStorage(studio.scene)) > 0 ||
         storageLength<WaterSurface>(ensureStorage(studio.scene)) > 0)
     tendDecalBrush(studio)
+    tendRoads(studio)
     // Decals are laid by the depth of the scene, so the scene is drawn apart from the window.
     fin layered = app.gpu.layered
     app.gpu.layered = !portrait && showsDecals(studio)
@@ -1005,6 +1030,7 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     app.drawPluginBrush(studio, viewProj, rect, studioTheme.accent)
     drawFoliageBrush(app,studio,viewProj,rect)
     drawDecalBrush(app,studio,viewProj,rect)
+    drawRoadTool(app,studio,viewProj,rect)
     if hasPoseHandles(studio,selected) {
         studio.gizmo.mode = studio.tool - 1
         fin origin = studio.gizmo.origin.clone()
