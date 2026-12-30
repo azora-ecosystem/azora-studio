@@ -39,6 +39,7 @@ import studio.plugins
 import studio.worldtools
 import studio.foliagetool
 import studio.decaltool
+import studio.roadbar
 import studio.roadstate
 import studio.roadview
 import engine.decals
@@ -584,6 +585,7 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
         decalPointer(studio,rect,input)
         return input.pressed
     }
+    if input.pressed && studio.mode3d && !input.alt && barPress(studio, input.x, input.y) then return true
     if studio.roadTool.mode != .Hand && studio.mode3d && !input.alt {
         if roadPress(studio, rect, input) then studio.viewDrag = 8
         return input.pressed
@@ -625,13 +627,18 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
         return true
     }
     fin viewProj = studio.camera.viewProj(rect.aspect())
+    if studio.mode3d && nodePress(studio, viewProj, rect, input.x, input.y) {
+        if studio.roadTool.grip != .Nothing then gripRoad(studio, rect, input, studio.roadTool.grip)
+        return true
+    }
     fin handle = roadHandleAt(studio, viewProj, rect, input.x, input.y)
     if handle != .Nothing {
         gripRoad(studio, rect, input, handle)
         return true
     }
-    var hit = pickMarker(studio, viewProj, rect, input.x, input.y)
-    if !studio.scene.isAlive(hit) then hit = pickRoadNode(studio, viewProj, rect, input.x, input.y)
+    // Who works on roads means the road where a light has its marker too.
+    var hit = pickRoadNode(studio, viewProj, rect, input.x, input.y)
+    if !studio.scene.isAlive(hit) then hit = pickMarker(studio, viewProj, rect, input.x, input.y)
     if !studio.scene.isAlive(hit) then hit = pickMesh(app, studio, studio.camera.ray(rect, input.x, input.y))
     studio.select(hit)
     if studio.scene.isAlive(hit) { studio.message("Selected ${studio.nameOf(hit)}") }

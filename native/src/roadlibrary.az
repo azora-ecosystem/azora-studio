@@ -5,10 +5,13 @@ import std.math
 import std.serializer
 import std.string
 import engine.core
+import engine.ecs
 import engine.gpu.draw
 import engine.io
 import engine.math
 import engine.platform
+import engine.procedural.land::WorldRecipe
+import engine.procedural.streets::madeRoadTypes
 import engine.roads.surface
 import engine.roads.tiledrawing
 import engine.roads.types
@@ -121,6 +124,21 @@ func roadPick(studio: Studio!, call: Invocation&) {
     studio.roadTool.type = path
     studio.roadTool.asked++
     studio.message("${type.name} · ${formatDecimal(type.width, 1)} m wide")
+}
+
+/**
+ * Has the new recipe of a world on [entity] make streets with intersections, and brings the types they have. A recipe
+ * from before there were any says nothing of a network, and keeps the roads it has.
+ */
+func giveNetwork(studio: Studio!, entity: Entity) {
+    let recipes = ensureStorage<WorldRecipe>(studio.scene)
+    if !storageHas<WorldRecipe>(recipes, entity) then return
+    storageEdit<WorldRecipe>(recipes, entity).network = true
+    for path in madeRoadTypes() {
+        if !bringFile(studio, engineLibrary("roads"), path) then continue
+        bringSurfaces(studio, readRoadType(typeText("${studio.root}/${path}")))
+    }
+    listRoadTypes(studio)
 }
 
 /** Copies [path] from the Engine's [library] to the same place in the project, unless it is there. */

@@ -1,0 +1,90 @@
+/** The part of the Roads panel for the selected intersection: every number of it, and what became of what was set. */
+module studio.roadnodepanel
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.platform
+import engine.scene
+import engine.roads.settingchanges
+import engine.roads.settings
+import engine.ui.compose
+import engine.ui.docking
+import engine.ui.node
+import studio.fields
+import studio.panels
+import studio.roadbar
+import studio.roadnode
+import studio.roadsection
+import studio.roadstate
+import studio.state
+import studio.theme
+import studio.ui
+
+/** What can be set at the selected node: for all of it, or for the corner or the street that was chosen. */
+react func (anchor: Anchor!).selectedNode(studio: Studio&, app: App&) {
+    fin facts = nodeFacts(studio)
+    if facts.at < 0 || facts.names.size == 0 then return
+    fin part = partOf(studio, facts.names)
+    fin round = facts.shape.round.radius > 0.0
+    FieldCaption(captionOf(facts, part), key: "node-caption")
+    FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "node-actions") {
+        for item in barItems(studio) then if item.command != "" && item.command != "nodeStep"
+            then PressText(item.command, app, item.text, item.label, item.active, key: "node-${item.label}")
+        if part.kind != .Whole then PressText("nodePart", app, "", "All of it", false, key: "node-whole")
+    }
+    if !studio.roadTool.connects {
+        for one in nodeLines(facts, part) then FieldLine(one.1, key: "node-${one.0}") {
+            NumberField("RoadNode", one.0, 0, nodeNumber(studio, one.0), studio.focus, key: "value")
+            PressText("nodeSet", app, "${one.0} auto", "Auto", !isSet(studio, facts, one.0), key: "auto")
+        }
+    }
+    for line in unmetIn(facts.wants, facts.names, facts.shape) then anchor.warning(line)
+    fin lost = lostIn(facts.settings, facts.names)
+    if lost.size > 0 {
+        anchor.warning(if lost.size == 1 then "Something is set for a street that is gone"
+            else "Something is set for ${lost.size} streets that are gone")
+        FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "node-lost") {
+            PressText("nodeForget", app, "", "Forget it", false, key: "forget")
+        }
+    }
+}
+
+react func (anchor: Anchor!).warning(text: String) {
+    Text(text, modifier: ::fillMaxWidth().height(18.0).fontSize(11.5).ink(studioTheme.yellow).textAlign(.Start),
+        key: "warning-${text}")
+}
+
+func captionOf(facts: NodeFacts&, part: NodePart&): String = when {
+    part.kind == .Corner then "One corner · drag its mark"
+    part.kind == .Arm then "One street, before it gets here"
+    facts.shape.round.radius > 0.0 then "Roundabout"
+    facts.names.size >= 3 then "Intersection · click the mark of a corner or a street to set it alone"
+    facts.names.size == 2 then "Where a road goes on"
+    else "The end of a road"
+}
+
+/** The numbers for what is chosen, and what they are called. */
+func nodeLines(facts: NodeFacts&, part: NodePart&): Array<(String, String)> {
+    fin round = facts.shape.round.radius > 0.0
+    return when {
+        part.kind == .Corner && round then [("radius", "Radius")]
+        part.kind == .Corner then [("radius", "Radius"), ("slip", "Slip lane")]
+        part.kind == .Arm then armLines(round)
+        round then [("ring", "Radius"), ("ringLanes", "Lanes"), ("apron", "Apron"), ("radius", "Entries")]
+        facts.names.size >= 3 then [("radius", "Corners")]
+        facts.settings.opening > 0.0 then [("opening", "Opening")]
+        else []
+    }
+}
+
+func armLines(round: Bool): Array<(String, String)> {
+    var lines: Array<(String, String)> = []
+    if !round then lines.add(("waiting", "To turn left"))
+    lines.add(("turning", "To turn right"))
+    lines.add(("joining", "To join from"))
+    lines.add(("length", "Their length"))
+    lines.add(("taper", "Taper"))
+    lines.add(("median", "Median"))
+    return take lines
+}

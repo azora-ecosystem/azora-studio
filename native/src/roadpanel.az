@@ -18,6 +18,7 @@ import engine.ui.node
 import studio.fields
 import studio.panels
 import studio.roadlibrary
+import studio.roadnodepanel
 import studio.roadsection
 import studio.roadstate
 import studio.roadtool
@@ -45,7 +46,7 @@ func roadFamily(studio: Studio!, call: Invocation&) {
 fin roadModes: Array<(String, String, String)> = [
     ("Straight", "route", "Straight"), ("Curve", "orbit", "Curve"), ("Free", "waves", "Free"),
     ("Grid", "grid-3x3", "Grid"), ("Beside", "layers", "Parallel"), ("Replace", "refresh-cw", "Replace"),
-    ("Bulldoze", "trash-2", "Bulldoze"),
+    ("Round", "circle-dot", "Roundabout"), ("Bulldoze", "trash-2", "Bulldoze"),
 ]
 
 @Panel(title: "Roads", icon: "route", area: .Right, stack: 1, order: 5, initiallyOpen: false)
@@ -58,6 +59,7 @@ impl pack RoadPanel {
                 for one in roadModes then modeButton(app, one.0, one.1, one.2, one.0 == inHand, key: one.0)
             }
             if tool.pick.key != "" then selectedRoad(studio, app)
+            if tool.pick.node then selectedNode(studio, app)
             Row(modifier: ::fillMaxWidth().height(26.0), spacing: 4.0, key: "search") {
                 TextField("RoadSearch", "text", tool.search, studio.focus, placeholder: "Search roads", key: "text")
                 BarButton("showRoads", app, icon: "refresh-cw", key: "refresh")
@@ -92,6 +94,8 @@ impl pack RoadPanel {
 
 /** The numbers that matter for the tool in hand, so that nobody is asked for what has no effect. */
 func roadNumbers(tool: RoadTool&): Array<(String, String)> {
+    // 0 is for as large, and for as many lanes, as the streets there need.
+    if tool.mode == .Round then return [("ring", "Radius ↑ ↓"), ("ringLanes", "Lanes")]
     var numbers: Array<(String, String)> = [("lift", "Height ↑ ↓")]
     if tool.mode == .Beside then numbers.add(("gap", "Distance"))
     if tool.mode == .Grid {
@@ -106,7 +110,7 @@ func roadNumbers(tool: RoadTool&): Array<(String, String)> {
 react func (anchor: Anchor!).modeButton(
     app: App&, mode: String, icon: String, label: String, active: Bool, key: String
 ) {
-    fin look = Modifier::width(86.0).height(28.0).rounded(6.0).padding(start: 6.0, end: 4.0)
+    fin look = Modifier::width(104.0).height(28.0).rounded(6.0).padding(start: 6.0, end: 4.0)
     Press("roadMode", modifier: if active then look.selected() else look.raised(), text: mode, spacing: 5.0, :key) {
         Icon(icon, if active then studioTheme.text else studioTheme.muted, size: 15.0, key: "icon")
         Label(label, app, if active then studioTheme.text else studioTheme.muted, size: 12.0, key: "label")

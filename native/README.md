@@ -170,12 +170,36 @@ red with the reason where it cannot be built. A click builds it, Escape lets go.
 | Drag a street, or its two knobs | bend it |
 | ⇧ click on a street | put a node there |
 | Backspace | take away what is selected |
+| Click on an intersection | its bar and its marks, see below |
 
 Streets that cross at one height meet; one that is well above another goes over it.
 **Cross-section…** opens the strips of the type: add, drag, widen, turn round,
 remove, and save as a type of one's own. Every action is one undo, a grid of a
 hundred streets as well. **World → Convert to Network** makes streets of the old
 roads that are selected, or of all.
+
+### Intersections
+
+Where streets meet there is an intersection by itself, with corners, lanes to turn
+and lanes that lead across. A click on its pavement shows a bar with what one most
+often wants: rounder corners, **Turn lanes**, **Slip lanes**, **Curbs out**,
+**Median through**, **Roundabout**, **Lanes…** and **Automatic**, which leaves all
+to the streets again. The yellow marks choose one corner or one street, and the bar
+is about that one then; a corner's mark can be dragged. The panel has every number,
+each with **Auto**. Nothing of it has to be set.
+
+What is set belongs to its streets: it stays when they are moved, bent or split, and
+is kept where a street is taken away. Studio says so then, and the panel offers to
+forget it. What has no room is said as well.
+
+**Roundabout** among the tools makes one of the intersection or the street that is
+clicked, and a second click takes it off; ↑ ↓ give it a size, and without one it is
+as large as its streets need.
+
+**Lanes…** shows which lane leads where. Drag from a lane that comes in (●) to one
+that leaves (○) to connect them, and again to part them; click a connection to take
+it away or to forbid the turn. A lane, its street or all of them can be automatic
+again.
 
 Everything there is as a command, so scripts and the assistant can do it:
 
@@ -188,10 +212,19 @@ Everything there is as a command, so scripts and the assistant can do it:
 | `roadRaise x z 6`, `roadForm Bridge`, `roadTurn x z` | height, bridge or tunnel, direction |
 | `roadReplace x z`, `roadRemove x z`, `roadSelect x z` | type, bulldozer, selection |
 | `roadSet lift 5`, `roadSnap grid` | numbers of the tool; what ends go to |
+| `nodeSet radius 8`, `nodeSet radius auto`, `nodeStep radius -1` | a number of the selected intersection |
+| `nodeToggle slip` (`waiting`, `builtOut`, `closed`, `green`) | turns one thing on, or off |
+| `nodePart corner x z`, `nodePart street x z`, `nodePart` | the corner or the street that is meant, or all of it |
+| `nodeAutomatic`, `nodeAutomatic all`, `nodeForget` | to the streets again; what is set for streets that are gone |
+| `nodeRound`, `nodeRound x z 20` | a roundabout of it, or an intersection again |
+| `nodeLanes`, `laneConnect x z x z`, `laneDisconnect x z x z` | which lane leads where |
+| `laneSelect x z`, `laneForbid`, `laneAutomatic lane` (`street`, `all`) | one lane; no turn there; to the streets again |
 | `sectionOpen`, `sectionCopy Name`, `sectionAdd Bike`, `sectionSet width 1.8` | the cross-section |
 | `roadsConvert` | old roads into streets |
 
-`tests/roads.sh` drives all of this as a person would and reads the saved files.
+`tests/roads.sh` and `tests/intersections.sh` drive all of this as a person would and
+read the saved files. With `AZORA_STUDIO_TRACE=1` Studio prints what it says at the
+bottom, and where the words of the bar are.
 
 ## Services and qualification
 

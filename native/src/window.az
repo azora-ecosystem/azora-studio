@@ -47,6 +47,8 @@ import studio.worldtools
 import studio.foliagetool
 import studio.decaltool
 import studio.roadlibrary
+import studio.roadlanes
+import studio.roadnode
 import studio.roadpanel
 import studio.roadsection
 import studio.roadtool
@@ -63,6 +65,7 @@ import engine.atmosphere.view
 import engine.roads
 // What marks its functions and components for others is seen from where the program starts, or not at all.
 import engine.landscape.answers
+import engine.roads.worldlanes
 import engine.world.partition
 import studio.menubar
 import studio.play
@@ -559,11 +562,12 @@ func pressedKeyName(app: App&, injected: Int): String {
 
 /** Whether the fields of [component] are those of a tool, which no entity carries. */
 func isToolField(component: String): Bool =
-    component == "DecalBrush" || component == "RoadTool" || component == "RoadSection"
+    component == "DecalBrush" || component == "RoadTool" || component == "RoadNode" || component == "RoadSection"
 
 func toolNumber(studio: Studio&, component: String, field: String): Double = when component {
     "DecalBrush" then decalBrushNumber(studio.decalBrush, field)
     "RoadTool" then roadNumber(studio, field)
+    "RoadNode" then nodeNumber(studio, field)
     else sectionNumber(studio, field)
 }
 
@@ -571,6 +575,7 @@ func setToolNumber(studio: Studio!, component: String, field: String, value: Dou
     when component {
         "DecalBrush" { setDecalBrushNumber(studio.decalBrush, field, value) }
         "RoadTool" { setRoadNumber(studio, field, value) }
+        "RoadNode" { setNodeNumber(studio, field, value) }
         else { setSectionNumber(studio, field, value) }
     }
 }
@@ -1240,6 +1245,11 @@ react func main() {
             lineCount(studio.editor.source))
 
         // ── Requests commands left for the window.
+        if studio.roadTool.barCommand != "" {
+            fin command = studio.roadTool.barCommand
+            studio.roadTool.barCommand = ""
+            runCommand(studio, command, .(text: studio.roadTool.barText))
+        }
         if studio.resetLayout {
             studio.resetLayout = false
             focusDockPanel(studio, "", app.timeNow())

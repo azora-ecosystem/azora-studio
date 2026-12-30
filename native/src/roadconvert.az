@@ -10,6 +10,7 @@ import engine.scene
 import engine.roads
 import engine.roads.convert
 import engine.roads.curve
+import engine.roads.lanebuild::rimReach
 import engine.roads.sketch
 import engine.roads.types
 import studio.roadlibrary
@@ -37,12 +38,19 @@ func roadsConvert(studio: Studio!, call: Invocation&) {
     for road in roads then for knot in roadKnots(studio.scene, road)
         then places.add(PlanPoint(knot.point.x, knot.point.z))
     beginRoads(studio, places)
+    var circles: Array<Entity> = []
+    var rounds: Array<ConvertedRound> = []
+    for junction in junctions {
+        if storageGet<RoadJunction>(ensureStorage(studio.scene), junction).kind != 2 then continue
+        circles.add(junction)
+        rounds.add(convertRound(studio.scene, studio.roadTool.sketch, junction))
+    }
     var lost: Array<String> = []
     var converted: Array<Entity> = []
     var made = 0
     for road in roads {
         fin type = convertedType(studio, road)
-        fin one = convertRoad(studio.scene, studio.roadTool.sketch, road, type)
+        fin one = convertRoad(studio.scene, studio.roadTool.sketch, road, type, rounds)
         if one.streets.size == 0 {
             // Whoever began it may still go on with it.
             lost.add("${studio.nameOf(road)}: it goes nowhere yet; it stays as it is")
@@ -52,11 +60,14 @@ func roadsConvert(studio: Studio!, call: Invocation&) {
         made += one.streets.size
         for what in one.lost then lost.add("${studio.nameOf(road)}: ${what}")
     }
+    fin fits = fitRounds(studio.scene, studio.roadTool.sketch, rounds)
     if made > 0 && !endRoads(studio, "convert roads", checked: false) then return
-    if made == 0 && roads.size > 0 {
+    if made == 0 {
         studio.roadTool.rest(studio.scene)
-        studio.notify(lost[0], 1)
-        return
+        if roads.size > 0 {
+            studio.notify(lost[0], 1)
+            return
+        }
     }
     var joined = made > 0
     for road in converted {
@@ -74,7 +85,12 @@ func roadsConvert(studio: Studio!, call: Invocation&) {
         forget(studio, road, joined)
         joined = true
     }
+    for i: Int in 0..<circles.size
+        then if fits[i].lost != "" then lost.add("${studio.nameOf(circles[i])}: ${fits[i].lost}")
     for junction in junctions {
+        var there = true
+        for i: Int in 0..<circles.size then if circles[i] == junction then there = fits[i].there
+        if !there then continue
         fin what = loseJunction(studio, junction, joined)
         if what != "" then lost.add(what)
         joined = true
@@ -121,8 +137,10 @@ func roadsMeant(world: World!, selected: Entity): Array<Entity> {
 /** Whether [road] has a point in [junction]. */
 func meets(world: World!, road: Entity, junction: Entity): Bool {
     fin middle = worldPosition(world, junction)
-    fin radius = storageGet<RoadJunction>(ensureStorage(world), junction).radius
-    for knot in roadKnots(world, road) then if roadHorizontal(knot.point, middle) < radius then return true
+    fin site = storageGet<RoadJunction>(ensureStorage(world), junction).clone()
+    // Roads end at the edge of a roundabout, and not in its middle.
+    fin reach = if site.kind == 2 then site.radius + rimReach else site.radius
+    for knot in roadKnots(world, road) then if roadHorizontal(knot.point, middle) < reach then return true
     return false
 }
 
@@ -144,7 +162,6 @@ func junctionsMeant(world: World!, selected: Entity): Array<Entity> {
 /** Takes [junction] away, whose roads meet in a node now; or switches it off if it had more than that. What is lost. */
 func loseJunction(studio: Studio!, junction: Entity, joined: Bool): String {
     fin site = storageGet<RoadJunction>(ensureStorage(studio.scene), junction).clone()
-    if site.kind == 2 then return "${studio.nameOf(junction)}: a roundabout is no node yet; it stays as it is"
     fin lost = junctionLoss(site)
     if lost.size == 0 {
         forget(studio, junction, joined)

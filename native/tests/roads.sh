@@ -1,64 +1,10 @@
 #!/usr/bin/env bash
 # Draws streets on sculpted land with Studio's own tools, as a person would, and reads the files after it: drawing,
 # crossing, undoing, bending, moving, splitting, another type, a bridge, a grid, the bulldozer, a type of one's own, the
-# squares of a streamed world, and old roads made into new ones; each time saved and opened again.
+# squares of a streamed world, and old roads and roundabouts made into new ones; each time saved and opened again.
 # Needs the window built first: tools/build-window.sh studio
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-source "$ROOT/tools/toolchain-env.sh"
-window="${AZORA_STUDIO_BUILD_DIR:-$ROOT/build/studio}"
-test -x "$window/azora-studio" || { echo "Build Studio with tools/build-window.sh studio first" >&2; exit 1; }
-scratch="$(mktemp -d "${TMPDIR:-/private/tmp}/azora-roads.XXXXXX")"
-trap 'rm -rf "$scratch"' EXIT
-shots="${AZORA_STUDIO_SHOTS:-$scratch/shots}"
-mkdir -p "$shots"
-export AZORA_STUDIO_SHOTS="$shots" AZORA_SHADER_DIR="$window/shaders"
-export AZORA_STUDIO_PROJECTS_SUITE=dev.azora.studio.templates.tests AZORA_WINDOW_BEHIND=1
-export AZORA_COMPILER_BIN="$AZORA_NATIVE_COMPILER" AZORA_STUDIO_FRAME_LIMIT=4000 AZORA_STUDIO_TRACE=1
-
-# studio STEP SCRIPT: Studio opens $project, does SCRIPT, saves and closes; the scene it left is kept as STEP.
-studio() {
-    local script="wait 90; $2 shot $1; wait 9; command fileSave; wait 30; quit"
-    if ! AZORA_STUDIO_PROJECT="$project" AZORA_STUDIO_SCRIPT="$script" \
-        "$window/azora-studio" > "$scratch/$1.log" 2>&1; then
-        tail -40 "$scratch/$1.log" >&2
-        return 1
-    fi
-    if grep "script: no step\|No command" "$scratch/$1.log" >&2; then return 1; fi
-    cp "$project/scene.azscene" "$scratch/$1.azscene"
-}
-
-# from STEP: the next step begins with the scene that STEP left.
-from() { cp "$scratch/$1.azscene" "$project/scene.azscene"; }
-
-# at X Z: the point of the window where that place of the flat land is seen.
-at() {
-    python3 - "$1" "$2" <<'P'
-import math, sys
-x, z = float(sys.argv[1]), float(sys.argv[2]) - 110
-lean, up = math.radians(35), -70
-ahead = up * -math.sin(lean) - z * math.cos(lean)
-above = up * math.cos(lean) - z * math.sin(lean)
-scale = 558 / 2 / math.tan(math.radians(53) / 2)
-print(round(259 + 891 / 2 + x / ahead * scale), round(109 + 558 / 2 - above / ahead * scale))
-P
-}
-
-# The empty starter without its room, seen from above, and a square kilometre of flat land with one hill, that Studio
-# makes.
-project="$scratch/Roads"
-cp -R "$ROOT/resources/project-browser/templates/3d-empty" "$project"
-python3 - "$project/scene.azscene" <<'P'
-import json, sys
-scene = json.load(open(sys.argv[1]))
-scene["entities"] = [one for one in scene["entities"] if "Mesh3d" not in one["components"]]
-scene["entities"][0]["components"]["Transform"].update(translation=[0, 70, 110], rotation=[-35, 0, 0])
-json.dump(scene, open(sys.argv[1], "w"))
-P
-panel="command showRoads; wait 40;"
-done="command roadMode; wait 3;"
-studio land "command showLandscapeEditor; wait 60; command pluginCreate; wait 60; command pluginUseTool; wait 5;
-    press $(at -40 -60); wait 80; release; wait 20; command pluginUseTool; wait 5;"
+source "$(dirname "$0")/road-studio.sh"
 
 studio drawn "$panel command roadPick street; wait 5; command roadMode Straight; move $(at -60 40); wait 5;
     click $(at -60 40); wait 5; move $(at 0 40); wait 5; move $(at 60 40); wait 20; click $(at 60 40); wait 20; $done
@@ -135,6 +81,18 @@ import json, sys
 scene = json.load(open(sys.argv[1]))
 scene["entities"].append({"parent": -1, "components": {"Name": {"value": "Begun"}, "Transform": {}, "SplineRoad": {}}})
 scene["entities"].append({"parent": len(scene["entities"]) - 1, "components": {"Transform": {}, "RoadPoint": {}}})
+# Far from the course is a roundabout that three roads lead to, up to its edge, and one that no road leads to.
+def place(x, z): return {"translation": [x, 0.07, z]}
+for name, x in [("Roundabout", 3000), ("Alone", 3500)]:
+    scene["entities"].append({"parent": -1, "components": {"Name": {"value": name}, "Transform": place(x, 3000),
+        "RoadJunction": {"kind": 2, "radius": 16, "carriageway": 7, "crosswalks": False, "trafficLights": False}}})
+for x, z in [(1, 0), (0, 1), (-1, 0)]:
+    scene["entities"].append({"parent": -1, "components": {"Name": {"value": "Arm"}, "Transform": {},
+        "SplineRoad": {}}})
+    road = len(scene["entities"]) - 1
+    for i, away in enumerate([16, 60, 120]):
+        scene["entities"].append({"parent": road, "components": {"Transform": place(3000 + x * away, 3000 + z * away),
+            "RoadPoint": {"order": i}}})
 json.dump(scene, open(sys.argv[1], "w"))
 P
 studio old "$panel"
@@ -142,41 +100,13 @@ studio converted "$panel command roadsConvert; wait 120;"
 from old
 studio convertedUndone "$panel command roadsConvert; wait 120; command editUndo; wait 60;"
 
-python3 - "$scratch" <<'P'
+PYTHONPATH="$ROOT/tests" python3 -B - "$scratch" <<'P'
 import json, os, sys
+from roadfiles import Net, check, same, scene_of
 
 folder = sys.argv[1]
 
-def scene(step): return json.load(open(f"{folder}/{step}.azscene"))["entities"]
-
-class Net:
-    def __init__(self, entities):
-        parts = [one["components"] for one in entities]
-        self.nodes = {one["RoadNode"]["key"]: one["Transform"]["translation"] for one in parts if "RoadNode" in one}
-        self.streets = {one["RoadSegment"]["key"]: one for one in parts if "RoadSegment" in one}
-
-    def types(self): return sorted(one["RoadSegment"]["type"].split("/")[-1] for one in self.streets.values())
-
-    def at(self, x, z):
-        near = [key for key, p in self.nodes.items() if abs(p[0] - x) < 1.5 and abs(p[2] - z) < 1.5]
-        return near[0] if len(near) == 1 else None
-
-    def arms(self, key): return sum((one["RoadSegment"]["start"] == key) + (one["RoadSegment"]["end"] == key)
-                                    for one in self.streets.values())
-
-    def between(self, a, b):
-        for one in self.streets.values():
-            if {one["RoadSegment"]["start"], one["RoadSegment"]["end"]} == {a, b}: return one
-
-    def whole(self): return all(one["RoadSegment"][end] in self.nodes for one in self.streets.values()
-                                for end in ("start", "end"))
-
-def check(what, holds):
-    print(("ok   " if holds else "FAIL ") + what)
-    check.failed |= not holds
-check.failed = False
-
-def same(a, b): return a.nodes == b.nodes and a.streets == b.streets
+def scene(step): return scene_of(folder, step)
 
 drawn, undone, bent, moved, split, retyped, raised, removed, grid, gridUndone, emptied, filled, hilly, typed = (
     Net(scene(step)) for step in ["drawn", "undone", "bent", "moved", "split", "retyped", "raised", "removed", "grid",
@@ -233,6 +163,7 @@ keys = {key for cell in world.values() for key in cell.streets}
 check("a street of a world in squares is in every square it passes, once, and in none of the scene",
       len(keys) == 1 and {f"{column}-4" for column in range(8)} <= set(world)
       and all(cell.streets.keys() == keys for cell in world.values()) and not Net(scene("squares")).streets)
+check("the map of its lanes is beside its squares", os.path.exists(f"{folder}/world/roads/streets.azon"))
 check("its nodes are where they stand", sorted(len(world[f"{column}-4"].nodes) for column in (0, 7)) == [1, 1]
       and sum(len(cell.nodes) for cell in world.values()) == 2)
 check("one undo takes a street back out of every square", {k: v.streets for k, v in again.items()}
@@ -248,6 +179,12 @@ left = [one["components"]["Name"]["value"] for one in converted if "SplineRoad" 
 check("old roads become streets of the network", count(old, "SplineRoad") > 1 and set(left) <= {"Begun"}
       and len(new.streets) > 50 and new.whole())
 check("a road that is only begun stays, with its point", left == ["Begun"] and count(converted, "RoadPoint") == 1)
+rings = [one["components"] for one in converted if "Roundabout" in one["components"]]
+check("a roundabout becomes a node that is one, as large as it was, in which its roads meet", len(rings) == 1
+      and rings[0]["Roundabout"]["radius"] == 16 and new.arms(rings[0]["RoadNode"]["key"]) == 3
+      and rings[0]["Transform"]["translation"][::2] == [3000, 3000])
+check("one that no road leads to stays as it is", [one["components"]["Name"]["value"] for one in converted
+      if one["components"].get("RoadJunction", {"enabled": False}).get("enabled", True)] == ["Alone"])
 check("and one undo brings them back", back == old)
 sys.exit(check.failed)
 P

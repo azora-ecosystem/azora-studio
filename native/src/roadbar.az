@@ -1,0 +1,332 @@
+/** The bar beside the selected intersection, and the marks at its corners and streets. */
+module studio.roadbar
+
+import std.io
+import std.math
+import std.traits::Clone
+import engine.core
+import engine.gizmos
+import engine.gpu.draw
+import engine.math
+import engine.platform
+import engine.scene
+import engine.roads.armtracks::CornerKind
+import engine.roads.curve
+import engine.roads.network
+import engine.roads.planning
+import engine.roads.settings
+import engine.roads.solve
+import engine.roads.types
+import studio.roadlanes
+import studio.roadnode
+import studio.roadstate
+import studio.state
+import studio.theme
+
+// The bar has what somebody most often wants of an intersection, as words to press. What is chosen of it, a corner or a
+// street or a lane, has its own. Numbers for everything else are in the Roads panel.
+
+inline fin barHeight: Double = 24.0
+inline fin barGap: Double = 4.0
+
+// ── What it offers ──────────────────────────────────────────────────────
+
+func addStep(items: Array<BarItem>!, name: String, label: String) {
+    items.add(BarItem("−", "nodeStep", "${name} -1"))
+    items.add(BarItem(label))
+    items.add(BarItem("+", "nodeStep", "${name} 1"))
+}
+
+func addToggle(items: Array<BarItem>!, studio: Studio&, name: String, label: String) {
+    items.add(BarItem(label, "nodeToggle", name, nodeNumber(studio, name) > 0.0))
+}
+
+/** What the bar has for the selected node; nothing where nothing is to be done. */
+func barItems(studio: Studio&): Array<BarItem> {
+    fin facts = nodeFacts(studio)
+    if facts.at < 0 || facts.names.size == 0 || studio.roadTool.mode != .Hand then return []
+    if studio.roadTool.connects then return laneItems(studio, facts)
+    var items: Array<BarItem> = []
+    fin part = partOf(studio, facts.names)
+    fin round = facts.shape.round.radius > 0.0
+    fin meets = facts.names.size >= 3
+    when {
+        part.kind == .Corner {
+            addStep(items, "radius", "Corner ${formatDecimal(nodeNumber(studio, "radius"), 1)} m")
+            if !round then addToggle(items, studio, "slip", "Slip lane")
+            if saysCorner(facts, part) then items.add(BarItem("Automatic", "nodeAutomatic"))
+        }
+        part.kind == .Arm {
+            if !round then addStep(items, "waiting", "${countText(nodeNumber(studio, "waiting"))} to turn left")
+            addStep(items, "turning", "${countText(nodeNumber(studio, "turning"))} to turn right")
+            addToggle(items, studio, "builtOut", "Curbs out")
+            if !saysNothingFor(facts, part) then items.add(BarItem("Automatic", "nodeAutomatic"))
+        }
+        round {
+            addStep(items, "ring", "${formatDecimal(facts.shape.round.radius * 2.0, 1)} m across")
+            addStep(items, "ringLanes", laneText(facts.shape.round.lanes))
+            addToggle(items, studio, "green", "Grass")
+            items.add(BarItem("Roundabout", "nodeRound", "", true))
+            items.add(BarItem("Lanes…", "nodeLanes"))
+        }
+        else {
+            if meets {
+                addStep(items, "radius", "Corners ${formatDecimal(nodeNumber(studio, "radius"), 1)} m")
+                addToggle(items, studio, "waiting", "Turn lanes")
+                addToggle(items, studio, "slip", "Slip lanes")
+                addToggle(items, studio, "builtOut", "Curbs out")
+            }
+            if meets && canClose(studio, facts) then addToggle(items, studio, "closed", "Median through")
+            if facts.names.size == 2 && canClose(studio, facts) then items.add(BarItem("Turning place", "nodeSet",
+                if facts.settings.opening > 0.0 then "opening 0" else "opening 14", facts.settings.opening > 0.0))
+            items.add(BarItem("Roundabout", "nodeRound"))
+            if meets then items.add(BarItem("Lanes…", "nodeLanes"))
+        }
+    }
+    if part.kind == .Whole && !leftAlone(facts) then items.add(BarItem("Automatic", "nodeAutomatic", "all"))
+    return take items
+}
+
+func countText(count: Double): String = if count < 0.5 then "No lane" else if count < 1.5 then "1 lane"
+    else "${formatDecimal(count, 0)} lanes"
+
+func laneText(count: Int): String = if count == 1 then "1 lane" else "${count} lanes"
+
+/** Whether nothing is set here but that it is a roundabout. */
+func leftAlone(facts: NodeFacts&): Bool = facts.wants.radius < 0.0 && facts.wants.settings == "" &&
+    facts.wants.round.radius < 0.0 && facts.wants.round.lanes == 0 && facts.wants.round.apron < 0.0 &&
+    facts.wants.round.green
+
+func saysCorner(facts: NodeFacts&, part: NodePart&): Bool {
+    fin own = facts.settings.corner(part.from, part.to)
+    return own.radius >= 0.0 || own.slip >= 0.0
+}
+
+func saysNothingFor(facts: NodeFacts&, part: NodePart&): Bool {
+    for one in facts.settings.arms then if one.arm == part.from then return false
+    return true
+}
+
+/** Whether two streets go on into each other here that have a median. */
+func canClose(studio: Studio&, facts: NodeFacts&): Bool {
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin node = net.nodes[facts.at].&
+    if node.turns.ahead.size != node.arms.size then return false
+    for i: Int in 0..<node.arms.size {
+        fin on = node.turns.ahead[i]
+        if on > i && node.turns.ahead[on] == i && hasStrip(studio, facts, i, .Median) &&
+            hasStrip(studio, facts, on, .Median) then return true
+    }
+    return false
+}
+
+func hasStrip(studio: Studio&, facts: NodeFacts&, arm: Int, use: StripUse): Bool {
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin row = net.segments[net.nodes[facts.at].arms[arm].segment].typeRow
+    if row < 0 then return false
+    for strip in borrowResource<RoadTypes>(studio.scene).known[row].type.strips
+        then if strip.use == use then return true
+    return false
+}
+
+func laneItems(studio: Studio&, facts: NodeFacts&): Array<BarItem> {
+    var items: Array<BarItem> = []
+    when {
+        studio.roadTool.link >= 0 {
+            items.add(BarItem("Take away", "laneDisconnect"))
+            items.add(BarItem("Forbid the turn", "laneForbid"))
+        }
+        studio.roadTool.chosen == .Lane {
+            items.add(BarItem("Automatic:"))
+            items.add(BarItem("this lane", "laneAutomatic", "lane"))
+            items.add(BarItem("its street", "laneAutomatic", "street"))
+        }
+        else { items.add(BarItem("Drag from ● into ○")) }
+    }
+    if facts.settings.links.size > 0 then items.add(BarItem("All automatic", "laneAutomatic", "all"))
+    items.add(BarItem("Done", "nodeLanes", "", true))
+    return take items
+}
+
+// ── Marks to choose a corner or a street ────────────────────────────────
+
+/** A corner or a street of the selected intersection that can be chosen, and where. */
+pack NodeMark derives Clone {
+    var part: NodePart = .()
+    var at: Vec3 = .(0.0, 0.0, 0.0)
+}
+
+func nodeMarks(studio: Studio&): Array<NodeMark> {
+    fin facts = nodeFacts(studio)
+    if facts.at < 0 || facts.names.size < 3 || studio.roadTool.mode != .Hand || studio.roadTool.connects then return []
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin place = net.nodes[facts.at].place.&
+    fin key = studio.roadTool.pick.key
+    fin middle: PlanPoint = .(place.x, place.z)
+    var marks: Array<NodeMark> = []
+    for i: Int in 0..<facts.shape.corners.size {
+        fin corner = facts.shape.corners[i]
+        if corner.kind != .Round then continue
+        fin at = cornerPlace(corner, middle)
+        fin off = at.minus(middle)
+        marks.add(NodeMark(cornerPart(facts, key, i), .(at.x,
+            place.y + off.dot(facts.shape.lean) + 0.2, at.z)))
+    }
+    for i: Int in 0..<facts.names.size {
+        fin arm = net.nodes[facts.at].arms[i]
+        fin segment = net.segments[arm.segment].&
+        fin cut = min(facts.shape.arms[i].crossing, segment.length * 0.5)
+        if !segment.solved then continue
+        fin along = if arm.last then segment.length - cut else cut
+        fin at = segment.curve.pointAt(segment.curve.partAt(segment.measure, along))
+        marks.add(NodeMark(.(.Arm, key, facts.names[i]), .(at.x, segment.heights.heightAt(along) + 0.2, at.z)))
+    }
+    return take marks
+}
+
+func isPart(a: NodePart&, b: NodePart&): Bool = a.kind == b.kind && a.from == b.from && a.to == b.to
+
+// ── The pointer ─────────────────────────────────────────────────────────
+
+/** Presses what is under the pointer on the bar. Whether the bar is there. */
+func barPress(studio: Studio!, x: Double, y: Double): Bool {
+    studio.roadTool.x = x
+    studio.roadTool.y = y
+    for item in studio.roadTool.bar then if x >= item.x - barGap && x < item.x + item.width + barGap &&
+        y >= item.y - barGap && y < item.y + barHeight + barGap {
+        studio.roadTool.barCommand = item.command
+        studio.roadTool.barText = item.text
+        return true
+    }
+    return false
+}
+
+/** Chooses the corner, the street, the lane or the connection under the pointer. Whether there was one. */
+func nodePress(studio: Studio!, viewProj: Mat4&, rect: ViewRect&, x: Double, y: Double): Bool {
+    if studio.roadTool.mode != .Hand || !studio.roadTool.pick.node then return false
+    if studio.roadTool.connects then return lanePress(studio, viewProj, rect, x, y)
+    fin marks = nodeMarks(studio)
+    var best = -1
+    var nearest: Double = 11.0
+    for i: Int in 0..<marks.size {
+        fin on = project(viewProj, rect, marks[i].at)
+        fin away = sqrt((on.x - x) * (on.x - x) + (on.y - y) * (on.y - y))
+        if !on.visible || away > nearest then continue
+        nearest = away
+        best = i
+    }
+    if best < 0 then return false
+    studio.roadTool.part = marks[best].part.clone()
+    if marks[best].part.kind == .Corner then studio.roadTool.grip = .Corner
+    studio.changed()
+    return true
+}
+
+// ── Drawn over the view ─────────────────────────────────────────────────
+
+func drawNodeMarks(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
+    for mark in nodeMarks(studio) {
+        fin on = project(viewProj, rect, mark.at)
+        if !on.visible then continue
+        fin chosen = studio.roadTool.chosen != .Whole && isPart(mark.part, studio.roadTool.part)
+        fin size: Double = if chosen then 13.0 else 10.0
+        fin round: Double = if mark.part.kind == .Corner then size * 0.5 else 2.5
+        fin color = if chosen then studioTheme.accent else studioTheme.yellow
+        app.uiRoundRect(on.x - size * 0.5 - 1.5, on.y - size * 0.5 - 1.5, size + 3.0, size + 3.0, round + 1.5, 0.0, 0.0,
+            0.0, 0.6)
+        app.uiRoundRect(on.x - size * 0.5, on.y - size * 0.5, size, size, round, color.r, color.g, color.b, 1.0)
+    }
+}
+
+/** The lowest place on the screen that the selected intersection reaches down to; 0 where it is not in sight. */
+func footOf(studio: Studio&, facts: NodeFacts&, viewProj: Mat4&, rect: ViewRect&): Double {
+    fin place = borrowResource<RoadNet>(studio.scene).nodes[facts.at].place.clone()
+    if !project(viewProj, rect, place).visible then return 0.0
+    var foot: Double = 0.0
+    for i: Int in 0..<8 {
+        fin turn: Double = (i as Double) * 0.7853981634
+        fin on = project(viewProj, rect, .(place.x + cos(turn) * facts.shape.reach, place.y,
+            place.z + sin(turn) * facts.shape.reach))
+        if on.visible then foot = max(foot, on.y)
+    }
+    return max(foot, 1.0)
+}
+
+/** Draws the bar below the selected intersection, as far as that is in sight. */
+func drawNodeBar(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
+    fin before = studio.roadTool.bar.clone()
+    studio.roadTool.bar = []
+    if studio.roadTool.moving || !studio.roadTool.pick.node then return
+    fin facts = nodeFacts(studio)
+    var items = barItems(studio)
+    if items.size == 0 then return
+    fin foot = footOf(studio, facts, viewProj, rect)
+    if foot == 0.0 then return
+    fin on = project(viewProj, rect, borrowResource<RoadNet>(studio.scene).nodes[facts.at].place)
+    fin across = max(rect.width - barGap * 6.0, 60.0)
+    fin at: PlanPoint = .(on.x, on.y)
+    fin stays = at.distanceTo(studio.roadTool.barAt) < 0.5 && isOnBar(before, studio.roadTool.x, studio.roadTool.y)
+    studio.roadTool.barAt = at
+    // As many rows as the view is narrow.
+    var rows: Array<Double> = [0.0]
+    var rowOf: Array<Int> = []
+    for i: Int in 0..<items.size {
+        items[i].width = app.uiTextWidth(items[i].label, 12.0) + (if items[i].command == "" then 8.0 else 16.0)
+        if stays && i < before.size && before[i].command == items[i].command
+            then items[i].width = max(items[i].width, before[i].width)
+        if rows[rows.size - 1] + items[i].width > across then rows.add(0.0)
+        rowOf.add(rows.size - 1)
+        rows[rows.size - 1] += items[i].width + barGap
+    }
+    fin height = (rows.size as Double) * (barHeight + barGap) + barGap
+    fin below = if stays then before[0].y - barGap else foot + 14.0
+    fin top = clamp(below, rect.y + 8.0, max(rect.y + rect.height - height - 8.0, rect.y + 8.0))
+    for row: Int in 0..<rows.size {
+        fin width = rows[row] + barGap
+        fin beside = if stays then before[0].x - barGap else on.x - width * 0.5
+        fin left = clamp(beside, rect.x + 8.0, max(rect.x + rect.width - width - 8.0, rect.x + 8.0))
+        fin y = top + (row as Double) * (barHeight + barGap)
+        app.uiRoundRect(left, y, width, barHeight + barGap * 2.0, 8.0, 0.09, 0.09, 0.10, 0.94)
+        var x = left + barGap
+        for i: Int in 0..<items.size {
+            if rowOf[i] != row then continue
+            items[i].x = x
+            items[i].y = y + barGap
+            drawItem(app, studio, items[i])
+            x += items[i].width + barGap
+        }
+    }
+    if studio.tracing && traceOf(items) != traceOf(before) then println(traceOf(items))
+    studio.roadTool.bar = take items
+}
+
+/**
+ * Whether ([x], [y]) is on [bar]. While it is, the bar keeps its place, or a second press would meet another word: what
+ * the first one did makes the intersection larger and the bar longer.
+ */
+func isOnBar(bar: Array<BarItem>&, x: Double, y: Double): Bool {
+    for item in bar then if x >= item.x - barGap && x < item.x + item.width + barGap && y >= item.y - barGap &&
+        y < item.y + barHeight + barGap then return true
+    return false
+}
+
+/** The bar in words, for whoever follows a script: each thing on it with its middle in the window. */
+func traceOf(items: Array<BarItem>&): String {
+    var text = "road bar"
+    for item in items then if item.command != "" then text += " [${item.label}${if item.active then "*" else ""} ${
+        formatDecimal(item.x + item.width * 0.5, 0)} ${formatDecimal(item.y + barHeight * 0.5, 0)}]"
+    return text
+}
+
+func drawItem(app: App!, studio: Studio&, item: BarItem&) {
+    fin over = item.command != "" && studio.roadTool.x >= item.x && studio.roadTool.x < item.x + item.width &&
+        studio.roadTool.y >= item.y && studio.roadTool.y < item.y + barHeight
+    if item.command != "" {
+        fin fill = if item.active then studioTheme.accent.withAlpha(if over then 0.62 else 0.48)
+            else studioTheme.text.withAlpha(if over then 0.20 else 0.09)
+        app.uiRoundRect(item.x, item.y, item.width, barHeight, 5.0, fill.r, fill.g, fill.b, fill.a)
+    }
+    fin color = if item.active || item.command != "" then studioTheme.text else studioTheme.muted
+    app.uiTextColored(item.label, item.x + (item.width - app.uiTextWidth(item.label, 12.0)) * 0.5,
+        item.y + (barHeight - app.uiTextHeight(12.0)) * 0.5, 12.0, color.r, color.g, color.b)
+}

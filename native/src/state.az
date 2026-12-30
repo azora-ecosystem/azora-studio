@@ -1,4 +1,5 @@
 module studio.state
+import std.io
 import std.reflection
 import std.traits
 import std.container.list
@@ -914,6 +915,7 @@ impl Studio {
     func !.notify(value: String, kind: Int) {
         self.status = value
         self.statusKind = kind
+        if self.tracing then println("says: ${value}")
         self.changed()
     }
 
@@ -1223,10 +1225,11 @@ func hasComponent(world: World!, entity: Entity, component: String): Bool {
     return false
 }
 
-/** Adds the component declared as [component], with its defaults. */
+/** Adds the component that is declared as [component], or called that in scenes, with its defaults. */
 func addComponent(world: World!, entity: Entity, component: String) {
     inline for C in reflect<*>.withAnnot<Inspectable> {
-        if component == reflect<C>.declName && !storageHas<C>(ensureStorage(world), entity) {
+        fin called = component == reflect<C>.declName || component == reflect<C>.annotMeta<Inspectable>.serializedName
+        if called && !storageHas<C>(ensureStorage(world), entity) {
             storageInsert<C>(ensureStorage(world), entity, C())
         }
     }

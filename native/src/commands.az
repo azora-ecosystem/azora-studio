@@ -21,6 +21,9 @@ import engine.scene.terrain
 import engine.render.scene
 import studio.plugins
 import studio.landscape
+import studio.roadlanes
+import studio.roadlibrary
+import studio.roadnode
 import studio.roadsection
 import studio.roadstate
 import studio.roadtool
@@ -246,7 +249,12 @@ func editDelete(studio: Studio!, call: Invocation&): Unit {
         return
     }
     if isRoadPart(studio.scene, selected) {
-        roadRemove(studio, .())
+        when {
+            // Whoever has a connection, a corner or a street of an intersection in hand does not mean all of it.
+            studio.roadTool.connects { laneDisconnect(studio, .()) }
+            studio.roadTool.chosen != .Whole { nodeAutomatic(studio, .()) }
+            else { roadRemove(studio, .()) }
+        }
         return
     }
     if storageHas<RoadGroup>(ensureStorage<RoadGroup>(studio.scene), selected) {
@@ -381,6 +389,12 @@ func viewFocus(studio: Studio!, call: Invocation&): Unit {
     fin selected = studio.selected()
     if !studio.scene.isAlive(selected) {
         studio.camera.focus(.(0.0, 0.5, 0.0), 3.0)
+        studio.changed()
+        return
+    }
+    fin reach = nodeFacts(studio).shape.reach
+    if reach > 0.0 {
+        studio.camera.focus(worldPosition(studio.scene, selected), reach)
         studio.changed()
         return
     }
@@ -772,6 +786,7 @@ func componentAdd(studio: Studio!, call: Invocation&): Unit {
         }
     }
     if !pluginComponent then addComponent(studio.scene, selected, call.text)
+    if endsWith(call.text, "WorldRecipe") then giveNetwork(studio, selected)
     studio.record(selected, before, studio.scene.getParent(selected).id, "add ${call.text}")
     studio.message("Added ${call.text}")
 }

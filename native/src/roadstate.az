@@ -9,6 +9,7 @@ import engine.math
 import engine.roads.checks
 import engine.roads.curve
 import engine.roads.edit
+import engine.roads.lanes
 import engine.roads.network
 import engine.roads.sketch
 import engine.roads.snapping
@@ -16,15 +17,29 @@ import engine.roads.types
 import engine.scene.cells
 
 /** What the pointer does to roads. Without a tool it takes hold of what is there. */
-enum RoadMode: Int { Hand(0) Straight(1) Curve(2) Free(3) Grid(4) Beside(5) Replace(6) Bulldoze(7) }
+enum RoadMode: Int { Hand(0) Straight(1) Curve(2) Free(3) Grid(4) Beside(5) Replace(6) Bulldoze(7) Round(8) }
 
 /** What of a road the pointer has hold of. */
-enum RoadGrip: Int { Nothing(0) Node(1) Street(2) Height(3) Start(4) End(5) Line(6) }
+enum RoadGrip: Int { Nothing(0) Node(1) Street(2) Height(3) Start(4) End(5) Line(6) Corner(7) Lane(8) }
 
 /** A node or a street by its key: the entities it is in the scene come and go. */
 pack RoadPick derives Clone {
     var key: String = ""
     var node: Bool = false
+}
+
+/** What of the selected intersection is meant: all of it, one corner, one street or one lane that comes to it. */
+enum PartKind: Int { Whole(0) Corner(1) Arm(2) Lane(3) }
+
+/** A part of an intersection, by what its streets are called there: see `armName`. */
+pack NodePart derives Clone {
+    var kind: PartKind = .Whole
+    /** The node it is of. */
+    var node: String = ""
+    /** The street; of a corner the two that it is between. */
+    var from: String = ""
+    var to: String = ""
+    var lane: Int = -1
 }
 
 /** A road type that can be chosen: from the Engine's [library] while the project has no file of it. */
@@ -35,6 +50,18 @@ pack RoadChoice derives Clone {
     var library: Bool = false
     var picture: Long = 0
     var print: Long = 0
+}
+
+/** One thing that the bar beside an intersection offers, and where it was drawn. */
+pack BarItem derives Clone {
+    var label: String = ""
+    /** What pressing it runs; without a command it is only said. */
+    var command: String = ""
+    var text: String = ""
+    var active: Bool = false
+    var x: Double = 0.0
+    var y: Double = 0.0
+    var width: Double = 0.0
 }
 
 pack RoadTool {
@@ -96,6 +123,35 @@ pack RoadTool {
     var pick: RoadPick = .()
     var hover: RoadPick = .()
 
+    /** The roundabout that the tool for them makes. */
+    var ring: Roundabout = .()
+    /** How large the one is that is shown under the pointer. */
+    var ringShown: Double = 12.0
+    var said: String = ""
+    /** The part that was chosen of the selected node, and how round its corner is while that is dragged. */
+    var part: NodePart = .()
+    var dragged: Double = -1.0
+    /** Where the hand took hold of what it has, once that is known. */
+    var holds: Bool = false
+    var heldFrom: PlanPoint = .()
+    /** Who gets to see the lanes of the selected node to connect them: the node by its key. */
+    var laneNode: String = ""
+    var lanes: LaneGraph = .()
+    /** The connection that was chosen there, by its place in [NodeLanes.ways]; -1 for none. */
+    var link: Int = -1
+    /** The end of a lane that the one in hand is held over, among those of the node. */
+    var laneInto: Int = -1
+
+    /** What the bar beside the selected intersection offers, as it was drawn last. */
+    var bar: Array<BarItem> = []
+    /** Where in the window its intersection was when the bar was drawn. */
+    var barAt: PlanPoint = .()
+    /** The command that was pressed on it, for the window to run. */
+    var barCommand: String = ""
+    var barText: String = ""
+    /** What of the settings of intersections the last action left without a street or without room, in words. */
+    var leftOut: String = ""
+
     /**
      * The streets that are shown in [sketch] because of the tool, what is wrong with them, and what is said of them.
      */
@@ -141,6 +197,13 @@ func pickOf(world: World!, entity: Entity): RoadPick {
 }
 
 impl RoadTool {
+    /** The part of the selected node that is meant. */
+    prop &.chosen: PartKind =
+        if self.pick.node && self.part.node == self.pick.key then self.part.kind else .Whole
+
+    /** Whether the lanes of the selected node are being connected. */
+    prop &.connects: Bool = self.pick.node && self.pick.key != "" && self.laneNode == self.pick.key
+
     /** The entity of what is selected; invalid where it is not there. */
     func &.pickedEntity(world: World!): Entity {
         if self.pick.key == "" then return ::invalid
@@ -209,6 +272,10 @@ impl RoadTool {
         self.opened = false
         self.pick = .()
         self.hover = .()
+        self.part = .()
+        self.laneNode = ""
+        self.lanes = .()
+        self.link = -1
         self.drop()
     }
 
@@ -222,6 +289,7 @@ impl RoadTool {
         self.moving = false
         self.release = false
         self.click = false
+        self.dragged = -1.0
         self.pieces = []
         self.faults = []
         self.note = ""

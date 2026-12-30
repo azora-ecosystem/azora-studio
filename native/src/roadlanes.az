@@ -1,0 +1,446 @@
+/** The lane connection editor: the lanes that come to an intersection and go from it, and which leads into which. */
+module studio.roadlanes
+
+import std.math
+import std.string
+import std.traits::Clone
+import engine.core
+import engine.ecs
+import engine.gizmos
+import engine.gpu.draw
+import engine.math
+import engine.scene
+import engine.roads.curve
+import engine.roads.lanes
+import engine.roads.network
+import engine.roads.networklanes
+import engine.roads.nodelanes
+import engine.roads.settingchanges
+import engine.roads.settings
+import engine.roads.types
+import studio.roadnode
+import studio.roadstate
+import studio.roadtool
+import studio.state
+import studio.theme
+import studio.ui
+
+// The lanes and the ways between them are those that traffic drives by. A connection that is drawn by hand is one
+// setting of the intersection, and so is one that is taken away; whatever is not touched goes on following the streets.
+
+/** So many points of the screen from a lane or a way somebody still means it. */
+inline fin lanePoints: Double = 13.0
+inline fin wayPoints: Double = 7.0
+
+// ── What is there ───────────────────────────────────────────────────────
+
+/** Brings the lanes up to date that the editor shows. */
+func tendLanes(studio: Studio!) {
+    updateLaneGraph(studio.scene, studio.roadTool.lanes)
+}
+
+/** The selected intersection in the network, once its lanes are known; -1 for none. */
+func laneNode(studio: Studio&): Int {
+    fin at = nodeFacts(studio).at
+    return if at < 0 || at >= studio.roadTool.lanes.network.nodes.size then -1 else at
+}
+
+/** The ends of the lanes at the selected intersection. */
+func laneEnds(studio: Studio&): Array<LaneEnd> {
+    fin at = laneNode(studio)
+    return if at < 0 then [] else studio.roadTool.lanes.endsAt(borrowResource<RoadNet>(studio.scene), at)
+}
+
+/** Which of [ends] is nearest to [at], of those that come here or, without [arrives], of those that go; -1 for none. */
+func endNear(ends: Array<LaneEnd>&, at: PlanPoint, arrives: Bool): Int {
+    var best = -1
+    var nearest: Double = 1.0e30
+    for i: Int in 0..<ends.size then if ends[i].arrives == arrives {
+        fin away = at.distanceTo(.(ends[i].place.x, ends[i].place.z))
+        if away >= nearest then continue
+        nearest = away
+        best = i
+    }
+    return best
+}
+
+/** Which way leads from the lane of [from] into that of [to]; -1 for none. */
+func wayBetween(ways: Array<Movement>&, from: LaneEnd&, to: LaneEnd&): Int {
+    for i: Int in 0..<ways.size then if ways[i].from == from.arm && ways[i].fromLane == from.lane &&
+        ways[i].to == to.arm && ways[i].toLane == to.lane then return i
+    return -1
+}
+
+/** The line of way [i] across node [at]. */
+func wayLine(lanes: LaneGraph&, ends: Array<LaneEnd>&, at: Int, i: Int): Array<Vec3> {
+    fin there = lanes.network.nodes[at].&
+    fin way = there.ways[i]
+    var line: Array<Vec3> = []
+    fin number = there.laneOf[i]
+    if number >= 0 {
+        fin along = lanes.lanes[number].line.&
+        for k: Int in 0..<along.x.size then line.add(Vec3(along.x[k], along.y[k] + 0.25, along.z[k]))
+        return take line
+    }
+    // The one lane goes on as the other: there is nothing between them but a hair.
+    for end in ends then if end.arrives && end.arm == way.from && end.lane == way.fromLane
+        then line.add(end.place + Vec3(0.0, 0.25, 0.0))
+    for end in ends then if !end.arrives && end.arm == way.to && end.lane == way.toLane
+        then line.add(end.place + Vec3(0.0, 0.25, 0.0))
+    return take line
+}
+
+// ── Commands ────────────────────────────────────────────────────────────
+
+/** Shows the lanes of the selected intersection to connect them, or no longer. */
+@Command
+func nodeLanes(studio: Studio!, call: Invocation&) {
+    fin facts = nodeFacts(studio)
+    fin on = facts.at >= 0 && !studio.roadTool.connects
+    studio.roadTool.part = .()
+    studio.roadTool.link = -1
+    studio.roadTool.laneNode = if on then studio.roadTool.pick.key else ""
+    if facts.at < 0 {
+        studio.notify("Select an intersection first", 1)
+        return
+    }
+    if on then tendLanes(studio)
+    studio.message(if on then "Drag from a lane that comes here into one that goes · click a connection to change it"
+        else "Ready")
+}
+
+/** Chooses the lane that comes to the selected intersection nearest to `x z`. */
+@Command
+func laneSelect(studio: Studio!, call: Invocation&) {
+    fin places = placesIn(numbersIn(call.text))
+    tendLanes(studio)
+    fin ends = laneEnds(studio)
+    fin names = nodeFacts(studio).names
+    if places.size == 0 then return
+    fin one = endNear(ends, places[0], true)
+    if one < 0 then return
+    studio.roadTool.laneNode = studio.roadTool.pick.key
+    studio.roadTool.link = -1
+    studio.roadTool.part = .(.Lane, studio.roadTool.pick.key, names[ends[one].arm], "", ends[one].lane)
+    studio.changed()
+}
+
+/**
+ * Has the lane that comes to the selected intersection nearest to the first place of `x z x z` lead into the one that
+ * goes from it nearest to the second.
+ */
+@Command
+func laneConnect(studio: Studio!, call: Invocation&) {
+    changeLinkAt(studio, call.text, true)
+}
+
+/** Has it not lead there; without any places it is the connection that was chosen. */
+@Command
+func laneDisconnect(studio: Studio!, call: Invocation&) {
+    changeLinkAt(studio, call.text, false)
+}
+
+func changeLinkAt(studio: Studio!, text: String, connect: Bool) {
+    tendLanes(studio)
+    fin ends = laneEnds(studio)
+    fin places = placesIn(numbersIn(text))
+    if places.size >= 2 {
+        changeLink(studio, ends, endNear(ends, places[0], true), endNear(ends, places[1], false), connect)
+        return
+    }
+    fin at = laneNode(studio)
+    fin link = studio.roadTool.link
+    if at < 0 || link < 0 || link >= studio.roadTool.lanes.network.nodes[at].ways.size {
+        studio.notify("Choose a connection first", 1)
+        return
+    }
+    fin way = studio.roadTool.lanes.network.nodes[at].ways[link]
+    var from = -1
+    var to = -1
+    for i: Int in 0..<ends.size {
+        if ends[i].arrives && ends[i].arm == way.from && ends[i].lane == way.fromLane then from = i
+        if !ends[i].arrives && ends[i].arm == way.to && ends[i].lane == way.toLane then to = i
+    }
+    changeLink(studio, ends, from, to, connect)
+}
+
+/** Has the lane of end [from] of [ends] lead into that of end [to], or not any more. */
+func changeLink(studio: Studio!, ends: Array<LaneEnd>&, from: Int, to: Int, connect: Bool) {
+    fin at = laneNode(studio)
+    if at < 0 || from < 0 || to < 0 {
+        studio.notify("Select an intersection with lanes first", 1)
+        return
+    }
+    if connect == (wayBetween(studio.roadTool.lanes.network.nodes[at].ways, ends[from], ends[to]) >= 0) {
+        studio.message(if connect then "The lane leads there already" else "The lane does not lead there")
+        return
+    }
+    fin planned = wayBetween(studio.roadTool.lanes.plannedAt(borrowResource<RoadNet>(studio.scene),
+        borrowResource<RoadTypes>(studio.scene), at), ends[from], ends[to]) >= 0
+    fin names = nodeFacts(studio).names
+    fin link: LaneLink = .(names[ends[from].arm], ends[from].lane, names[ends[to].arm], ends[to].lane)
+    var work = beginNode(studio)
+    if work.node < 0 then return
+    if connect then work.settings.connect(link, planned) else work.settings.disconnect(link, planned)
+    studio.roadTool.link = -1
+    endNode(studio, work, if connect then "connect lanes" else "disconnect lanes",
+        if connect then "The lane leads there" else "The lane does not lead there any more")
+    tendLanes(studio)
+}
+
+/** Has nobody go from the street of the chosen connection into the other one, from whatever lane. */
+@Command
+func laneForbid(studio: Studio!, call: Invocation&) {
+    tendLanes(studio)
+    fin at = laneNode(studio)
+    fin link = studio.roadTool.link
+    if at < 0 || link < 0 || link >= studio.roadTool.lanes.network.nodes[at].ways.size {
+        studio.notify("Choose a connection first", 1)
+        return
+    }
+    fin way = studio.roadTool.lanes.network.nodes[at].ways[link]
+    fin names = nodeFacts(studio).names
+    var work = beginNode(studio)
+    if work.node < 0 then return
+    var left: Array<LaneLink> = []
+    for one in work.settings.links
+        then if one.from != names[way.from] || one.to != names[way.to] then left.add(one.clone())
+    left.add(LaneLink(names[way.from], -1, names[way.to], -1, false))
+    work.settings.links = take left
+    studio.roadTool.link = -1
+    endNode(studio, work, "forbid turn", "Nobody turns there any more")
+    tendLanes(studio)
+}
+
+/** Leaves the chosen lane to the streets again (`lane`), all lanes of its street (`street`), or every lane (`all`). */
+@Command
+func laneAutomatic(studio: Studio!, call: Invocation&) {
+    fin part = studio.roadTool.part.clone()
+    fin chosen = studio.roadTool.chosen == .Lane
+    if !chosen && call.text != "all" {
+        studio.notify("Choose a lane first", 1)
+        return
+    }
+    tendLanes(studio)
+    fin ends = laneEnds(studio)
+    fin names = nodeFacts(studio).names
+    var count = 0
+    for end in ends then if end.arrives && names[end.arm] == part.from then count++
+    var work = beginNode(studio)
+    if work.node < 0 then return
+    when call.text {
+        "lane" { work.settings.freeLane(part.from, part.lane, count) }
+        "street" { work.settings.freeLane(part.from, -1, count) }
+        else { work.settings.links = [] }
+    }
+    studio.roadTool.link = -1
+    endNode(studio, work, "automatic lanes", when call.text {
+        "lane" then "The lane leads where its street needs it"
+        "street" then "The lanes of the street lead where they are needed"
+        else "All lanes lead where they are needed"
+    })
+    tendLanes(studio)
+}
+
+// ── The pointer ─────────────────────────────────────────────────────────
+
+/**
+ * Chooses the lane or the connection under the pointer; a lane can be dragged into another then. Whether there is one.
+ */
+func lanePress(studio: Studio!, viewProj: Mat4&, rect: ViewRect&, x: Double, y: Double): Bool {
+    fin at = laneNode(studio)
+    if at < 0 then return false
+    fin ends = laneEnds(studio)
+    fin end = endUnder(ends, viewProj, rect, x, y, true)
+    studio.roadTool.link = -1
+    if end >= 0 {
+        fin names = nodeFacts(studio).names
+        studio.roadTool.part = .(.Lane, studio.roadTool.pick.key, names[ends[end].arm], "", ends[end].lane)
+        studio.roadTool.grip = .Lane
+        studio.changed()
+        return true
+    }
+    fin way = wayUnder(studio, ends, at, viewProj, rect, x, y)
+    if way < 0 then return false
+    studio.roadTool.link = way
+    studio.changed()
+    return true
+}
+
+/** Which of [ends] is under the pointer: one that comes here, or one that goes. */
+func endUnder(ends: Array<LaneEnd>&, viewProj: Mat4&, rect: ViewRect&, x: Double, y: Double, arrives: Bool): Int {
+    var best = -1
+    var nearest = lanePoints
+    for i: Int in 0..<ends.size then if ends[i].arrives == arrives {
+        fin on = project(viewProj, rect, ends[i].place)
+        fin away = sqrt((on.x - x) * (on.x - x) + (on.y - y) * (on.y - y))
+        if !on.visible || away > nearest then continue
+        nearest = away
+        best = i
+    }
+    return best
+}
+
+/** Which way across the intersection is under the pointer; of those of a chosen lane only one of them. */
+func wayUnder(studio: Studio&, ends: Array<LaneEnd>&, at: Int, viewProj: Mat4&, rect: ViewRect&, x: Double,
+    y: Double): Int {
+    fin lanes = studio.roadTool.lanes.&
+    fin only = chosenEnd(studio, ends)
+    var best = -1
+    var nearest = wayPoints
+    for i: Int in 0..<lanes.network.nodes[at].ways.size {
+        if !showsWay(ends, only, lanes.network.nodes[at].ways[i]) then continue
+        fin line = wayLine(lanes, ends, at, i)
+        for k: Int in 1..<line.size {
+            fin a = project(viewProj, rect, line[k - 1])
+            fin b = project(viewProj, rect, line[k])
+            if !a.visible || !b.visible then continue
+            fin away = awayFromPiece(x, y, a.x, a.y, b.x, b.y)
+            if away >= nearest then continue
+            nearest = away
+            best = i
+        }
+    }
+    return best
+}
+
+/** How far ([x], [y]) is from the line between two others. */
+func awayFromPiece(x: Double, y: Double, ax: Double, ay: Double, bx: Double, by1: Double): Double {
+    fin alongX = bx - ax
+    fin alongY = by1 - ay
+    fin long = max(alongX * alongX + alongY * alongY, 0.0001)
+    fin part = clamp(((x - ax) * alongX + (y - ay) * alongY) / long, 0.0, 1.0)
+    fin offX = ax + alongX * part - x
+    fin offY = ay + alongY * part - y
+    return sqrt(offX * offX + offY * offY)
+}
+
+/** Whether [way] is looked at: with a lane chosen, which ends as end [only] of [ends], just its ways are. */
+func showsWay(ends: Array<LaneEnd>&, only: Int, way: Movement): Bool =
+    only < 0 || (way.from == ends[only].arm && way.fromLane == ends[only].lane)
+
+/** Which end of a lane the one that is dragged would lead into; -1 for none. */
+func draggedInto(studio: Studio&, ends: Array<LaneEnd>&, viewProj: Mat4&, rect: ViewRect&): Int =
+    if studio.roadTool.grip != .Lane || !studio.roadTool.moving then -1
+    else endUnder(ends, viewProj, rect, studio.roadTool.x, studio.roadTool.y, false)
+
+/** The end that belongs to the chosen lane; -1 for none. */
+func chosenEnd(studio: Studio&, ends: Array<LaneEnd>&): Int {
+    if studio.roadTool.chosen != .Lane then return -1
+    fin names = nodeFacts(studio).names
+    for i: Int in 0..<ends.size then if ends[i].arrives && ends[i].lane == studio.roadTool.part.lane &&
+        names[ends[i].arm] == studio.roadTool.part.from then return i
+    return -1
+}
+
+/** The end of a drag from lane to lane: connects them, or takes their connection away. */
+func dropLane(studio: Studio!) {
+    fin into = studio.roadTool.laneInto
+    studio.roadTool.laneInto = -1
+    if into < 0 then return
+    tendLanes(studio)
+    fin ends = laneEnds(studio)
+    fin from = chosenEnd(studio, ends)
+    fin at = laneNode(studio)
+    if from < 0 || into >= ends.size || at < 0 then return
+    fin there = wayBetween(studio.roadTool.lanes.network.nodes[at].ways, ends[from], ends[into]) >= 0
+    changeLink(studio, ends, from, into, !there)
+}
+
+// ── Drawn over the view ─────────────────────────────────────────────────
+
+/** Where a way leads, by how it turns. */
+func wayColor(way: Movement): Rgba = when {
+    absValue(way.turn) < 0.6 then studioTheme.accent
+    way.turn > 0.0 then studioTheme.green
+    else studioTheme.yellow
+}
+
+/** The lanes of the selected intersection and the ways between them, and the one that is being drawn. */
+func drawLanes(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
+    tendLanes(studio)
+    fin at = laneNode(studio)
+    if at < 0 then return
+    fin ends = laneEnds(studio)
+    fin lanes = studio.roadTool.lanes.&
+    fin link = studio.roadTool.link
+    fin chosen = chosenEnd(studio, ends)
+    for i: Int in 0..<lanes.network.nodes[at].ways.size {
+        fin way = lanes.network.nodes[at].ways[i]
+        fin color = when {
+            i == link then studioTheme.text
+            showsWay(ends, chosen, way) then wayColor(way).withAlpha(0.9)
+            else wayColor(way).withAlpha(0.22)
+        }
+        fin line = wayLine(lanes, ends, at, i)
+        drawWay(app, viewProj, rect, line, if i == link then 4.0 else 2.0, color)
+        arrowHead(app, viewProj, rect, line, color)
+    }
+    for i: Int in 0..<ends.size
+        then laneMark(app, viewProj, rect, ends[i].place, ends[i].arrives, i == chosen)
+    if chosen < 0 || studio.roadTool.grip != .Lane || !studio.roadTool.moving then return
+    fin into = draggedInto(studio, ends, viewProj, rect)
+    studio.roadTool.laneInto = into
+    fin from = project(viewProj, rect, ends[chosen].place)
+    fin there = if into < 0 then false
+        else wayBetween(lanes.network.nodes[at].ways, ends[chosen], ends[into]) >= 0
+    fin color = if there then studioTheme.red else studioTheme.text
+    var x = studio.roadTool.x
+    var y = studio.roadTool.y
+    if into >= 0 {
+        fin on = project(viewProj, rect, ends[into].place)
+        x = on.x
+        y = on.y
+    }
+    app.uiLine(from.x, from.y, x, y, 3.0, color.r, color.g, color.b, 1.0)
+    studio.roadTool.note = if into < 0 then "Into which lane?" else if there then "Take the connection away"
+        else "Connect"
+}
+
+/** A line in pieces of some length on the screen: short ones with ends that lie on each other look like dashes. */
+func drawWay(app: App!, viewProj: Mat4&, rect: ViewRect&, line: Array<Vec3>&, width: Double, color: Rgba) {
+    var from = 0
+    for k: Int in 1..<line.size {
+        fin a = project(viewProj, rect, line[from])
+        fin b = project(viewProj, rect, line[k])
+        if k < line.size - 1 && a.visible && b.visible && absValue(a.x - b.x) + absValue(a.y - b.y) < width * 5.0
+            then continue
+        app.worldLine(viewProj, rect, line[from], line[k], width, color)
+        from = k
+    }
+}
+
+/** How many points of the screen a metre on the ground has at [at], to the side that shows most of it. */
+func pointsOfMetre(viewProj: Mat4&, rect: ViewRect&, at: Vec3&): Double {
+    fin on = project(viewProj, rect, at)
+    fin east = project(viewProj, rect, at + Vec3(1.0, 0.0, 0.0))
+    fin south = project(viewProj, rect, at + Vec3(0.0, 0.0, 1.0))
+    return max(absValue(east.x - on.x) + absValue(east.y - on.y), absValue(south.x - on.x) + absValue(south.y - on.y))
+}
+
+/** Where [line] goes: two short lines at its end. */
+func arrowHead(app: App!, viewProj: Mat4&, rect: ViewRect&, line: Array<Vec3>&, color: Rgba) {
+    if line.size < 2 then return
+    fin tip = line[line.size - 1].clone()
+    var k = line.size - 2
+    while k > 0 && tip.distanceTo(line[k]) < 1.5 then k--
+    fin long = max(tip.distanceTo(line[k]), 0.001)
+    fin backX = (line[k].x - tip.x) / long * 1.3
+    fin backZ = (line[k].z - tip.z) / long * 1.3
+    for side in [-0.6, 0.6] then app.worldLine(viewProj, rect, tip,
+        .(tip.x + backX - backZ * side, tip.y, tip.z + backZ + backX * side), 2.0, color)
+}
+
+/** A lane that comes here is a full disc to drag from, and one that goes a ring to drag into. */
+func laneMark(app: App!, viewProj: Mat4&, rect: ViewRect&, at: Vec3&, arrives: Bool, chosen: Bool) {
+    fin on = project(viewProj, rect, at)
+    if !on.visible then return
+    // Beside each other they would lie on each other from afar.
+    fin size = clamp(pointsOfMetre(viewProj, rect, at) * 2.0, 5.0, 12.0) + (if chosen then 3.0 else 0.0)
+    fin color = if chosen then studioTheme.accent else studioTheme.text
+    fin left = on.x - size * 0.5
+    fin top = on.y - size * 0.5
+    app.uiRoundRect(left - 1.5, top - 1.5, size + 3.0, size + 3.0, size * 0.5 + 1.5, 0.0, 0.0, 0.0, 0.6)
+    if arrives then app.uiRoundRect(left, top, size, size, size * 0.5, color.r, color.g, color.b, 1.0)
+    else app.uiRoundRectStroke(left, top, size, size, size * 0.5, 2.5, color.r, color.g, color.b, 1.0)
+}

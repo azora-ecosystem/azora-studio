@@ -16,7 +16,11 @@ import engine.roads.checks
 import engine.roads.curve
 import engine.roads.edit
 import engine.roads.network
+import engine.roads.nodelanes::namesAt
+import engine.roads.settingchanges::unmetIn
+import engine.roads.settings
 import engine.roads.sketch
+import engine.roads.sketchnodes::meetingAt
 import engine.roads.snapping
 import engine.roads.solve
 import engine.roads.types
@@ -59,6 +63,8 @@ func endRoads(studio: Studio!, label: String, checked: Bool = true, joined: Bool
         return false
     }
     if !tool.sketch.changed then return false
+    tool.leftOut = orphansOf(tool.sketch)
+    if tool.leftOut == "" then tool.leftOut = squeezedIn(studio.scene, tool.sketch)
     tool.draft.show(studio.scene, tool.sketch)
     fin edit = tool.draft.finish(studio.scene)
     tool.known = false
@@ -70,6 +76,54 @@ func endRoads(studio: Studio!, label: String, checked: Bool = true, joined: Bool
     return true
 }
 
+/** What of the settings of intersections in [sketch] is for streets that go; empty where nothing is. */
+func orphansOf(sketch: RoadSketch&): String {
+    var nodes: Array<Int> = []
+    for i: Int in 0..<sketch.streetsFirst {
+        if !sketch.streets[i].gone || !sketch.streetChanged(i) then continue
+        for node in [sketch.streets[i].start, sketch.streets[i].end] {
+            if sketch.nodes[node].gone || sketch.nodes[node].wants.settings == "" || nodes.contains(node) then continue
+            if lostIn(sketch.settings(node), sketch.armNames(node)).size > 0 then nodes.add(node)
+        }
+    }
+    return when nodes.size {
+        0 then ""
+        1 then "What was set for it at an intersection is kept there"
+        else "What was set for it at ${nodes.size} intersections is kept there"
+    }
+}
+
+/** What is set at an intersection that had its room before [sketch] changed its streets, and has none after. */
+func squeezedIn(world: World!, sketch: RoadSketch&): String {
+    var seen: Array<Int> = []
+    for i: Int in 0..<sketch.streets.size {
+        if sketch.streets[i].gone || !sketch.streetChanged(i) then continue
+        for node in [sketch.streets[i].start, sketch.streets[i].end] {
+            fin wants = sketch.nodes[node].wants.clone()
+            if seen.contains(node) || (wants.settings == "" && !wants.isRound) then continue
+            seen.add(node)
+            fin after = meetingAt(world, sketch, node)
+            fin unmet = unmetIn(wants, after.names, after.shape)
+            if unmet.size > 0 && !lackedRoom(world, sketch.nodes[node].key) then return unmet[0]
+        }
+    }
+    return ""
+}
+
+/** Whether something that is set at node [key] of the network has no room as it is. */
+func lackedRoom(world: World!, key: String): Bool {
+    if !hasResource<RoadNet>(world) then return false
+    fin net = borrowResource<RoadNet>(world)
+    fin at = net.nodeAt.getOrDefault(key, -1)
+    return at >= 0 && unmetIn(net.nodes[at].wants, namesAt(net, net.nodes[at]), net.nodes[at].shape).size > 0
+}
+
+/** Says what was done, and what of the settings of an intersection has no street or no room any more. */
+func sayDone(studio: Studio!, what: String) {
+    if studio.roadTool.leftOut == "" then studio.message(what)
+    else studio.notify("${what}. ${studio.roadTool.leftOut}", 1)
+}
+
 /**
  * Says that [what] was built; and where it is kept, if the scene has squares that it could not go to. They are found by
  * their numbers from where the world was made, so nobody can write into the squares of a partition that was moved.
@@ -77,7 +131,7 @@ func endRoads(studio: Studio!, label: String, checked: Bool = true, joined: Bool
 func sayBuilt(studio: Studio!, what: String) {
     if hasResource<CellGrid>(studio.scene) && !roadsInCells(studio.scene)
         then studio.notify("Built ${what}, kept in the scene: the World Partition is not in its place", 1)
-    else studio.message("Built ${what}")
+    else sayDone(studio, "Built ${what}")
 }
 
 /** The numbers in [text], with spaces or commas between them. */
@@ -221,7 +275,7 @@ func roadMove(studio: Studio!, call: Invocation&) {
     fin end = snapEnd(studio.scene, tool.sketch, onLand(studio, places[1], tool.sketch.nodes[node].place.y - lift), .(),
         .(angles: false), 1.0, lift, 1.0, node).end
     tool.sketch.moveNode(studio.scene, node, end)
-    if endRoads(studio, "move node") then studio.message("Moved a node")
+    if endRoads(studio, "move node") then sayDone(studio, "Moved a node")
 }
 
 /** How high node [i] of the plan is above the land. */
@@ -241,7 +295,7 @@ func roadBend(studio: Studio!, call: Invocation&) {
     if on.street < 0 then studio.notify("There is no road there", 1)
     else {
         studio.roadTool.sketch.bend(studio.scene, on.street, on.part, places[1])
-        if endRoads(studio, "bend road") then studio.message("Bent a road")
+        if endRoads(studio, "bend road") then sayDone(studio, "Bent a road")
     }
 }
 
@@ -255,7 +309,7 @@ func roadSplit(studio: Studio!, call: Invocation&) {
     if on.street < 0 then studio.notify("There is no road there", 1)
     else {
         studio.roadTool.sketch.split(studio.scene, on.street, on.part)
-        if endRoads(studio, "split road", checked: false) then studio.message("Split a road")
+        if endRoads(studio, "split road", checked: false) then sayDone(studio, "Split a road")
         else studio.message("There is a node already")
     }
 }
@@ -306,7 +360,7 @@ func roadReplace(studio: Studio!, call: Invocation&) {
     }
     studio.roadTool.sketch.retype(studio.scene, streets, studio.roadTool.type)
     if endRoads(studio, "change road type")
-        then studio.message("It is ${roadTypeAt(studio.scene, studio.roadTool.type).name} now")
+        then sayDone(studio, "It is ${roadTypeAt(studio.scene, studio.roadTool.type).name} now")
 }
 
 /** Takes away the street at `x z`, or what is selected: with a node all its streets go. */
@@ -328,7 +382,7 @@ func removeStreets(studio: Studio!, streets: Array<Int>&, node: Int = -1) {
     if node >= 0 && tool.sketch.arms(node).size == 0 then tool.sketch.node(node).gone = true
     if !endRoads(studio, "remove road", checked: false) then return
     studio.select(studio.roadTool.pickedEntity(studio.scene))
-    studio.message(if streets.size == 1 then "Removed a road" else "Removed ${streets.size} roads")
+    sayDone(studio, if streets.size == 1 then "Removed a road" else "Removed ${streets.size} roads")
 }
 
 /** Takes away all streets and nodes of the scene itself, which are those under its [RoadGroup], as one action. */
@@ -344,7 +398,7 @@ func removeSceneRoads(studio: Studio!) {
         then if isOfScene(studio.scene, tool.sketch.nodes[i].key, true) then tool.sketch.node(i).gone = true
     if !endRoads(studio, "remove all roads", checked: false) then return
     studio.select(::invalid)
-    studio.message("Removed ${count} roads")
+    sayDone(studio, "Removed ${count} roads")
 }
 
 /** Whether node, or street, [key] is in the scene, and in no square that comes and goes. */
@@ -375,7 +429,7 @@ func roadRaise(studio: Studio!, call: Invocation&) {
     for i in nodes then if i >= 0 then tool.sketch.raise(studio.scene, i, tool.sketch.nodes[i].place.y + rise)
     if nodes.size == 0 then studio.notify("Select a road or a node to raise it", 1)
     else if endRoads(studio, if rise < 0.0 then "lower road" else "raise road")
-        then studio.message("${if rise < 0.0 then "Lowered" else "Raised"} by ${formatDecimal(absValue(rise), 2)} m")
+        then sayDone(studio, "${if rise < 0.0 then "Lowered" else "Raised"} by ${formatDecimal(absValue(rise), 2)} m")
 }
 
 /** Turns what is selected round, or the street at `x z`: a street of one way goes the other. */
@@ -383,7 +437,7 @@ func roadRaise(studio: Studio!, call: Invocation&) {
 func roadTurn(studio: Studio!, call: Invocation&) {
     fin streets = streetsMeant(studio, call.text)
     studio.roadTool.sketch.turnRound(studio.scene, streets)
-    if endRoads(studio, "turn road round", checked: false) then studio.message("Turned the road round")
+    if endRoads(studio, "turn road round", checked: false) then sayDone(studio, "Turned the road round")
 }
 
 /** Has what is selected be `Automatic`, `OnGround`, a `Bridge` or a `Tunnel` between its ends. */
@@ -397,7 +451,7 @@ func roadForm(studio: Studio!, call: Invocation&) {
         else .Automatic
     }
     studio.roadTool.sketch.reform(studio.scene, streets, form)
-    if endRoads(studio, "change road form", checked: false) then studio.message("Changed the road")
+    if endRoads(studio, "change road form", checked: false) then sayDone(studio, "Changed the road")
 }
 
 /** Selects the node or the street at `x z`. */
@@ -431,6 +485,7 @@ func roadMode(studio: Studio!, call: Invocation&) {
         "Beside" then .Beside
         "Replace" then .Replace
         "Bulldoze" then .Bulldoze
+        "Round" then .Round
         else .Hand
     }
     if mode == .Hand && call.text != "" && call.text != "Hand" {
@@ -447,7 +502,7 @@ func roadMode(studio: Studio!, call: Invocation&) {
         studio.notify("Roads are drawn in the 3D view", 1)
         return
     }
-    if mode != .Bulldoze && !hasRoadType(studio) then return
+    if mode != .Bulldoze && mode != .Round && !hasRoadType(studio) then return
     if mode != .Replace && mode != .Bulldoze then studio.select(::invalid)
     studio.roadTool.mode = mode
     studio.message(modeHelp(mode))
@@ -461,13 +516,25 @@ func modeHelp(mode: RoadMode): String = when mode {
     .Beside then "Point beside a road and click · ⇧ takes all of it"
     .Replace then "Click the roads that are to be of this type · ⇧ takes all of it"
     .Bulldoze then "Click the roads that are to go · ⇧ takes all of it"
+    .Round then "Click an intersection or a road for a roundabout, and one to take it off · ↑ ↓ size"
     .Hand then "Ready"
 }
 
 /** Escape: ends the road that was begun, and then the tool. Answers whether there was one. */
 func roadEscape(studio: Studio!): Bool {
     let tool: RoadTool! = studio.roadTool
-    if tool.mode == .Hand && tool.grip == .Nothing then return false
+    if tool.mode == .Hand && tool.grip == .Nothing {
+        // From a part of an intersection to all of it, and from its lanes to its corners.
+        if tool.connects && (tool.link >= 0 || tool.chosen == .Lane) {
+            tool.link = -1
+            tool.part = .()
+            return true
+        }
+        fin some = tool.connects || tool.chosen != .Whole
+        tool.laneNode = ""
+        tool.part = .()
+        return some
+    }
     fin begun = tool.ends.size > 0 || tool.grip != .Nothing
     tool.rest(studio.scene)
     tool.drop()
@@ -477,7 +544,7 @@ func roadEscape(studio: Studio!): Bool {
     return true
 }
 
-/** Changes a number of the tool: `lift 5`, `gap 10`, `blockLong 90`, `step 8`, `turn 15`. */
+/** Changes a number of the tool: `lift 5`, `gap 10`, `blockLong 90`, `step 8`, `turn 15`, `ring 16`. */
 @Command
 func roadSet(studio: Studio!, call: Invocation&) {
     fin space = indexOf(call.text, " ")
@@ -494,6 +561,8 @@ func roadNumber(studio: Studio&, name: String): Double = when name {
     "blockDeep" then studio.roadTool.blockDeep
     "step" then studio.roadTool.rules.step
     "turn" then studio.roadTool.rules.turn
+    "ring" then max(studio.roadTool.ring.radius, 0.0)
+    "ringLanes" then studio.roadTool.ring.lanes as Double
     else 0.0
 }
 
@@ -506,6 +575,9 @@ func setRoadNumber(studio: Studio!, name: String, value: Double) {
         "blockDeep" { tool.blockDeep = clamp(value, 10.0, 1000.0) }
         "step" { tool.rules.step = clamp(value, 0.5, 500.0) }
         "turn" { tool.rules.turn = clamp(value, 1.0, 90.0) }
+        // None is for the size and the lanes that the streets there need.
+        "ring" { tool.ring.radius = if value <= 0.0 then -1.0 else clamp(value, 4.0, 80.0) }
+        "ringLanes" { tool.ring.lanes = clamp(round(value) as Int, 0, 3) }
         else { }
     }
     tool.asked++
@@ -534,6 +606,13 @@ func roadSnap(studio: Studio!, call: Invocation&) {
  * The two keys for the height: the next end, or what is selected, a metre up or down. Whether they were meant for it.
  */
 func liftRoads(studio: Studio!, rise: Double): Bool {
+    if studio.roadTool.mode == .Round {
+        fin ring = studio.roadTool.ring.radius
+        // The first step is from the size that is shown.
+        setRoadNumber(studio, "ring", (if ring > 0.0 then ring else round(studio.roadTool.ringShown) as Double) + rise)
+        studio.message("A roundabout with a radius of ${formatDecimal(studio.roadTool.ring.radius, 1)} m")
+        return true
+    }
     if studio.roadTool.mode != .Hand {
         setRoadNumber(studio, "lift", studio.roadTool.lift + rise)
         studio.message("The next end is ${formatDecimal(studio.roadTool.lift, 1)} m above the land")
