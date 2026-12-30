@@ -46,7 +46,7 @@ func drawSpeed(window: App!, car: Vehicle&, x: Double, y: Double, radius: Double
     fin range = 240.0
     fin value = vehicleClamp(speed / range, 0.0, 1.0)
     fin engine = vehicleClamp(car.rpm / 8000.0, 0.0, 1.0)
-    for i: Int in 0..48 {
+    for i in 0..48 {
         fin fraction = (i as Double) / 48.0
         fin angle = (130.0 + fraction * 280.0) * degreesToRadians
         fin sx = cos(angle)
@@ -101,7 +101,7 @@ pack RaceMap {
 func drawMapLine(window: App!, line: Array<Vec3>&, map: RaceMap&, color: Rgba, width: Double) {
     // Keep detail on the full map without issuing a draw for every subpixel edge.
     var last = 0
-    for i: Int in 1..<line.size {
+    for i in 1..<line.size {
         fin a = line[last].&
         fin b = line[i].&
         fin dx = (b.x - a.x)*map.scale
@@ -140,7 +140,7 @@ func drawRaceMap(window: App!, world: World!, race: RaceRun&, now: Standing&, ca
         drawMapLine(window, street.points, map, .(0.52,0.57,0.63,0.95), lineWidth*0.68)
     }
     drawMapLine(window, race.course.line, map, .(0.12,0.57,1.0,1.0), lineWidth)
-    for i: Int in 0..<now.gates {
+    for i in 0..<now.gates {
         fin gate = checkpoint(world, race, i).center.clone()
         fin gx = map.x + gate.x*map.scale
         fin gy = map.y + gate.z*map.scale
@@ -220,7 +220,7 @@ func raceTouchHud(window: App!) {
     window.uiRoundRectStroke(stick.x,stick.y,stick.w,stick.h,r,r*0.023,0.65,0.83,1.0,0.72)
     window.uiLine(x-r*0.67,y,x+r*0.67,y,r*0.065,0.47,0.68,0.85,0.44)
     window.uiLine(x,y,knob,y,r*0.075,0.19,0.78,1.0,1.0)
-    for i: Int in 0..<2 {
+    for i in 0..<2 {
         fin side = if i == 0 then -r else r
         fin active = axis*side > 0.0
         fin c = if active then hudCyan else hudInk
@@ -232,7 +232,7 @@ func raceTouchHud(window: App!) {
     window.uiRoundRectStroke(knob-k,y-k,k*2.0,k*2.0,k,r*0.025,0.33,0.83,1.0,1.0)
     window.uiRoundRect(knob-k*0.25,y-k*0.25,k*0.5,k*0.5,k*0.25,0.67,0.92,1.0,1.0)
 
-    for i: Int in 2..<7 {
+    for i in 2..<7 {
         fin b = raceButton(window, i)
         fin pressed = raceTouch(window, i)
         fin ink = if i == 2 then Rgba(0.23, 1.0, 0.68, 1.0) else if i == 3 then Rgba(1.0, 0.43, 0.38, 1.0) else if i == 4 then hudAmber else hudInk
@@ -273,7 +273,7 @@ func drawCountdown(window: App!, w: Double, h: Double, clock: Double) {
     window.uiRoundRectGradient(x-r, y-r, 2.0*r, 2.0*r, r, .(0.11, 0.155, 0.23, 0.87), .(0.018, 0.038, 0.08, 0.97))
     window.uiRoundRectStroke(x-r, y-r, 2.0*r, 2.0*r, r, 1.5, 0.86, 0.94, 1.0, 0.66)
     // The amber sweep drains once per second, then fills in green at GO.
-    for i: Int in 0..<72 {
+    for i in 0..<72 {
         fin u = (i as Double) / 72.0
         fin angle = (u - 0.25) * 6.28318530718
         fin start = if i % 6 == 0 then 0.815 else 0.865

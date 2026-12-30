@@ -27,7 +27,7 @@ pack FirstPerson {
 func prepareFirstPerson(world: World!, cameras: @query [Camera3d&, Transform&]) {
     let names = ensureStorage<Name>(world)
     var blaster: Entity = ::invalid
-    for i: Int in 0..<storageLength<Name>(names) {
+    for i in 0..<storageLength<Name>(names) {
         if names.values[i].value == "Blaster" then blaster = storageEntityAt<Name>(names, i)
     }
     cameras.unpack { entity, camera, pose ->
@@ -38,7 +38,7 @@ func prepareFirstPerson(world: World!, cameras: @query [Camera3d&, Transform&]) 
 func blocked(world: World!, position: Vec3&): Bool {
     let colliders = ensureStorage<Collision>(world)
     let poses = ensureStorage<Transform>(world)
-    for i: Int in 0..<storageLength<Collision>(colliders) {
+    for i in 0..<storageLength<Collision>(colliders) {
         if !colliders.values[i].enabled then continue
         fin index = storageIndexOf<Transform>(poses, storageEntityAt<Collision>(colliders, i))
         if index < 0 then continue
@@ -58,7 +58,7 @@ func fireBlaster(world: World!, ray: Ray&) {
     let materials = ensureStorage<StandardMaterial>(world)
     var closest: Double = 40.0
     var target = -1
-    for i: Int in 0..<storageLength<Transform>(poses) {
+    for i in 0..<storageLength<Transform>(poses) {
         fin entity = storageEntityAt<Transform>(poses, i)
         fin name = storageIndexOf<Name>(names, entity)
         fin isTarget = name >= 0 && startsWith(names.values[name].value, "Target ")
@@ -80,7 +80,7 @@ func fireBlaster(world: World!, ray: Ray&) {
 func resetTargets(world: World!) {
     let names = ensureStorage<Name>(world)
     let materials = ensureStorage<StandardMaterial>(world)
-    for i: Int in 0..<storageLength<StandardMaterial>(materials) {
+    for i in 0..<storageLength<StandardMaterial>(materials) {
         fin index = storageIndexOf<Name>(names, storageEntityAt<StandardMaterial>(materials, i))
         if index >= 0 && startsWith(names.values[index].value, "Target ") {
             materials.values[i].color = .(0.07, 0.66, 0.69, 1.0)
@@ -126,7 +126,7 @@ func playFirstPerson(frame: Game!, players: @query [FirstPerson!, Transform!]) {
         var eye = pose.translation.clone()
         fin steps = (ceil(dt*100.0) as Int)+1
         fin step = dt/(steps as Double)
-        for i: Int in 0..<steps {
+        for i in 0..<steps {
             fin last = eye.clone()
             eye.x = clampValue(eye.x+(player.slide*cos(yaw)-player.walk*sin(yaw))*step,-15.0,15.0)
             if blocked(world,eye) then eye.x = last.x

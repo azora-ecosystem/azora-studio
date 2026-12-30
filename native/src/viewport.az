@@ -217,7 +217,7 @@ func rayIntoEntity(world: World!, entity: Entity, ray: Ray&): Ray {
     }
     var origin: Vec3 = .(ray.origin.x, ray.origin.y, ray.origin.z)
     var direction: Vec3 = .(ray.direction.x, ray.direction.y, ray.direction.z)
-    for i: Int in 0..<chain.size {
+    for i in 0..<chain.size {
         if storageHas<Transform>(ensureStorage(world), chain[i]) {
             fin t = storageGet<Transform>(ensureStorage(world), chain[i]).clone()
             origin = intoLocal(origin, t)
@@ -660,7 +660,7 @@ func boundsLines(app: App!, studio: Studio!, entity: Entity, viewProj: Mat4&, re
     fin low = if flat then 0.0 else -half
     fin high = if flat then 0.0 else half
     var corners: Array<Vec3> = []
-    for i: Int in 0..<8 {
+    for i in 0..<8 {
         fin x = if i % 2 == 0 then -half else half
         fin y = if (i / 2) % 2 == 0 then low else high
         fin z = if i / 4 == 0 then -half else half
@@ -683,12 +683,12 @@ func boundsLines(app: App!, studio: Studio!, entity: Entity, viewProj: Mat4&, re
 func drawMarkers(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
     let streamed = ensureStorage<Streamed>(studio.scene)
     let junctions = ensureStorage<RoadJunction>(studio.scene)
-    for i: Int in 0..<storageLength<RoadJunction>(junctions) {
+    for i in 0..<storageLength<RoadJunction>(junctions) {
         fin entity = storageEntityAt<RoadJunction>(junctions, i)
         if !storageHas<Streamed>(streamed, entity) then markerDot(app, studio, viewProj, rect, entity, studioTheme.accent)
     }
     let starts = ensureStorage<PlayerStart>(studio.scene)
-    for i: Int in 0..<storageLength<PlayerStart>(starts) {
+    for i in 0..<storageLength<PlayerStart>(starts) {
         fin entity = storageEntityAt<PlayerStart>(starts, i)
         if !storageHas<Streamed>(streamed, entity) then markerDot(app, studio, viewProj, rect, entity, studioTheme.green)
     }
@@ -701,18 +701,18 @@ func drawMarkers(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
             fin closed = storageGet<FlightSpline>(splines, owner).closed
             fin knots = flightKnots(studio.scene, owner)
             fin curve = flightPolyline(knots, closed)
-            for i: Int in 1..<curve.size {
+            for i in 1..<curve.size {
                 app.worldLine(viewProj, rect, curve[i-1], curve[i], 2.0, studioTheme.teal.withAlpha(0.85))
             }
             let controls = ensureStorage<SplinePoint>(studio.scene)
-            for i: Int in 0..<storageLength<SplinePoint>(controls) {
+            for i in 0..<storageLength<SplinePoint>(controls) {
                 fin point = storageEntityAt<SplinePoint>(controls, i)
                 if studio.scene.getParent(point) == owner then markerDot(app, studio, viewProj, rect, point, studioTheme.teal)
             }
         }
     }
     let points = ensureStorage<RoadPoint>(studio.scene)
-    for i: Int in 0..<storageLength<RoadPoint>(points) {
+    for i in 0..<storageLength<RoadPoint>(points) {
         fin entity = storageEntityAt<RoadPoint>(points, i)
         fin road = studio.scene.getParent(entity)
         if selected == entity || selected == road || (studio.roadPlacement == 1 && studio.roadTarget == road) {
@@ -720,13 +720,13 @@ func drawMarkers(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
         }
     }
     let cameras = ensureStorage<Camera3d>(studio.scene)
-    for i: Int in 0..<storageLength<Camera3d>(cameras) {
+    for i in 0..<storageLength<Camera3d>(cameras) {
         fin entity = storageEntityAt<Camera3d>(cameras, i)
         if !storageHas<Streamed>(streamed, entity) then markerGlyph(app, studio, viewProj, rect, entity, true)
     }
     fin sky = sceneSkyLight(studio.scene)
     let lights = ensureStorage<Light3d>(studio.scene)
-    for i: Int in 0..<storageLength<Light3d>(lights) {
+    for i in 0..<storageLength<Light3d>(lights) {
         fin entity = storageEntityAt<Light3d>(lights, i)
         if entity != sky && !storageHas<Streamed>(streamed, entity) then markerGlyph(app, studio, viewProj, rect, entity, false)
     }

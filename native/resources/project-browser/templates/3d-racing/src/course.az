@@ -117,7 +117,7 @@ func routeFor(world: World!, road: Entity, finish: Entity): RaceRoute {
     fin end = GateMark(Vec3(pose.m03, pose.m13, pose.m23), levelled(-pose.m02, -pose.m22), roadRight(style))
     var branches: Array<MapRoad> = []
     let roads = ensureStorage<SplineRoad>(world)
-    for i: Int in 0..<storageLength<SplineRoad>(roads) {
+    for i in 0..<storageLength<SplineRoad>(roads) {
         fin street = storageEntityAt<SplineRoad>(roads, i)
         if street == road || !roads.values[i].enabled || !visibleInWorld(world, street) then continue
         branches.add(MapRoad(mapPoints(world, street)))
@@ -130,7 +130,7 @@ func mapPoints(world: World!, road: Entity): Array<Vec3> {
     fin style = storageGet<SplineRoad>(ensureStorage(world), road)
     fin path = roadPolyline(roadKnots(world, road), style.closed, style.sampleSpacing)
     var points: Array<Vec3> = []
-    for i: Int in 0..<path.size then if i % 3 == 0 || i == path.size - 1 then points.add(path[i].clone())
+    for i in 0..<path.size then if i % 3 == 0 || i == path.size - 1 then points.add(path[i].clone())
     return points
 }
 

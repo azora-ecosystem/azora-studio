@@ -122,7 +122,7 @@ func foliagePointer(app: App!, studio: Studio!, ray: Ray&, begin: Bool, dragging
     fin erase = studio.foliageBrush.mode >= 3
     fin density = if erase then 0.0 else studio.foliageBrush.strength*(if grass then 4.0 else 0.2)
     fin steps = if begin then 1 else foliageClamp(ceil(distance/spacing) as Double,1.0,16.0) as Int
-    for i: Int in 1..steps {
+    for i in 1..steps {
         fin t = (i as Double)/(steps as Double)
         fin y = last.y+(hit.position.y-last.y)*t
         fin at = inv.transformPoint(.(last.x+dx*t,y,last.z+dz*t))

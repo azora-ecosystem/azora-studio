@@ -64,7 +64,7 @@ func applause(world: World!, now: Standing&, distance: Double) {
     let fans = ensureStorage<Spectator>(world)
     let skins = ensureStorage<SkinnedMesh>(world)
     let visibility = ensureStorage<Visibility>(world)
-    for i: Int in 0..<storageLength<Spectator>(fans) {
+    for i in 0..<storageLength<Spectator>(fans) {
         fin person = storageEntityAt<Spectator>(fans,i)
         fin near = distance < 145.0 || now.finishedAt >= 0.0
         if storageGet<Visibility>(visibility,person).visible != near then storageInsert<Visibility>(visibility,person,.(visible: near))

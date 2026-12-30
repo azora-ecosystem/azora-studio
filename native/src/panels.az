@@ -424,7 +424,7 @@ impl pack ProblemsPanel {
                 BarButton("toolInspect", app, icon: "refresh-cw", label: "Check", key: "check")
             }
             ScrollColumn(modifier: ::fillMaxWidth().weight(1.0).padding(start: 6.0, end: 6.0, bottom: 6.0), spacing: 1.0, key: "rows") {
-                for i: Int in 0..<count {
+                for i in 0..<count {
                     fin problem = studio.problems[i].clone()
                     Press("problemOpen", modifier: ::fillMaxWidth().height(24.0).rounded(5.0).ghost().padding(start: 8.0, end: 8.0), arg: i, spacing: 8.0, key: "problem-${i}") {
                         Shape(modifier: ::size(8.0, 8.0).rounded(4.0).fill(severityColor(problem.severity)), key: "dot")

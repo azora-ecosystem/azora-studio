@@ -130,7 +130,7 @@ func hasTypeName(studio: Studio&, name: String): Bool {
 func freeTypePath(studio: Studio&, name: String): String {
     var word = ""
     fin small = strToLower(name)
-    for i: Int in 0..<stringLength(small) {
+    for i in 0..<stringLength(small) {
         fin letter = substring(small, i, i + 1)
         if contains("abcdefghijklmnopqrstuvwxyz0123456789", letter) then word += letter
         else if word != "" && !endsWith(word, "-") then word += "-"
@@ -449,7 +449,7 @@ func borderAt(section: RoadSection&, view: SectionView&, i: Int): Double {
 func stripUnder(section: RoadSection&, view: SectionView&, x: Double): Int {
     var right = view.left
     if x < right then return -1
-    for i: Int in 0..<section.type.strips.size {
+    for i in 0..<section.type.strips.size {
         right += section.type.strips[i].width * view.scale
         if x < right then return i
     }
@@ -472,7 +472,7 @@ func drawSection(app: App!, studio: Studio!, rect: ViewRect&) {
     fin look = if highest * raisedLook > room then room / highest else raisedLook
     app.setScissor(rect.x, rect.y, rect.width, rect.height)
     app.uiRect(rect.x, view.base + 14.0, rect.width, rect.y + rect.height - view.base - 14.0, 0.13, 0.115, 0.10, 1.0)
-    for i: Int in 0..<section.type.strips.size {
+    for i in 0..<section.type.strips.size {
         fin strip = section.type.strips[i].&
         fin x = borderAt(section, view, i)
         fin wide = strip.width * view.scale
@@ -535,7 +535,7 @@ func sectionPointer(studio: Studio!, rect: ViewRect&, input: FrameInput&): Bool 
         section.pressedX = input.x
         section.target = -1
         // A border first: a curb is not wider than a hand is exact.
-        for i: Int in 0..<section.type.strips.size
+        for i in 0..<section.type.strips.size
             then if absValue(borderAt(section, view, i + 1) - input.x) < 4.0 && section.grip == .Nothing {
             section.strip = i
             section.grip = .Border

@@ -252,7 +252,7 @@ func validProposal(chat: AssistantSession!, source: String): Bool {
             when fields[actions].value {
                 .Array(items) {
                     if items.size > 24 then return false
-                    for i: Int in 0..<items.size {
+                    for i in 0..<items.size {
                         when items[i] {
                             .Object(row) {
                                 fin k = memberIndex(row,"kind")

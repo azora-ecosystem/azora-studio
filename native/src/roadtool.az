@@ -79,7 +79,7 @@ func endRoads(studio: Studio!, label: String, checked: Bool = true, joined: Bool
 /** What of the settings of intersections in [sketch] is for streets that go; empty where nothing is. */
 func orphansOf(sketch: RoadSketch&): String {
     var nodes: Array<Int> = []
-    for i: Int in 0..<sketch.streetsFirst {
+    for i in 0..<sketch.streetsFirst {
         if !sketch.streets[i].gone || !sketch.streetChanged(i) then continue
         for node in [sketch.streets[i].start, sketch.streets[i].end] {
             if sketch.nodes[node].gone || sketch.nodes[node].wants.settings == "" || nodes.contains(node) then continue
@@ -96,7 +96,7 @@ func orphansOf(sketch: RoadSketch&): String {
 /** What is set at an intersection that had its room before [sketch] changed its streets, and has none after. */
 func squeezedIn(world: World!, sketch: RoadSketch&): String {
     var seen: Array<Int> = []
-    for i: Int in 0..<sketch.streets.size {
+    for i in 0..<sketch.streets.size {
         if sketch.streets[i].gone || !sketch.streetChanged(i) then continue
         for node in [sketch.streets[i].start, sketch.streets[i].end] {
             fin wants = sketch.nodes[node].wants.clone()
@@ -144,7 +144,7 @@ func numbersIn(text: String): Array<Double> {
 /** The places in [numbers], by x and z. */
 func placesIn(numbers: Array<Double>&): Array<PlanPoint> {
     var places: Array<PlanPoint> = []
-    for i: Int in 0..<numbers.size / 2 then places.add(PlanPoint(numbers[i * 2], numbers[i * 2 + 1]))
+    for i in 0..<numbers.size / 2 then places.add(PlanPoint(numbers[i * 2], numbers[i * 2 + 1]))
     return take places
 }
 
@@ -251,7 +251,7 @@ func besideStreets(studio: Studio!, on: SketchEnd&, hand: PlanPoint, streets: Ar
     fin side: Double = if street.curve.wayAt(on.part).right.dot(off) < 0.0 then -1.0 else 1.0
     var ordered = streets.clone()
     // The first says which side is meant.
-    for i: Int in 0..<ordered.size then if ordered[i] == on.street {
+    for i in 0..<ordered.size then if ordered[i] == on.street {
         ordered[i] = ordered[0]
         ordered[0] = on.street
         break
@@ -390,11 +390,11 @@ func removeSceneRoads(studio: Studio!) {
     beginRoads(studio, [PlanPoint()])
     let tool: RoadTool! = studio.roadTool
     var count = 0
-    for i: Int in 0..<tool.sketch.streets.size then if isOfScene(studio.scene, tool.sketch.streets[i].key, false) {
+    for i in 0..<tool.sketch.streets.size then if isOfScene(studio.scene, tool.sketch.streets[i].key, false) {
         tool.sketch.street(i).gone = true
         count++
     }
-    for i: Int in 0..<tool.sketch.nodes.size
+    for i in 0..<tool.sketch.nodes.size
         then if isOfScene(studio.scene, tool.sketch.nodes[i].key, true) then tool.sketch.node(i).gone = true
     if !endRoads(studio, "remove all roads", checked: false) then return
     studio.select(::invalid)

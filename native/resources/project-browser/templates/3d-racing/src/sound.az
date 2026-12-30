@@ -80,7 +80,7 @@ func mixRaceSounds(output: AudioOutput!, world: World!, race: RaceRun&) {
     fin volume = if sound.won then 0.095 else 0.041*clampValue(1.0-distance/56.0,0.0,1.0)
     fin car = storageGet<Vehicle>(ensureStorage(world),race.car)
     fin skid = car.rearSlip*clampValue(absValue(car.speed)/12.0,0.0,1.0)
-    for i: Int in 0..<output.frames {
+    for i in 0..<output.frames {
         fin n = sound.random.white()
         sound.low += 0.16*(n-sound.low)
         var sample = playCue(sound.tone,sound.age)*0.14

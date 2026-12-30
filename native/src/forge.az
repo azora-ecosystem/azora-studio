@@ -181,7 +181,7 @@ func dressLife(studio: Studio!, call: Invocation&) {
     }
     let wardrobe = ensureStorage<WardrobePart>(studio.scene)
     var changed = false
-    for i: Int in 0..<storageLength<WardrobePart>(wardrobe) {
+    for i in 0..<storageLength<WardrobePart>(wardrobe) {
         fin part = storageEntityAt<WardrobePart>(wardrobe,i)
         if rigOwner(studio.scene,part) != owner then continue
         fin before = studio.snapshot(part)
@@ -199,7 +199,7 @@ func selectEffector(studio: Studio!, owner: Entity, selected: Entity) {
     let ends = ensureStorage<LimbIK>(studio.scene)
     fin start = storageIndexOf<LimbIK>(ends,selected)+1
     fin count = storageLength<LimbIK>(ends)
-    for i: Int in 0..<count {
+    for i in 0..<count {
         fin node = storageEntityAt<LimbIK>(ends,(start+i)%count)
         if rigOwner(studio.scene,node) != owner then continue
         var parent = studio.scene.getParent(node)
@@ -241,7 +241,7 @@ func adjustPortrait(studio: Studio!, field: Int, step: Int) {
     if field >= 40 && field <= 48 {
         let controls = ensureStorage<FaceTrack>(studio.scene)
         fin clip = storageGet<LifeRig>(ensureStorage(studio.scene),owner).clip
-        for i: Int in 0..<storageLength<FaceTrack>(controls) {
+        for i in 0..<storageLength<FaceTrack>(controls) {
             fin part = storageEntityAt<FaceTrack>(controls,i)
             if studio.scene.getParent(part) != head || controls.values[i].channel.value != field-40 then continue
             if !controls.values[i].enabled || !storageHas<Transform>(ensureStorage(studio.scene),part) ||
@@ -282,7 +282,7 @@ func copyRigPose(studio: Studio!, owner: Entity, clip: Int) {
     studio.copiedRig = owner
     studio.copiedPose = []
     let tracks = ensureStorage<RigTrack>(studio.scene)
-    for i: Int in 0..<storageLength<RigTrack>(tracks) {
+    for i in 0..<storageLength<RigTrack>(tracks) {
         fin node = storageEntityAt<RigTrack>(tracks,i)
         if !tracks.values[i].enabled || rigOwner(studio.scene,node) != owner ||
             !storageHas<Transform>(ensureStorage(studio.scene),node) then continue
@@ -410,7 +410,7 @@ func editRig(studio: Studio!, call: Invocation&) {
         if call.text == "smile" || call.text == "blink" || call.text == "glance" {
             var joined = false
             let tracks = ensureStorage<FaceTrack>(studio.scene)
-            for i: Int in 0..<storageLength<FaceTrack>(tracks) {
+            for i in 0..<storageLength<FaceTrack>(tracks) {
                 fin part = storageEntityAt<FaceTrack>(tracks,i)
                 if studio.scene.getParent(part) != studio.portraitPreview || !tracks.values[i].enabled ||
                     !storageHas<Transform>(ensureStorage(studio.scene),part) || !storageHas<RigTrack>(ensureStorage(studio.scene),part) then continue
@@ -454,7 +454,7 @@ func editRig(studio: Studio!, call: Invocation&) {
         var track = storageGetOrDefault<RigTrack>(ensureStorage(studio.scene),node,.())
         fin keys = readKeys(track.keys)
         var source = -1
-        for i: Int in 0..<keys.size {
+        for i in 0..<keys.size {
             if keys[i].clip != rig.clip then continue
             if keys[i].frame == target {
                 studio.notify("A key already exists at frame ${target}",1)
@@ -488,7 +488,7 @@ func editRig(studio: Studio!, call: Invocation&) {
     if owner.isValid && (call.text == "face" || call.text == "body") {
         let names = ensureStorage<Name>(studio.scene)
         var head = Entity::invalid
-        for i: Int in 0..<storageLength<Name>(names) {
+        for i in 0..<storageLength<Name>(names) {
             if names.values[i].value != "Head" && names.values[i].value != "Sam • Head" then continue
             fin part = storageEntityAt<Name>(names,i)
             if rigOwner(studio.scene,part) == owner {
@@ -658,7 +658,7 @@ react func (anchor: Anchor!).forgeStep(app: App&, label: String, id: Int, value:
     Row(modifier: ::fillMaxWidth().height(24.0),spacing: 6.0,:key) {
         Label(label,app,studioTheme.muted,12.0,key: "label")
         Spacer(key: "fill")
-        for i: Int in 0..<2 {
+        for i in 0..<2 {
             if i == 1 then Label(formatDecimal(value,digits),app,studioTheme.text,12.0,mono: true,key: "value")
             Press("forgeSetting",modifier: ::size(26.0,23.0).rounded(4.0).raised().hoverable(),target: id,arg: if i == 0 then -1 else 1,center: true,key: "step-${i}") {
                 Label(if i == 0 then "−" else "+",app,studioTheme.text)
@@ -684,7 +684,7 @@ impl pack VehiclePanel {
             }
             for row: Int in 0..<3 {
                 Row(modifier: ::fillMaxWidth().height(30.0),spacing: 5.0,key: "row-${row}") {
-                    for i: Int in 0..<2 {
+                    for i in 0..<2 {
                         fin index = row*2+i
                         forgeButton(app,vehicleTitle(index as? VehicleKind ?? .Car),0,index,index == kind.value,key: "kind-${i}")
                     }

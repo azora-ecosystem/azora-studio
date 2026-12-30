@@ -172,7 +172,7 @@ func listDecalSets(studio: Studio!) {
     // A picture that was read is not read again.
     for one in old {
         var taken = false
-        for i: Int in 0..<studio.decalSets.size then if studio.decalSets[i].name == one.name {
+        for i in 0..<studio.decalSets.size then if studio.decalSets[i].name == one.name {
             studio.decalSets[i].picture = one.picture
             studio.decalSets[i].tried = one.tried
             taken = true
@@ -202,7 +202,7 @@ func importDecalSet(studio: Studio!, path: String): Bool {
 /** Reads the picture of one set that has none yet, a frame at a time. */
 func tickDecalSets(app: App!, studio: Studio!) {
     fin side: Int = 96
-    for i: Int in 0..<studio.decalSets.size {
+    for i in 0..<studio.decalSets.size {
         let one: DecalChoice! = studio.decalSets[i]
         if one.tried then continue
         one.tried = true
@@ -464,7 +464,7 @@ func drawDecalBrush(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&
     fin foot = turn.rotate(Vec3::forward) * (brush.size.z * 0.5)
     fin middle = place.translation + brush.normal * 0.02
     fin corners = [middle - right - foot, middle + right - foot, middle + right + foot, middle - right + foot]
-    for i: Int in 0..<4 then app.worldLine(viewProj, rect, corners[i], corners[(i + 1) % 4], 1.5, studioTheme.accent)
+    for i in 0..<4 then app.worldLine(viewProj, rect, corners[i], corners[(i + 1) % 4], 1.5, studioTheme.accent)
     app.worldLine(viewProj, rect, middle, middle + foot, 1.5, studioTheme.accent.withAlpha(0.6))
 }
 
@@ -474,7 +474,7 @@ func decalAt(studio: Studio!, at: Vec3&): Entity {
     let streamed = ensureStorage<Streamed>(studio.scene)
     var best = Entity::invalid
     var highest = -1000000
-    for i: Int in 0..<storageLength<Decal>(decals) {
+    for i in 0..<storageLength<Decal>(decals) {
         fin entity = storageEntityAt<Decal>(decals, i)
         fin decal = decals.values[i].&
         if decal.material == "" || decal.order < highest || !visibleInWorld(studio.scene, entity) ||

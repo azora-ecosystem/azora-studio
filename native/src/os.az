@@ -67,7 +67,7 @@ func spawn(program: String, directory: String, args: Array<String>&, log: String
     started.log = log
     fin argv = azAlloc(((args.size + 2) as Long) * 8)
     azPoke64(argv, 0, program as Long)
-    for i: Int in 0..<args.size then azPoke64(argv, ((i + 1) as Long) * 8, args[i] as Long)
+    for i in 0..<args.size then azPoke64(argv, ((i + 1) as Long) * 8, args[i] as Long)
     azPoke64(argv, ((args.size + 1) as Long) * 8, 0)
     fin actions = azAlloc(16)
     posixSpawnFileActionsInit(actions)

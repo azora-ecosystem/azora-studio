@@ -38,7 +38,7 @@ inline fin officialCatalog: String = "https://azorastudio.org/downloads/macos-ar
 
 func releaseFilePart(value: String): Bool {
     if value == "" || stringLength(value) > 100 || startsWith(value, ".") then return false
-    for i: Int in 0..<stringLength(value) {
+    for i in 0..<stringLength(value) {
         fin c = charAt(value, i)
         if !(c == '.' || c == '-' || c == '+' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) then return false
     }
@@ -47,7 +47,7 @@ func releaseFilePart(value: String): Bool {
 
 func releaseDigest(value: String): Bool {
     if stringLength(value) != 64 then return false
-    for i: Int in 0..<64 {
+    for i in 0..<64 {
         fin c = charAt(value, i)
         if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) then return false
     }
@@ -247,7 +247,7 @@ react func main() {
         var packagePath = if cue.command == "install" then cue.argument else ""
         if action == 1 then packagePath = chooseStartupPath("Install Studio", if catalog == "" then "${home}/Downloads" else catalog, true)
         if cue.command == "launch" || cue.command == "download" {
-            for i: Int in 0..<versions.size {
+            for i in 0..<versions.size {
                 if versions[i].version == cue.argument || versions[i].label == cue.argument {
                     action = (if cue.command == "launch" then launchVersionAction else installVersionAction) + i
                 }

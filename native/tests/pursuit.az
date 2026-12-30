@@ -39,7 +39,7 @@ func played(plan: SystemPlan&): Town {
     rememberPlaces(world)
     fin run = world.spawn()
     world.insert(run, Getaway(namedEntity(world, "Player car"), chaseNamed(world, "")))
-    for i: Int in 0..<3 then frame(plan, world)
+    for i in 0..<3 then frame(plan, world)
     return .(take world, run)
 }
 
@@ -58,7 +58,7 @@ func testTown(plan: SystemPlan&) {
     var town = played(plan)
     let routes = borrowResource<Routes>(town.world)
     assert routes.lanes.lanes.size == 136 panic "lanes of the town: ${routes.lanes.lanes.size}"
-    for i: Int in 0..<routes.lanes.lanes.size
+    for i in 0..<routes.lanes.lanes.size
     then assert routes.lanes.lanes[i].next.size > 0 panic "lane ${i} leads nowhere"
     fin cars = QueryOf<Vehicle&>::provide(town.world).entities()
     assert cars.size == 14 panic "${cars.size} cars"
@@ -73,7 +73,7 @@ func testTown(plan: SystemPlan&) {
         fin way = net.lanes[on.lane].line.directionAt(on.place.along)
         assert on.place.distance < 0.6 && way.dot(facing) > 0.98 panic "${name} is not in its lane"
     }
-    for i: Int in 0..<120 then frame(plan, town.world)
+    for i in 0..<120 then frame(plan, town.world)
     for car in cars {
         fin state = town.world.get<Vehicle>(car).clone()
         assert state.grounded == 4 && absValue(state.y) < 1.2 panic "${town.world.get<Name>(car).value} has no ground"
@@ -179,7 +179,7 @@ func testAgain(plan: SystemPlan&) {
         play(plan, town.world, town.run, 25)
         pierceTire(town.world, car, 0, 0.1)
         again(town)
-        for i: Int in 0..<2 then frame(plan, town.world)
+        for i in 0..<2 then frame(plan, town.world)
         fin now = town.world.get<Quarry>(car).clone()
         assert town.world.get<Transform3D>(car).position.distanceTo(start) < 1.0 panic "not back where it was"
         assert now.heat <= calm + 0.1 && now.level <= 1 panic "still hot: ${now.heat}"
@@ -212,7 +212,7 @@ func testRoadblock(plan: SystemPlan&) {
     town.world.remove<LaneFollower>(car)
     town.world.insert(car, RouteFollower(line: "Ring Road", cutsCorners: false))
     startChase(town.world, car)
-    for i: Int in 0..<90 then frame(plan, town.world)
+    for i in 0..<90 then frame(plan, town.world)
     fin block = setRoadblock(town.world, car, cars: 2, strip: true)
     assert block.isValid panic "no place for a roadblock on the ring road"
     fin barrier = town.world.get<Roadblock>(block).clone()
@@ -225,7 +225,7 @@ func testRoadblock(plan: SystemPlan&) {
     }
     var own = 0
     var others = 0
-    for i: Int in 0..<60 * 40 {
+    for i in 0..<60 * 40 {
         frame(plan, town.world)
         Received<TirePierced>::fromWorld(town.world).forEach { it -> if it.vehicle == car then own++ else others++ }
         if own > 0 && town.world.get<Vehicle>(car).speed < 2.0 then break

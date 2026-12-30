@@ -86,7 +86,7 @@ func mixChaseSounds(output: AudioOutput!, world: World!, run: Getaway&) {
     }
     fin step = 1.0 / (output.rate as Double)
     fin follows = 1.0 - exp(-6.0 * step)
-    for i: Int in 0..<output.frames {
+    for i in 0..<output.frames {
         sound.left += (left - sound.left) * follows
         sound.right += (right - sound.right) * follows
         sound.wail = turned(sound.wail, 0.31 * step)

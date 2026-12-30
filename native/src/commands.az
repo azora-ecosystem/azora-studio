@@ -81,7 +81,7 @@ func commandForKey(key: String, shift: Bool): String {
 // ── Entity presets (resources/presets.azon) ─────────────────────────────
 
 func presetMember(fields: List<SerialField>&, name: String): Int {
-    for i: Int in 0..<fields.size {
+    for i in 0..<fields.size {
         if fields[i].name == name then return i
     }
     return -1
@@ -155,7 +155,7 @@ func fileSave(studio: Studio!, call: Invocation&): Unit {
         return
     }
     if !saveSceneDocument(studio) then return
-    for i: Int in 0..<studio.sceneTabs.size {
+    for i in 0..<studio.sceneTabs.size {
         let tab: SceneTab! = studio.sceneTabs[i]
         if tab.path == studio.scenePath || !tab.dirty then continue
         if !saveSceneWorld(studio.editor.project, tab.path, tab.world) {
@@ -805,14 +805,14 @@ func componentRemove(studio: Studio!, call: Invocation&): Unit {
 @Command
 func componentToggle(studio: Studio!, call: Invocation&): Unit {
     var at: Int = -1
-    for i: Int in 0..<studio.collapsed.size then if studio.collapsed[i] == call.text then at = i
+    for i in 0..<studio.collapsed.size then if studio.collapsed[i] == call.text then at = i
     if at >= 0 then studio.collapsed.removeAt(at) else studio.collapsed.add(call.text)
     studio.changed()
 }
 
 /** "Component.field" split at the dot. */
 func dotted(text: String, second: Bool): String {
-    return for i: Int in 0..<stringLength(text) {
+    return for i in 0..<stringLength(text) {
         if charAt(text, i) == '.' then
             break if second then substring(text, i + 1, stringLength(text)) else substring(text, 0, i)
     } else if second then "" else text

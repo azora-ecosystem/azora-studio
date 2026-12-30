@@ -112,7 +112,7 @@ func canClose(studio: Studio&, facts: NodeFacts&): Bool {
     fin net = borrowResource<RoadNet>(studio.scene)
     fin node = net.nodes[facts.at].&
     if node.turns.ahead.size != node.arms.size then return false
-    for i: Int in 0..<node.arms.size {
+    for i in 0..<node.arms.size {
         fin on = node.turns.ahead[i]
         if on > i && node.turns.ahead[on] == i && hasStrip(studio, facts, i, .Median) &&
             hasStrip(studio, facts, on, .Median) then return true
@@ -164,7 +164,7 @@ func nodeMarks(studio: Studio&): Array<NodeMark> {
     fin key = studio.roadTool.pick.key
     fin middle: PlanPoint = .(place.x, place.z)
     var marks: Array<NodeMark> = []
-    for i: Int in 0..<facts.shape.corners.size {
+    for i in 0..<facts.shape.corners.size {
         fin corner = facts.shape.corners[i]
         if corner.kind != .Round then continue
         fin at = cornerPlace(corner, middle)
@@ -172,7 +172,7 @@ func nodeMarks(studio: Studio&): Array<NodeMark> {
         marks.add(NodeMark(cornerPart(facts, key, i), .(at.x,
             place.y + off.dot(facts.shape.lean) + 0.2, at.z)))
     }
-    for i: Int in 0..<facts.names.size {
+    for i in 0..<facts.names.size {
         fin arm = net.nodes[facts.at].arms[i]
         fin segment = net.segments[arm.segment].&
         fin cut = min(facts.shape.arms[i].crossing, segment.length * 0.5)
@@ -208,7 +208,7 @@ func nodePress(studio: Studio!, viewProj: Mat4&, rect: ViewRect&, x: Double, y: 
     fin marks = nodeMarks(studio)
     var best = -1
     var nearest: Double = 11.0
-    for i: Int in 0..<marks.size {
+    for i in 0..<marks.size {
         fin on = project(viewProj, rect, marks[i].at)
         fin away = sqrt((on.x - x) * (on.x - x) + (on.y - y) * (on.y - y))
         if !on.visible || away > nearest then continue
@@ -243,7 +243,7 @@ func footOf(studio: Studio&, facts: NodeFacts&, viewProj: Mat4&, rect: ViewRect&
     fin place = borrowResource<RoadNet>(studio.scene).nodes[facts.at].place.clone()
     if !project(viewProj, rect, place).visible then return 0.0
     var foot: Double = 0.0
-    for i: Int in 0..<8 {
+    for i in 0..<8 {
         fin turn: Double = (i as Double) * 0.7853981634
         fin on = project(viewProj, rect, .(place.x + cos(turn) * facts.shape.reach, place.y,
             place.z + sin(turn) * facts.shape.reach))
@@ -270,7 +270,7 @@ func drawNodeBar(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
     // As many rows as the view is narrow.
     var rows: Array<Double> = [0.0]
     var rowOf: Array<Int> = []
-    for i: Int in 0..<items.size {
+    for i in 0..<items.size {
         items[i].width = app.uiTextWidth(items[i].label, 12.0) + (if items[i].command == "" then 8.0 else 16.0)
         if stays && i < before.size && before[i].command == items[i].command
             then items[i].width = max(items[i].width, before[i].width)
@@ -288,7 +288,7 @@ func drawNodeBar(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
         fin y = top + (row as Double) * (barHeight + barGap)
         app.uiRoundRect(left, y, width, barHeight + barGap * 2.0, 8.0, 0.09, 0.09, 0.10, 0.94)
         var x = left + barGap
-        for i: Int in 0..<items.size {
+        for i in 0..<items.size {
             if rowOf[i] != row then continue
             items[i].x = x
             items[i].y = y + barGap

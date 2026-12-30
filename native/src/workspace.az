@@ -97,7 +97,7 @@ impl WorkspaceView {
     }
     func &.errorCount(): Int {
         var count = 0
-        for i: Int in 0..<self.problems.size {
+        for i in 0..<self.problems.size {
             if self.problems[i].severity == 0 then count = count + 1
         }
         return count
@@ -459,7 +459,7 @@ react func describeWorkspace(pass: Composition!, scene: StudioScene&, view: Work
 }
 
 func surfaceRect(pass: Composition!, group: Int): Rect
-scope return for i: Int in 0..<storageLength<TagI>(store(pass)) {
+scope return for i in 0..<storageLength<TagI>(store(pass)) {
     fin entity = storageEntityAt<TagI>(store(pass), i)
     fin tag = storageGet<TagI>(store(pass), entity)
     if tag.index == group then break storageGet<Rect>(store(pass), entity).clone()

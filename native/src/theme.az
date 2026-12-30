@@ -132,7 +132,7 @@ func hexColor(text: String, fallback: Rgba): Rgba {
 }
 
 func themeMember(fields: List<SerialField>&, name: String): Int
-scope return for i: Int in 0..<fields.size {
+scope return for i in 0..<fields.size {
     if fields[i].name == name then break i
 } else -1
 

@@ -46,7 +46,7 @@ func supportedPluginAbi(abi: Int): Bool = abi >= 1 && abi <= pluginAbi
 // ── Manifests ───────────────────────────────────────────────────────────
 
 func memberAt(fields: List<SerialField>&, name: String): Int {
-    for i: Int in 0..<fields.size {
+    for i in 0..<fields.size {
         if fields[i].name == name then return i
     }
     return -1
@@ -118,7 +118,7 @@ func listedObjects(text: String, name: String, visit: inline (List<SerialField>&
             if at < 0 then return
             when fields[at].value {
                 .Array(items) {
-                    for i: Int in 0..<items.size {
+                    for i in 0..<items.size {
                         when items[i] {
                             .Object(entry) then visit(entry)
                             else { }
@@ -135,14 +135,14 @@ func listedObjects(text: String, name: String, visit: inline (List<SerialField>&
 impl Studio {
     /** The index of the plugin installed in [folder], or -1. */
     func &.pluginAt(folder: String): Int {
-        for i: Int in 0..<self.plugins.size {
+        for i in 0..<self.plugins.size {
             if self.plugins[i].folder == folder then return i
         }
         return -1
     }
 
     func &.pluginById(id: String): Int {
-        for i: Int in 0..<self.plugins.size {
+        for i in 0..<self.plugins.size {
             if self.plugins[i].id == id then return i
         }
         return -1
@@ -646,7 +646,7 @@ impl Studio {
     }
 
     func &.pluginParam(plugin: String, param: String): Int {
-        for i: Int in 0..<self.pluginParams.size {
+        for i in 0..<self.pluginParams.size {
             if self.pluginParams[i].plugin == plugin && self.pluginParams[i].id == param then return i
         }
         return -1

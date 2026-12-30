@@ -43,7 +43,7 @@ func travelAxis(world: World!, pose: Transform&, axis: Int, delta: Double, flat:
     let boxes = ensureStorage<Collision>(world)
     let poses = ensureStorage<Transform>(world)
     var travel = delta
-    for i: Int in 0..<storageLength<Collision>(boxes) {
+    for i in 0..<storageLength<Collision>(boxes) {
         if !boxes.values[i].enabled || boxes.values[i].shape != .Box then continue
         fin entity = storageEntityAt<Collision>(boxes,i)
         fin row = storageIndexOf<Transform>(poses,entity)
@@ -106,7 +106,7 @@ pack CourseSensor {
 func resetCourse(world: World!, motor: PlayerMotion!, pose: Transform!) {
     resetMotion(motor,pose)
     let sensors = ensureStorage<CourseSensor>(world)
-    for i: Int in 0..<storageLength<CourseSensor>(sensors) {
+    for i in 0..<storageLength<CourseSensor>(sensors) {
         if sensors.values[i].collected {
             storageInsert<Visibility>(ensureStorage(world),storageEntityAt<CourseSensor>(sensors,i),.())
             sensors.values[i].collected = false
@@ -118,7 +118,7 @@ func senseCourse(world: World!, motor: PlayerMotion!, pose: Transform!, xy: Bool
     if motor.won then return
     let sensors = ensureStorage<CourseSensor>(world)
     motor.available = 0
-    for i: Int in 0..<storageLength<CourseSensor>(sensors) {
+    for i in 0..<storageLength<CourseSensor>(sensors) {
         let marker = sensors.values[i].!
         if marker.pickup then motor.available++
         if marker.collected then continue

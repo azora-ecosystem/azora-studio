@@ -240,7 +240,7 @@ impl RoadTool {
         self.sketch = sketchOf(world)
         self.revision = netRevision(world)
         self.known = true
-        for i: Int in 0..<self.ends.size then self.ends[i] = self.sketch.again(self.ends[i])
+        for i in 0..<self.ends.size then self.ends[i] = self.sketch.again(self.ends[i])
     }
 
     /** Has the squares between [low] and [high] there that a change can reach into, and the plan with them. */

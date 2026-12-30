@@ -57,7 +57,7 @@ func listRoadTypes(studio: Studio!) {
 /** Puts [one] among [types]: with its family, the narrow ones first. */
 func insertChoice(types: Array<RoadChoice>!, one: RoadChoice) {
     var at = types.size
-    for i: Int in 0..<types.size then if types[i].type.family == one.type.family {
+    for i in 0..<types.size then if types[i].type.family == one.type.family {
         at = i + 1
         if types[i].type.width > one.type.width {
             at = i
@@ -83,7 +83,7 @@ func filesIn(root: String, folder: String): Array<String> {
 
 /** The place of the type at [path] among those to choose from, or -1. */
 func roadChoice(studio: Studio&, path: String): Int {
-    for i: Int in 0..<studio.roadTool.types.size then if studio.roadTool.types[i].path == path then return i
+    for i in 0..<studio.roadTool.types.size then if studio.roadTool.types[i].path == path then return i
     return -1
 }
 
@@ -182,7 +182,7 @@ func texturesOf(material: String): Array<String> {
         fin named = serialField(note, "textures") catch SerialValue.Null
         when named {
             .Array(items) {
-                for i: Int in 0..<items.size then textures.add(serialAsText(items[i]) catch "")
+                for i in 0..<items.size then textures.add(serialAsText(items[i]) catch "")
             }
             else { }
         }
@@ -200,7 +200,7 @@ inline fin roadPictureMetres: Double = 24.0
 
 /** Draws the picture of one type that has none yet, a frame at a time. */
 func tickRoadTypes(app: App!, studio: Studio!) {
-    for i: Int in 0..<studio.roadTool.types.size {
+    for i in 0..<studio.roadTool.types.size {
         if studio.roadTool.types[i].picture != 0 then continue
         fin pixels = roadPicture(studio.roadTool.types[i].type, roadPictureWidth, roadPictureHeight)
         studio.roadTool.types[i].picture = app.newTexture(roadPictureWidth, roadPictureHeight, pixels)
@@ -260,7 +260,7 @@ pack StripPlace derives (Copy, Clone) {
 func stripAt(type: RoadType&, aside: Double): StripPlace {
     if aside < 0.0 then return .()
     var from: Double = 0.0
-    for i: Int in 0..<type.strips.size {
+    for i in 0..<type.strips.size {
         if aside < from + type.strips[i].width then return .(i, aside - from)
         from += type.strips[i].width
     }

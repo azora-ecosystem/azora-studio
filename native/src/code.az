@@ -48,7 +48,7 @@ func isWordPart(value: Int): Bool = isWordStart(value) ||
 /** The visual column [offset] reaches, starting from [start] at column 0. */
 func columnsBetween(source: Long, start: Int, offset: Int): Int {
     var column: Int = 0
-    for i: Int in start..<offset {
+    for i in start..<offset {
         fin value = azsBufferByte(source, i)
         if value == 9 then column = column + 4 - column % 4
         else if !isContinuation(value) then column++
@@ -205,7 +205,7 @@ func drawSourceLine(app: App!, source: Long, start: Int, end: Int, x: Double, y:
 /** Underlines each problem's span on [row] and marks the gutter. */
 func drawProblems(app: App!, source: Long, problems: Array<Diagnostic>&, stale: Bool, row: Int
     start: Int, end: Int, textX: Double, y: Double, advance: Double, gutterX: Double) {
-    for i: Int in 0..<problems.size {
+    for i in 0..<problems.size {
         if problems[i].line == row {
             fin severity = problems[i].severity
             fin tint = when severity {

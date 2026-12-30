@@ -74,7 +74,7 @@ func saveLands(studio: Studio!): Bool {
     studio.finishLandStroke()
     var ids: Array<Int> = []
     addLands(studio.scene, ids)
-    for i: Int in 0..<studio.sceneTabs.size then if studio.sceneTabs[i].path != studio.scenePath {
+    for i in 0..<studio.sceneTabs.size then if studio.sceneTabs[i].path != studio.scenePath {
         let tab: SceneTab! = studio.sceneTabs[i]
         addLands(tab.world, ids)
     }
@@ -86,7 +86,7 @@ func saveLands(studio: Studio!): Bool {
 /** Adds the lands of [world] to [ids]. */
 func addLands(world: World!, ids: Array<Int>!) {
     let sources = ensureStorage<PluginObject>(world)
-    for i: Int in 0..<storageLength<PluginObject>(sources) {
+    for i in 0..<storageLength<PluginObject>(sources) {
         fin id = landOf(sources, storageEntityAt<PluginObject>(sources, i))
         if id > 0 && !ids.contains(id) then ids.add(id)
     }
@@ -97,7 +97,7 @@ func tendLands(studio: Studio!) {
     if studio.pluginToolOwner != landPlugin then leaveLand(studio.scene, brushEye)
     let lands = ensureStorage<Land>(studio.scene)
     fin eye = studio.camera.position()
-    for i: Int in 0..<storageLength<Land>(lands) {
+    for i in 0..<storageLength<Land>(lands) {
         fin whole = lands.values[i].file.field.&
         fin across = hypotenuse(whole.cellsX as Double,
             whole.cellsZ as Double) * whole.cell * lands.values[i].frame.scale

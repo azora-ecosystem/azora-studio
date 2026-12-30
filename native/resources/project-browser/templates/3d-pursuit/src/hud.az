@@ -72,7 +72,7 @@ func drawChase(window: App!, world: World!, run: Getaway&, x: Double, y: Double,
     window.uiTextFont(word, x + 16.0, y + 11.0, 17.0, tint.r, tint.g, tint.b, uiFontSemibold)
     fin levels = QueryOf<ChaseLevel&>::provide(world).entities().size
     fin blink = now.stage == .Hidden && (now.unseen * 2.5) as Int % 2 == 1
-    for i: Int in 0..<levels {
+    for i in 0..<levels {
         fin lit = i < now.level && now.hunted && !blink
         fin at = x + w - 20.0 - ((levels - 1 - i) as Double) * 17.0
         spot(window, at, y + 21.0, 5.5, if lit then red.clone() else dark.clone())
@@ -153,7 +153,7 @@ func streetsOf(world: World!): Array<Street> {
         fin path = roadPolyline(roadKnots(world, road), style.closed, style.sampleSpacing)
         var line: Array<Vec3> = []
         // Only where it turns, as a straight street is one line.
-        for i: Int in 0..<path.size {
+        for i in 0..<path.size {
             fin end = i == 0 || i == path.size - 1
             if end || turns(line[line.size - 1], path[i], path[i + 1]) then line.add(path[i].clone())
         }
@@ -178,7 +178,7 @@ func drawMap(window: App!, world: World!, run: Getaway&, town: TownMap&, x: Doub
     fin scale = (middle - 10.0) / reach
     fin eye: MapEye = .(x + middle, y + middle, car.x, car.z, cos(car.yaw), sin(car.yaw), scale, middle - 9.0)
     for street in town.streets {
-        for i: Int in 1..<street.line.size {
+        for i in 1..<street.line.size {
             fin (fromX, fromY) = eye.at(street.line[i - 1])
             fin (toX, toY) = eye.at(street.line[i])
             fin (first, last) = eye.within(fromX, fromY, toX, toY)
@@ -263,7 +263,7 @@ func drawCar(window: App!, world: World!, run: Getaway&, x: Double, y: Double, r
     panel(window, x - r, y - r, r * 2.0, r * 2.0, r)
     fin speed = absValue(car.speed) * 3.6
     fin part = clampValue(speed / 220.0, 0.0, 1.0)
-    for i: Int in 0..44 {
+    for i in 0..44 {
         fin fraction = (i as Double) / 44.0
         fin angle = (130.0 + fraction * 280.0) * degreesToRadians
         fin tint = if fraction > part then dark.clone() else if fraction > 0.75 then amber.clone() else blue.clone()
@@ -282,7 +282,7 @@ func drawCar(window: App!, world: World!, run: Getaway&, x: Double, y: Double, r
     fin tires = world.get<TireAir>(run.car).clone()
     fin left = x - r - 46.0
     panel(window, left - 8.0, y - 34.0, 44.0, 68.0, 10.0)
-    for i: Int in 0..<4 {
+    for i in 0..<4 {
         fin air = tires.air[i]
         fin tint = if air > 0.98 then green.clone() else if air > 0.3 then amber.clone() else red.clone()
         fin tireX = left + (if i % 2 == 0 then 0.0 else 20.0)

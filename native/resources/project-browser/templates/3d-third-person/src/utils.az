@@ -24,7 +24,7 @@ func samSkin(): SkinnedMesh = .("Characters/Sam/body.azskin", "Characters/Sam/at
 func attachSam(world: World!, start: Entity): Entity {
     // Take over the authored actor so the viewport and Play share a single body.
     let actors = ensureStorage<LifeSkin>(world)
-    for i: Int in 0..<storageLength<LifeSkin>(actors) {
+    for i in 0..<storageLength<LifeSkin>(actors) {
         fin child = storageEntityAt<LifeSkin>(actors,i)
         if world.getParent(child) != start then continue
         storageRemove<LifeSkin>(actors,child)
@@ -101,7 +101,7 @@ func assembleArena(world: World!, start: Entity): ArenaSimulation {
 }
 
 func resetArena(arena: ArenaSimulation!) {
-    for i: Int in 0..<arena.moving.size {
+    for i in 0..<arena.moving.size {
         let body: ArenaCollider! = arena.moving[i]
         body.center = body.initial.clone()
         body.previous = body.initial.clone()
@@ -180,7 +180,7 @@ func stepArena(arena: ArenaSimulation!, motion: Vec3&, jump: Bool, dt: Double) {
         arena.grace = 0.0
         arena.jumpBuffer = 0.0
     }
-    for i: Int in 0..<arena.moving.size {
+    for i in 0..<arena.moving.size {
         let body: ArenaCollider! = arena.moving[i]
         body.previous = body.center.clone()
         if i > 0 {
@@ -196,7 +196,7 @@ func stepArena(arena: ArenaSimulation!, motion: Vec3&, jump: Bool, dt: Double) {
 
     // Alternating support and pair contacts also lets the loose cubes form stacks.
     for pass: Int in 0..<5 {
-        for i: Int in 0..<arena.moving.size {
+        for i in 0..<arena.moving.size {
             let body: ArenaCollider! = arena.moving[i]
             for j: Int in i+1..<arena.moving.size then collideMoving(body, arena.moving[j])
             for j: Int in 0..<arena.solids.size then collideWithSolid(body, arena.solids[j], i == 0, canStep)
@@ -224,7 +224,7 @@ func clipCameraAxis(span: CameraInterval!, start: Double, travel: Double, low: D
 func cameraRoom(arena: ArenaSimulation&, target: Vec3&, boom: Vec3&): Double {
     var fraction: Double = 1.0
     fin margin: Double = 0.16
-    for i: Int in 0..<arena.solids.size {
+    for i in 0..<arena.solids.size {
         fin solid = arena.solids[i].&
         fin offset = target.subtract(solid.center)
         var span: CameraInterval = .()

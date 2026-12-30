@@ -55,7 +55,7 @@ func laneEnds(studio: Studio&): Array<LaneEnd> {
 func endNear(ends: Array<LaneEnd>&, at: PlanPoint, arrives: Bool): Int {
     var best = -1
     var nearest: Double = 1.0e30
-    for i: Int in 0..<ends.size then if ends[i].arrives == arrives {
+    for i in 0..<ends.size then if ends[i].arrives == arrives {
         fin away = at.distanceTo(.(ends[i].place.x, ends[i].place.z))
         if away >= nearest then continue
         nearest = away
@@ -66,7 +66,7 @@ func endNear(ends: Array<LaneEnd>&, at: PlanPoint, arrives: Bool): Int {
 
 /** Which way leads from the lane of [from] into that of [to]; -1 for none. */
 func wayBetween(ways: Array<Movement>&, from: LaneEnd&, to: LaneEnd&): Int {
-    for i: Int in 0..<ways.size then if ways[i].from == from.arm && ways[i].fromLane == from.lane &&
+    for i in 0..<ways.size then if ways[i].from == from.arm && ways[i].fromLane == from.lane &&
         ways[i].to == to.arm && ways[i].toLane == to.lane then return i
     return -1
 }
@@ -157,7 +157,7 @@ func changeLinkAt(studio: Studio!, text: String, connect: Bool) {
     fin way = studio.roadTool.lanes.network.nodes[at].ways[link]
     var from = -1
     var to = -1
-    for i: Int in 0..<ends.size {
+    for i in 0..<ends.size {
         if ends[i].arrives && ends[i].arm == way.from && ends[i].lane == way.fromLane then from = i
         if !ends[i].arrives && ends[i].arm == way.to && ends[i].lane == way.toLane then to = i
     }
@@ -271,7 +271,7 @@ func lanePress(studio: Studio!, viewProj: Mat4&, rect: ViewRect&, x: Double, y: 
 func endUnder(ends: Array<LaneEnd>&, viewProj: Mat4&, rect: ViewRect&, x: Double, y: Double, arrives: Bool): Int {
     var best = -1
     var nearest = lanePoints
-    for i: Int in 0..<ends.size then if ends[i].arrives == arrives {
+    for i in 0..<ends.size then if ends[i].arrives == arrives {
         fin on = project(viewProj, rect, ends[i].place)
         fin away = sqrt((on.x - x) * (on.x - x) + (on.y - y) * (on.y - y))
         if !on.visible || away > nearest then continue
@@ -288,7 +288,7 @@ func wayUnder(studio: Studio&, ends: Array<LaneEnd>&, at: Int, viewProj: Mat4&, 
     fin only = chosenEnd(studio, ends)
     var best = -1
     var nearest = wayPoints
-    for i: Int in 0..<lanes.network.nodes[at].ways.size {
+    for i in 0..<lanes.network.nodes[at].ways.size {
         if !showsWay(ends, only, lanes.network.nodes[at].ways[i]) then continue
         fin line = wayLine(lanes, ends, at, i)
         for k: Int in 1..<line.size {
@@ -328,7 +328,7 @@ func draggedInto(studio: Studio&, ends: Array<LaneEnd>&, viewProj: Mat4&, rect: 
 func chosenEnd(studio: Studio&, ends: Array<LaneEnd>&): Int {
     if studio.roadTool.chosen != .Lane then return -1
     fin names = nodeFacts(studio).names
-    for i: Int in 0..<ends.size then if ends[i].arrives && ends[i].lane == studio.roadTool.part.lane &&
+    for i in 0..<ends.size then if ends[i].arrives && ends[i].lane == studio.roadTool.part.lane &&
         names[ends[i].arm] == studio.roadTool.part.from then return i
     return -1
 }
@@ -365,7 +365,7 @@ func drawLanes(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
     fin lanes = studio.roadTool.lanes.&
     fin link = studio.roadTool.link
     fin chosen = chosenEnd(studio, ends)
-    for i: Int in 0..<lanes.network.nodes[at].ways.size {
+    for i in 0..<lanes.network.nodes[at].ways.size {
         fin way = lanes.network.nodes[at].ways[i]
         fin color = when {
             i == link then studioTheme.text
@@ -376,7 +376,7 @@ func drawLanes(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
         drawWay(app, viewProj, rect, line, if i == link then 4.0 else 2.0, color)
         arrowHead(app, viewProj, rect, line, color)
     }
-    for i: Int in 0..<ends.size
+    for i in 0..<ends.size
         then laneMark(app, viewProj, rect, ends[i].place, ends[i].arrives, i == chosen)
     if chosen < 0 || studio.roadTool.grip != .Lane || !studio.roadTool.moving then return
     fin into = draggedInto(studio, ends, viewProj, rect)

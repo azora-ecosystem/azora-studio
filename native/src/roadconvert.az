@@ -85,11 +85,11 @@ func roadsConvert(studio: Studio!, call: Invocation&) {
         forget(studio, road, joined)
         joined = true
     }
-    for i: Int in 0..<circles.size
+    for i in 0..<circles.size
         then if fits[i].lost != "" then lost.add("${studio.nameOf(circles[i])}: ${fits[i].lost}")
     for junction in junctions {
         var there = true
-        for i: Int in 0..<circles.size then if circles[i] == junction then there = fits[i].there
+        for i in 0..<circles.size then if circles[i] == junction then there = fits[i].there
         if !there then continue
         fin what = loseJunction(studio, junction, joined)
         if what != "" then lost.add(what)
@@ -125,7 +125,7 @@ func roadsMeant(world: World!, selected: Entity): Array<Entity> {
     fin one = storageHas<RoadJunction>(ensureStorage(world), selected)
     var roads: Array<Entity> = []
     let all = ensureStorage<SplineRoad>(world)
-    for i: Int in 0..<storageLength<SplineRoad>(all) {
+    for i in 0..<storageLength<SplineRoad>(all) {
         fin road = storageEntityAt<SplineRoad>(all, i)
         if !world.isAlive(road) || !all.values[i].enabled ||
             storageHas<Streamed>(ensureStorage(world), road) then continue
@@ -151,7 +151,7 @@ func junctionsMeant(world: World!, selected: Entity): Array<Entity> {
         then return []
     var junctions: Array<Entity> = []
     let all = ensureStorage<RoadJunction>(world)
-    for i: Int in 0..<storageLength<RoadJunction>(all) {
+    for i in 0..<storageLength<RoadJunction>(all) {
         fin one = storageEntityAt<RoadJunction>(all, i)
         if world.isAlive(one) && all.values[i].enabled && !storageHas<Streamed>(ensureStorage(world), one)
             then junctions.add(one)
@@ -173,7 +173,7 @@ func loseJunction(studio: Studio!, junction: Entity, joined: Bool): String {
     storageInsert<RoadJunction>(ensureStorage<RoadJunction>(studio.scene), junction, take off)
     studio.record(junction, before, studio.scene.getParent(junction).id, "convert roads", joined)
     var what = lost[0]
-    for i: Int in 1..<lost.size then what += " and ${lost[i]}"
+    for i in 1..<lost.size then what += " and ${lost[i]}"
     return "${studio.nameOf(junction)}: its ${what}; it stays in the scene, switched off"
 }
 

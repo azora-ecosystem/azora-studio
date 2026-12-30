@@ -20,7 +20,7 @@ import racing.course
 
 func named(world: World!, label: String): Entity {
     let names = ensureStorage<Name>(world)
-    for i: Int in 0..<storageLength<Name>(names) {
+    for i in 0..<storageLength<Name>(names) {
         if names.values[i].value == label then return storageEntityAt<Name>(names, i)
     }
     return ::invalid
@@ -29,7 +29,7 @@ func named(world: World!, label: String): Entity {
 func testClosures(world: World!) {
     let exits = ensureStorage<RouteClosure>(world)
     assert storageLength<RouteClosure>(exits) == 14 panic "missing closure"
-    for i: Int in 0..<storageLength<RouteClosure>(exits) {
+    for i in 0..<storageLength<RouteClosure>(exits) {
         fin pose = worldMatrix(world,storageEntityAt<RouteClosure>(exits,i))
         fin normal = levelled(pose.m02,pose.m22)
         for lane: Int in 0..<3 {
@@ -47,7 +47,7 @@ func played(plan: SystemPlan&): World {
     var file = readFile("scene.azscene")
     assert readScene(world,file.text(0,file.size)) > 0 panic "load race"
     file.release()
-    for i: Int in 0..<3 then frame(plan,world)
+    for i in 0..<3 then frame(plan,world)
     return world
 }
 
@@ -135,9 +135,9 @@ func testImpact(plan: SystemPlan&) {
     fin piece = storageEntityAt<Fragment3D>(ensureStorage(world),0)
     fin pos = worldPosition(world,piece)
     world.insert(race.car,DriveInput(footBrake: 1.0))
-    for i: Int in 0..<15 then frame(plan,world)
+    for i in 0..<15 then frame(plan,world)
     assert worldPosition(world,piece).distanceTo(pos) > 0.1 panic "stationary fragment"
-    for i: Int in 0..<300 then frame(plan,world)
+    for i in 0..<300 then frame(plan,world)
     assert storageLength<Fragment3D>(ensureStorage(world)) == 0 && world.count == original panic "leaked debris"
     testClosures(world)
     resetRace(world,race)
@@ -159,11 +159,11 @@ func runTrial(setup: VehicleSetup&, handling: VehicleHandling&, friction: Double
     var ground = loadLandscapeColliders(world, ".")
     defer { releaseLandscapeColliders(ground) }
     fin car = spawnVehicle(world,start,ground)
-    for i: Int in 0..<120 then simulateVehicle(world,car,ground,.(),gravity3d(),1.0/120.0)
+    for i in 0..<120 then simulateVehicle(world,car,ground,.(),gravity3d(),1.0/120.0)
     storageInsert<Velocity3D>(ensureStorage(world),car,velocity3d(.(0.0,0.0,-speed)))
     let cars = ensureStorage<Vehicle>(world)
     fin at = storageIndexOf<Vehicle>(cars,car)
-    for i: Int in 0..<4 then cars.values[at].wheels[i].omega = speed/0.36
+    for i in 0..<4 then cars.values[at].wheels[i].omega = speed/0.36
     cars.values[at].gear = if speed >= 25.0 then 4 else 3
     var roll: Double = 0.0
     var lift = 0
@@ -171,7 +171,7 @@ func runTrial(setup: VehicleSetup&, handling: VehicleHandling&, friction: Double
     var air = 0
     var drift: Double = 0.0
     fin dt = 1.0 / (rate as Double)
-    for i: Int in 0..<rate * 5 {
+    for i in 0..<rate * 5 {
         fin steer: Double = if kind == 1 && (i*2 / rate) % 2 == 1 then -1.0 else 1.0
         fin brake: Double = if kind == 2 && i > rate / 3 then 1.0 else 0.0
         fin input = DriveInput(if brake > 0.0 then 0.0 else 1.0,steer,kind == 3 && i > rate/2 && i < rate,brake)
@@ -208,14 +208,14 @@ func main() {
     assert race.course.branches.size == 9 panic "wrong map"
     let sites = ensureStorage<RoadJunction>(world)
     assert storageLength<RoadJunction>(sites) == 14 panic "missing intersections"
-    for i: Int in 0..<storageLength<RoadJunction>(sites) {
+    for i in 0..<storageLength<RoadJunction>(sites) {
         fin site = storageEntityAt<RoadJunction>(sites,i)
         assert sites.values[i].trafficLights && sites.values[i].crosswalks panic "junction furniture"
         assert storageGet<FusionMaterial>(ensureStorage(world),site).asset == "Materials/azora-race-asphalt.az" panic "junction texture"
     }
     fin now = standing(world,race)
     assert now.gates == 4 && now.gate == 0 && now.place == 5 && now.racers == 6 && now.clock < 0.0 panic "before the start"
-    for i: Int in 0..<now.gates {
+    for i in 0..<now.gates {
         fin mark = checkpoint(world,race,i)
         fin placed = worldPosition(world,named(world,"Checkpoint ${i+1}"))
         assert mark.center.distanceTo(placed) < 0.5 && mark.halfWidth > 5.0 panic "checkpoint ${i+1} is not where the scene has it"
@@ -226,7 +226,7 @@ func main() {
     fin body = named(world, "Player car body")
     for attempt: Int in 0..<12 {
         resetRace(world, race)
-        for i: Int in 0..<4 then frame(plan,world)
+        for i in 0..<4 then frame(plan,world)
         assert world.count == alive panic "leaked parts at restart"
         assert world.getParent(body).id == race.car.id panic "detached player body"
     }

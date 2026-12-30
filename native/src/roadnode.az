@@ -65,7 +65,7 @@ func partOf(studio: Studio&, names: Array<String>&): NodePart {
 /** Which corner of [shape] is meant by [part]; -1 for none. */
 func cornerOf(shape: NodeShape&, names: Array<String>&, part: NodePart&): Int {
     if part.kind != .Corner then return -1
-    for i: Int in 0..<shape.corners.size
+    for i in 0..<shape.corners.size
         then if names[shape.corners[i].from] == part.from && names[shape.corners[i].to] == part.to then return i
     return -1
 }
@@ -120,7 +120,7 @@ func slipOf(facts: NodeFacts&, part: NodePart&): Double {
 /** The most that a street which is meant has of [name] before it gets here. */
 func mostBefore(facts: NodeFacts&, part: NodePart&, name: String): Double {
     var most: Double = 0.0
-    for i: Int in 0..<min(facts.shape.arms.size, facts.names.size)
+    for i in 0..<min(facts.shape.arms.size, facts.names.size)
         then if part.kind != .Arm || facts.names[i] == part.from
         then most = max(most, approachNumber(facts.shape.arms[i].approach, name))
     return most
@@ -270,7 +270,7 @@ func nodeStep(studio: Studio!, call: Invocation&) {
 /** Sets [name] at what is chosen to [value]; below 0 it is left to the solver. */
 func setNodeNumber(studio: Studio!, name: String, value: Double) {
     var row = -1
-    for i: Int in 0..<nodeNumbers.size then if nodeNumbers[i].0 == name then row = i
+    for i in 0..<nodeNumbers.size then if nodeNumbers[i].0 == name then row = i
     if row < 0 {
         studio.notify("There is no ${name} at an intersection", 1)
         return
@@ -448,7 +448,7 @@ func nodePart(studio: Studio!, call: Invocation&) {
     fin place = borrowResource<RoadNet>(studio.scene).nodes[facts.at].place.clone()
     fin corner = startsWith(call.text, "corner")
     var nearest: Double = 1.0e30
-    for i: Int in 0..<(if corner then facts.shape.corners.size else facts.names.size) {
+    for i in 0..<(if corner then facts.shape.corners.size else facts.names.size) {
         fin there = if corner then cornerPlace(facts.shape.corners[i], .(place.x, place.z))
             else facts.shape.arms[i].place
         fin away = there.distanceTo(places[0])
@@ -485,7 +485,7 @@ func meetingUnder(studio: Studio!, hit: StreetHit, at: Vec3&): Int {
     }
     var best = -1
     var nearest: Double = mostCut
-    for i: Int in 0..<net.nodes.size {
+    for i in 0..<net.nodes.size {
         fin away = PlanPoint(net.nodes[i].place.x, net.nodes[i].place.z).distanceTo(.(at.x, at.z))
         if away >= nearest || away > net.nodes[i].shape.reach || !isMeeting(net, i) then continue
         nearest = away
@@ -514,7 +514,7 @@ func nodeUnder(studio: Studio!, at: PlanPoint): Int {
     fin sketch = studio.roadTool.sketch.&
     var best = -1
     var nearest: Double = mostCut
-    for i: Int in 0..<sketch.nodes.size {
+    for i in 0..<sketch.nodes.size {
         fin node = sketch.nodes[i].&
         if node.gone || !node.here then continue
         fin away = at.distanceTo(.(node.place.x, node.place.z))

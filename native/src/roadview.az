@@ -196,7 +196,7 @@ func isNear(studio: Studio&, at: Vec3&): Bool = v3length(v3sub(at, studio.camera
 func landMeant(studio: Studio!, ray: Ray&): (Bool, Vec3, Double) {
     var nearest: Double = 1.0e9
     let volumes = ensureStorage<PluginObject>(studio.scene)
-    for i: Int in 0..<storageLength<PluginObject>(volumes) {
+    for i in 0..<storageLength<PluginObject>(volumes) {
         fin entity = storageEntityAt<PluginObject>(volumes, i)
         if volumes.values[i].plugin != landPlugin || !visibleInWorld(studio.scene, entity) then continue
         fin hit = landUnder(studio, entity, rayOnto(studio, entity, ray), sculpted: true)

@@ -405,7 +405,7 @@ impl PlaySession {
 func prepareSceneTab(world: World!, selectFirst: Bool = true) {
     migrateAtmosphereClocks(world)
     let geometry = ensureStorage<MeshGeometry>(world)
-    for i: Int in 0..<storageLength<MeshGeometry>(geometry) {
+    for i in 0..<storageLength<MeshGeometry>(geometry) {
         fin name = geometry.values[i].name
         if startsWith(name, "azora.vehicle.") then wheelGeometry(world)
     }
@@ -731,7 +731,7 @@ impl Studio {
 
     /** Where [path] is among the parked [documents], or -1. */
     func &.parkedFile(path: String): Int
-    scope return for i: Int in 0..<self.documents.size {
+    scope return for i in 0..<self.documents.size {
         if self.documents[i].path == path then break i
     } else -1
 
@@ -798,7 +798,7 @@ impl Studio {
     }
 
     func &.sceneTabIndex(path: String): Int
-    scope return for i: Int in 0..<self.sceneTabs.size {
+    scope return for i in 0..<self.sceneTabs.size {
         if self.sceneTabs[i].path == path then break i
     } else -1
 
@@ -905,7 +905,7 @@ impl Studio {
             if dot > 0 then extension = substring(name, dot + 1, stringLength(name))
         }
         var fallback: FileKind = .("*")
-        for i: Int in 0..<self.fileKinds.size {
+        for i in 0..<self.fileKinds.size {
             if self.fileKinds[i].extension == extension then return self.fileKinds[i].clone()
             if self.fileKinds[i].extension == "*" then fallback = self.fileKinds[i].clone()
         }
@@ -971,7 +971,7 @@ impl Studio {
 
     func &.countProblems(severity: Int): Int {
         var count = 0
-        for i: Int in 0..<self.problems.size {
+        for i in 0..<self.problems.size {
             if self.problems[i].severity == severity then count++
         }
         return count
@@ -1135,7 +1135,7 @@ impl Studio {
         if !self.scene.isAlive(entity) {
             entity = self.scene.spawn()
             // The entity comes back under a new id; every later edit names it by that.
-            for i: Int in 0..<self.history.size {
+            for i in 0..<self.history.size {
                 if self.history[i].entity == id then self.history[i].entity = entity.id
                 if self.history[i].parentBefore == id then self.history[i].parentBefore = entity.id
                 if self.history[i].parentAfter == id then self.history[i].parentAfter = entity.id
@@ -1460,7 +1460,7 @@ func setRoadType(studio: Studio!, path: String, text: String) {
     keepRoadType(studio.scene, path, type.clone())
     if studio.roadSection.path == path then studio.roadSection.type = type.clone()
     if !studio.roadSection.unsaved.contains(path) then studio.roadSection.unsaved.add(path)
-    for i: Int in 0..<studio.roadTool.types.size then if studio.roadTool.types[i].path == path {
+    for i in 0..<studio.roadTool.types.size then if studio.roadTool.types[i].path == path {
         App::releaseTexture(studio.roadTool.types[i].picture)
         studio.roadTool.types[i].picture = 0
         studio.roadTool.types[i].type = type.clone()

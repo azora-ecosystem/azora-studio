@@ -12,7 +12,7 @@ import engine.scene.io
 func jumpTo(world: World!, motor: PlayerMotion!, pose: Transform!, flat: Bool, x: Double, dt: Double) {
     motor.jumpHeld = true
     motor.buffer = 0.14
-    for i: Int in 0..<420 {
+    for i in 0..<420 {
         motor.direction.x = if pose.translation.x < x-0.60 then 8.0 else 0.0
         movePlayer(world,motor,pose,flat,true,dt)
         if i > 1 && motor.grounded then return
@@ -26,14 +26,14 @@ func checkRoute(scene: String, flat: Bool, hz: Int) {
     assert readScene(world,file.text(0,file.size)) > 0 panic "read scene"
     let names = ensureStorage<Name>(world)
     var player = Transform()
-    for i: Int in 0..<storageLength<Name>(names) {
+    for i in 0..<storageLength<Name>(names) {
         if names.values[i].value == "Player" {
             player = storageGet<Transform>(ensureStorage(world),storageEntityAt<Name>(names,i)).clone()
         }
     }
     var motor = PlayerMotion(player.translation.clone())
     fin dt = 1.0/(hz as Double)
-    for i: Int in 0..<10 then movePlayer(world,motor,player,flat,true,dt)
+    for i in 0..<10 then movePlayer(world,motor,player,flat,true,dt)
     assert motor.grounded panic "spawn"
     if flat then jumpTo(world,motor,player,flat,3.0,dt)
     else {

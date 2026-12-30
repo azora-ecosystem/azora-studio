@@ -87,7 +87,7 @@ func presentThirdPerson(frame: Game!, players: @query [ThirdPersonPlayer!, Arena
         let world: World! = frame.world
         let transforms = ensureStorage<Transform>(world)
         fin alpha = frame.interpolation
-        for i: Int in 1..<arena.moving.size {
+        for i in 1..<arena.moving.size {
             fin body = arena.moving[i].&
             fin slot = storageIndexOf<Transform>(transforms, body.entity)
             if slot >= 0 then transforms.values[slot].translation = displayedCenter(body, alpha)

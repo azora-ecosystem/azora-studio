@@ -189,7 +189,7 @@ func chooseAndroidDevice(studio: Studio!, output: String) {
         defer { send0(alert, sel("release")) }
         send1(alert, sel("setMessageText:"), nsString("Run on Android"))
         send1(alert, sel("setInformativeText:"), nsString("Choose a device to install and launch the debug APK."))
-        for i: Int in 0..<serials.size {
+        for i in 0..<serials.size {
             send1(alert, sel("addButtonWithTitle:"), nsString("${labels[i]} · ${serials[i]}"))
         }
         send1(alert, sel("addButtonWithTitle:"), nsString("Cancel"))

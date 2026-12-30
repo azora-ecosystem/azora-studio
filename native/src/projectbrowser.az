@@ -263,7 +263,7 @@ func discoverProjects(library: String, recent: Array<String>&, recentOnly: Bool)
 
 func projectsChanged(visible: Array<BrowserProject>&, scanned: Array<BrowserProject>&): Bool {
     if visible.size != scanned.size then return true
-    for i: Int in 0..<visible.size {
+    for i in 0..<visible.size {
         fin old = visible[i].&
         fin fresh = scanned[i].&
         if old.root != fresh.root || old.name != fresh.name || old.thumbnail != fresh.thumbnail || old.stamp != fresh.stamp then return true
@@ -272,7 +272,7 @@ func projectsChanged(visible: Array<BrowserProject>&, scanned: Array<BrowserProj
 }
 
 func releaseProjectThumbnails(projects: Array<BrowserProject>!) {
-    for i: Int in 0..<projects.size {
+    for i in 0..<projects.size {
         App::releaseTexture(projects[i].texture)
         projects[i].texture = 0
     }
@@ -280,7 +280,7 @@ func releaseProjectThumbnails(projects: Array<BrowserProject>!) {
 
 func loadProjectThumbnails(app: App&, projects: Array<BrowserProject>!, page: Int) {
     releaseProjectThumbnails(projects)
-    for i: Int in 0..<projectsPerPage {
+    for i in 0..<projectsPerPage {
         fin index = page * projectsPerPage + i
         if index >= projects.size then break
         fin path = projects[index].thumbnail
