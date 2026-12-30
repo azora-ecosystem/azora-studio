@@ -24,6 +24,19 @@ result = json.loads(action("inspect"))
 assert result["protocol"] == 1 and result["diagnostics"] == [], result
 assert "built " in action("build")
 assert "native Studio tool workflow" in action("play")
+source = '''import std.io
+import std.container.list
+func main() {
+    fin count = 3
+    fin a: Array<Int> = .[count]
+    fin b: List<Int> = .[5; count]
+    println(a.size + b[2])
+}
+'''
+(root / "src/main.az").write_text(source)
+assert json.loads(action("inspect"))["diagnostics"] == []
+assert "built " in action("build")
+assert "8" in action("play").splitlines()
 source = 'import std.io\nfunc main() { println(missing) }\n'
 (root / "src/main.az").write_text(source)
 result = json.loads(action("inspect"))

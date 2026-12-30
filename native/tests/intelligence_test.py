@@ -16,6 +16,8 @@ def inspect(source):
 result = inspect('// func ghost() {\nfunc real() { println("[}") }\n/* nested /* } */ { */\n')
 assert result.returncode == 0, result.stdout + result.stderr
 assert result.stdout.splitlines() == ["symbol\t23\t4\t2\t6"], result.stdout
+result = inspect('func main() { fin xs: List<Int> = .[5; count]\nfin rows: Array<Entry> = .["a", true, 3; 9] }\n')
+assert result.returncode == 0 and "diagnostic" not in result.stdout, result.stdout
 result = inspect("func bad() { ] }\n")
 assert result.returncode != 0
 assert "diagnostic\t13\t1\t1\t14\tmismatched closing delimiter" in result.stdout, result.stdout
