@@ -13,9 +13,15 @@ import engine.scene
 import engine.scene.cells
 import engine.scene.ground
 import engine.roads.checks
+import engine.roads.contour
 import engine.roads.curve
 import engine.roads.edit
+import engine.roads.heightchecks
+import engine.roads.levels
+import engine.roads.markediting
+import engine.roads.marks
 import engine.roads.network
+import engine.roads.profileline
 import engine.roads.sketch
 import engine.roads.sketchnodes
 import engine.roads.snapping
@@ -24,10 +30,12 @@ import engine.roads.types
 import studio.host
 import studio.landscape
 import studio.roadbar
+import studio.roaddraw
 import studio.roadlanes
 import studio.roadnode
 import studio.roadstate
 import studio.roadtool
+import studio.roadwatch
 import studio.state
 import studio.theme
 
@@ -115,6 +123,7 @@ func roadHandleAt(studio: Studio!, viewProj: Mat4&, rect: ViewRect&, x: Double, 
         if !at.visible || away > nearest then continue
         nearest = away
         grip = one.grip
+        studio.roadTool.heldAlong = one.along
     }
     return grip
 }
@@ -124,6 +133,8 @@ pack RoadHandle derives Clone {
     var grip: RoadGrip = .Nothing
     var at: Vec3 = .(0.0, 0.0, 0.0)
     var foot: Vec3 = .(0.0, 0.0, 0.0)
+    /** How far along its street it is, for one that holds a height there. */
+    var along: Double = 0.0
 }
 
 func roadHandles(studio: Studio!): Array<RoadHandle> {
@@ -145,8 +156,21 @@ func roadHandles(studio: Studio!): Array<RoadHandle> {
     fin start = segment.heights.heightAt(0.0) + 0.3
     fin end = segment.heights.heightAt(segment.length) + 0.3
     fin curve = segment.curve
-    return [RoadHandle(.Start, .(curve.first.x, start, curve.first.z), .(curve.start.x, start, curve.start.z)),
+    var handles = [RoadHandle(.Start, .(curve.first.x, start, curve.first.z), .(curve.start.x, start, curve.start.z)),
         RoadHandle(.End, .(curve.second.x, end, curve.second.z), .(curve.end.x, end, curve.end.z))]
+    for pin in segment.marks.pins then handles.add(heightHandle(segment, .Pin, pin.along, eye))
+    // One more to take hold of the street where nothing holds it yet.
+    fin middle = clamp(curve.distanceTo(segment.measure, studio.roadTool.liftPart), markRoom,
+        max(segment.length - markRoom, markRoom))
+    if segment.length > markRoom * 2.0 && segment.marks.pinNear(middle, 8.0) < 0 && segment.marks.lockAt(middle) < 0
+        then handles.add(heightHandle(segment, .Rise, middle, eye))
+    return take handles
+}
+
+/** An arrow up from [along] on a street, as long on the screen from near and from afar. */
+func heightHandle(segment: NetSegment&, grip: RoadGrip, along: Double, eye: Vec3&): RoadHandle {
+    fin foot = besideRoad(segment.curve, segment.measure, segment.heights, along, 0.0)
+    return .(grip, foot + Vec3(0.0, v3length(v3sub(foot, eye)) * 0.09, 0.0), foot.clone(), along)
 }
 
 /** The street or the intersection that [ray] meets before [far], as an entity, and how far away; invalid for none. */
@@ -221,7 +245,12 @@ func lookAway(studio: Studio!) {
 /** Shows what the tool does at the pointer, and does it when it clicks; before the view is drawn. */
 func tendRoads(studio: Studio!) {
     openRoadTypes(studio.scene, studio.root)
-    if !worksOnRoads(studio) || studio.play.running {
+    // Here roads go with the land, while it is sculpted as well; in a game they stay as they are.
+    if studio.roadProfile.fresh > 0 then studio.roadProfile.fresh -= 1
+    else studio.roadProfile.over = -1.0
+    if !hasResource<FollowLand>(studio.scene) then insertResource(studio.scene, FollowLand())
+    if worksOnRoads(studio) && !studio.play.running && !studio.landBrush.shaping then watchHeights(studio)
+    if !worksOnRoads(studio) || studio.play.running || studio.landBrush.shaping {
         if studio.roadTool.shown >= 0 then studio.roadTool.rest(studio.scene)
         studio.roadTool.over = false
         lookAway(studio)
@@ -236,7 +265,7 @@ func tendRoads(studio: Studio!) {
         lookAway(studio)
         return
     }
-    planRoads(studio.scene)
+    planRoads(studio.scene, patient: true)
     fin same = studio.roadTool.known && studio.roadTool.revision == netRevision(studio.scene)
     if same && studio.roadTool.shown == studio.roadTool.asked then return
     if !same then studio.roadTool.renew(studio.scene)
@@ -250,22 +279,44 @@ func tendRoads(studio: Studio!) {
         finishRoadTool(studio, label)
         return
     }
+    tool.steep = []
+    tool.followers = []
     if tool.mode == .Bulldoze || !tool.sketch.changed then tool.draft.show(studio.scene, RoadSketch())
-    else tool.draft.show(studio.scene, tool.sketch)
-    tool.note = noteOf(tool)
+    else {
+        tool.draft.show(studio.scene, tool.sketch)
+        tool.followers = tool.draft.followers(studio.scene)
+        fin followers = tool.followers.clone()
+        tool.steep = heavyFaults(studio, followers)
+    }
+    tool.contour = if tool.rules.contour && tool.ends.size > 0 && tool.mode.value <= RoadMode.Free.value
+        then contourLine(studio.scene, planOf(tool.ends[tool.ends.size - 1]), contourFar) else []
+    tool.note = noteOf(studio)
     tool.revision = netRevision(studio.scene)
     tool.shown = tool.asked
 }
 
+/** The line of the same height is shown so far to each side, in metres. */
+inline fin contourFar: Double = 300.0
+
 /** Finds what the pointer means, in the plan without what was shown. */
 func pointAtRoads(studio: Studio!) {
     studio.roadTool.sketch.rollBack()
+    if studio.roadTool.inProfile && studio.roadTool.grip != .Nothing {
+        // The hand is in the profile: what it has is where that is.
+        fin places = placesOf(studio.scene, studio.roadTool.held)
+        beginRoads(studio, places)
+        studio.roadTool.sketch.rollBack()
+        studio.roadTool.found = places.size > 0
+        if places.size > 0 then studio.roadTool.land = .(places[0].x, 0.0, places[0].z)
+        return
+    }
     fin ray = studio.roadTool.ray.clone()
     fin (found, land, far) = landMeant(studio, ray)
     let tool: RoadTool! = studio.roadTool
     fin on = castStreets(tool.sketch, ray.origin, ray.direction, far + 1.0)
     tool.found = found || on.street >= 0
     tool.hover = if on.street < 0 then .() else .(tool.sketch.streets[on.street].key)
+    tool.hoverPart = on.part
     if tool.mode == .Hand && tool.grip == .Nothing && tool.found && hasResource<RoadNet>(studio.scene) {
         fin node = meetingUnder(studio, on, ray.origin + ray.direction * (if on.street >= 0 then on.distance else far))
         if node >= 0 {
@@ -345,6 +396,7 @@ func planRoadTool(studio: Studio!): String {
     if tool.mode == .Free then return planLine(studio)
     if tool.ends.size == 0 then return ""
     fin from = tool.ends[0].clone()
+    if tool.mode == .Curve then keepRound(studio, from)
     fin to = tool.end.end.clone()
     if planOf(from).distanceTo(planOf(to)) < 0.5 then return ""
     if tool.mode == .Grid && tool.ends.size == 2 {
@@ -353,16 +405,35 @@ func planRoadTool(studio: Studio!): String {
             tool.type)
         return "draw grid"
     }
-    fin way = when {
-        tool.mode != .Curve then PlanPoint()
-        tool.ends.size == 2 then planOf(tool.ends[1]).minus(planOf(from)).unit
-        goesOn(tool, from) then wayOf(tool, from)
-        else PlanPoint()
-    }
+    fin way = if tool.mode == .Curve then curveWay(tool, from) else PlanPoint()
     fin curve = if way.length > 0.001 then arcCurve(planOf(from), way, planOf(to))
         else straightCurve(planOf(from), planOf(to))
     tool.pieces = tool.sketch.draw(studio.scene, from, to, curve, tool.type)
     return "draw road"
+}
+
+/** The way that the curve that is drawn from [from] leaves it; none as long as nobody said. */
+func curveWay(tool: RoadTool&, from: SketchEnd&): PlanPoint = when {
+    tool.ends.size == 2 then planOf(tool.ends[1]).minus(planOf(from)).unit
+    goesOn(tool, from) then wayOf(tool, from)
+    else .()
+}
+
+/**
+ * Keeps the end of the curve that is drawn from [from] where its type can bend to: nearer than that it stays on the
+ * tightest arc. An end that is on a road or a node stays there, and the plan says what is wrong.
+ */
+func keepRound(studio: Studio!, from: SketchEnd&) {
+    let tool: RoadTool! = studio.roadTool
+    fin way = curveWay(tool, from)
+    if way.length < 0.001 || tool.end.end.node >= 0 || tool.end.end.street >= 0 then return
+    fin asked = planOf(tool.end.end)
+    if asked.distanceTo(planOf(from)) < 0.5 then return
+    fin end = arcEnd(planOf(from), way, asked, leastBend(studio.scene, tool.type))
+    if end.distanceTo(asked) < 0.01 then return
+    fin land = naturalLand(studio.scene, end.x, end.z)
+    fin height = if land.found then land.height + tool.lift else tool.end.end.place.y
+    tool.end = .(.(.(end.x, height, end.z), held: tool.end.end.held))
 }
 
 /** The roundabout that a click makes at the pointer, or makes larger or smaller; or takes off, which nothing shows. */
@@ -436,7 +507,7 @@ func planLine(studio: Studio!): String {
         fin from = tool.sketch.again(tool.ends[0])
         tool.pieces = tool.sketch.drawLine(studio.scene, line, from, tool.end.end.clone(), tool.type, off, tool.lift)
         var tight = false
-        for i in tool.pieces then if sharpest(tool.sketch.streets[i].curve) < tool.sketch.streets[i].half * 1.5
+        for i in tool.pieces then if tooTight(tool.sketch.streets[i].curve, tool.sketch.streets[i].bend)
             then tight = true
         if !tight || off >= loosestLine then break
         tool.sketch.rollBack()
@@ -457,6 +528,7 @@ func planGrip(studio: Studio!): String {
     if !tool.holds {
         tool.holds = true
         tool.heldFrom = hand
+        tool.heldRise = riseHeld(tool)
     }
     if !tool.moving || tool.grip == .Lane then return ""
     if tool.grip == .Corner then return planCorner(studio, hand)
@@ -465,7 +537,8 @@ func planGrip(studio: Studio!): String {
         if node < 0 then return ""
         if tool.grip == .Height {
             fin place = tool.sketch.nodes[node].place.clone()
-            tool.sketch.raise(studio.scene, node, heightAlong(tool.ray, place, place.y))
+            tool.sketch.raise(studio.scene, node, if tool.inProfile then tool.profileHeight
+                else heightAlong(tool.ray, place, place.y) - tool.heldRise)
             tool.pieces = tool.sketch.arms(node)
             return "raise road"
         }
@@ -485,9 +558,42 @@ func planGrip(studio: Studio!): String {
     fin street = tool.sketch.streetOf(tool.held.key)
     if street < 0 then return ""
     tool.pieces = [street]
+    if tool.grip == .Pin || tool.grip == .Rise then return planHeight(studio, street)
     if tool.grip == .Street then tool.sketch.bend(studio.scene, street, tool.heldPart, hand)
     else tool.sketch.pull(studio.scene, street, tool.grip == .End, hand)
     return "bend road"
+}
+
+/** How far above what is held by its arrow the hand took hold of it. */
+func riseHeld(tool: RoadTool&): Double {
+    if tool.inProfile then return 0.0
+    if tool.grip == .Height && tool.held.node {
+        fin node = tool.sketch.nodeOf(tool.held.key)
+        if node < 0 then return 0.0
+        fin place = tool.sketch.nodes[node].place.clone()
+        return heightAlong(tool.ray, place, place.y) - place.y
+    }
+    if tool.grip != .Pin && tool.grip != .Rise then return 0.0
+    fin street = tool.sketch.streetOf(tool.held.key)
+    if street < 0 then return 0.0
+    fin place = tool.sketch.placeAlong(street, tool.heldAlong)
+    return heightAlong(tool.ray, place, place.y) - place.y
+}
+
+/** Holds a street as high as the hand is, where it took hold of it. */
+func planHeight(studio: Studio!, street: Int): String {
+    let tool: RoadTool! = studio.roadTool
+    fin length = tool.sketch.streets[street].measure.length
+    fin along = clamp(tool.heldAlong, markRoom, max(length - markRoom, markRoom))
+    fin place = tool.sketch.placeAlong(street, along)
+    fin height = if tool.inProfile then tool.profileHeight
+        else heightAlong(tool.ray, place, place.y) - tool.heldRise
+    var marks = tool.sketch.streets[street].marks.clone()
+    // The one that is moved is the one that was there, and not another beside it.
+    fin pin = marks.pinNear(along, 0.01)
+    if pin >= 0 then marks.pins[pin].height = height else marks.hold(along, height)
+    tool.sketch.mark(studio.scene, street, take marks)
+    return "hold road height"
 }
 
 /** The height on the upright line through [foot] that [ray] passes nearest to; [otherwise] when it looks along it. */
@@ -498,12 +604,24 @@ func heightAlong(ray: Ray&, foot: Vec3&, otherwise: Double): Double {
     return ray.origin.y + ray.direction.y * along
 }
 
+/** How far along street [key] the height is that is held nearest to [along]; below 0 for none. */
+func nearestPin(studio: Studio!, key: String, along: Double): Double {
+    if !hasResource<RoadNet>(studio.scene) then return -1.0
+    planRoads(studio.scene)
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin at = net.segmentAt.getOrDefault(key, -1)
+    if at < 0 then return -1.0
+    fin pin = net.segments[at].marks.pinNear(along, markRoom * 2.0)
+    return if pin < 0 then -1.0 else net.segments[at].marks.pins[pin].along
+}
+
 /** A click, or the end of a drag: what is in the plan becomes so, or the next end is put down. */
 func finishRoadTool(studio: Studio!, label: String) {
     let tool: RoadTool! = studio.roadTool
     fin clicked = tool.click
     fin held = tool.held.clone()
     fin gripped = tool.grip
+    fin along = tool.heldAlong
     tool.click = false
     tool.release = false
     tool.asked++
@@ -524,6 +642,9 @@ func finishRoadTool(studio: Studio!, label: String) {
         // The one that was dragged stays selected, also when it is another entity now.
         if studio.roadTool.pick.key == "" then studio.roadTool.pick = held.clone()
         studio.holdPick()
+        studio.roadTool.inProfile = false
+        // The height that was held or clicked is the one that is meant from here on.
+        if gripped == .Pin || gripped == .Rise && moved then studio.roadTool.pin = nearestPin(studio, held.key, along)
         return
     }
     if tool.mode == .Bulldoze {
@@ -577,25 +698,32 @@ func finishRoadTool(studio: Studio!, label: String) {
     if node >= 0 then studio.roadTool.ends = [SketchEnd(studio.roadTool.sketch.nodes[node].place.clone(), node)]
 }
 
-/** The length, the slope and the tightest bend of what is being drawn. */
-func noteOf(tool: RoadTool&): String {
+/** The length, the slope, the tightest bend and the earth of what is being drawn, and who goes along with it. */
+func noteOf(studio: Studio!): String {
+    fin tool = studio.roadTool.&
     if tool.faults.size > 0 then return tool.faults[0].reason
+    if tool.steep.size > 0 then return tool.steep[0].brief
     if tool.mode == .Round then return tool.said
     if tool.dragged >= 0.0 then return "Corner of ${metres(tool.dragged)}"
     if tool.pieces.size == 0 then return ""
-    var long: Double = 0.0
-    var steep: Double = 0.0
+    var keys: Array<String> = []
     var tight: Double = 1.0e30
+    var atLimit = false
     for i in tool.pieces {
         if tool.sketch.streets[i].gone then continue
-        fin street = tool.sketch.streets[i].&
-        long += street.measure.length
-        steep = max(steep, street.heights.steepest)
-        tight = min(tight, sharpest(street.curve))
+        fin radius = sharpest(tool.sketch.streets[i].curve)
+        tight = min(tight, radius)
+        // It gives way no more, and whoever pulls it wants to know why.
+        if radius < tool.sketch.streets[i].bend * 1.02 then atLimit = true
+        keys.add(tool.sketch.streets[i].key)
     }
+    fin facts = factsOf(studio.scene, keys)
+    fin long = facts.length
     fin whole = if long >= 1000.0 then "${formatDecimal(long / 1000.0, 2)} km" else metres(long)
-    fin bend = if tight < 5000.0 then " · radius ${formatDecimal(tight, 0)} m" else ""
-    return "${whole} · ${percent(steep)}${bend}"
+    fin least = if atLimit then ", the least for this road" else ""
+    fin bend = if tight < 5000.0 then " · radius ${formatDecimal(tight, 0)} m${least}" else ""
+    fin others = if tool.sketch.changed then followText(tool.followers.size) else ""
+    return "${whole} · ${percent(facts.steepest)}${bend}${earthText(facts.earth)}${others}"
 }
 
 // ── Drawn over the view ─────────────────────────────────────────────────
@@ -624,17 +752,43 @@ func drawRoadTool(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) 
                 borrowResource<RoadTypes>(studio.scene).known[segment.typeRow].type.width * 0.5,
                 if chosen then studioTheme.accent else studioTheme.text.withAlpha(0.7))
         }
+        fin at = if pick.node then -1 else net.segmentAt.getOrDefault(pick.key, -1)
+        if at >= 0 && net.segments[at].solved then drawMarksOf(app, studio, viewProj, rect, at)
+        drawProfilePlace(app, studio, viewProj, rect)
     }
     drawNodeMarks(app, studio, viewProj, rect)
     if studio.roadTool.connects then drawLanes(app, studio, viewProj, rect)
     drawNodeBar(app, studio, viewProj, rect)
     for one in roadHandles(studio) {
-        app.worldLine(viewProj, rect, one.foot, one.at, 2.0, studioTheme.accent)
-        markNode(app, viewProj, rect, one.at, studioTheme.accent, true)
+        fin chosen = one.grip == .Pin && absValue(one.along - studio.roadTool.pin) < 0.05
+        fin color = if one.grip == .Pin && !chosen then studioTheme.orange else studioTheme.accent
+        app.worldLine(viewProj, rect, one.foot, one.at, 2.0, color)
+        if one.grip != .Rise && one.grip != .Pin && one.grip != .Height {
+            markNode(app, viewProj, rect, one.at, color, true)
+            continue
+        }
+        // What goes up and down has the head of an arrow, open where nothing is held yet.
+        fin on = project(viewProj, rect, one.at)
+        if !on.visible then continue
+        app.uiTriangle(on.x - 7.0, on.y + 5.0, on.x + 7.0, on.y + 5.0, on.x, on.y - 7.0, color.r, color.g, color.b, 1.0)
+        if one.grip == .Rise then app.uiTriangle(on.x - 3.5, on.y + 3.0, on.x + 3.5, on.y + 3.0, on.x, on.y - 3.0,
+            0.05, 0.05, 0.06, 1.0)
+        else if one.grip == .Pin {
+            fin high = "${formatDecimal(one.foot.y - aboveRoad, 1)} m"
+            app.uiTextColored(high, on.x + 10.0, on.y - 7.0, 11.0, color.r, color.g, color.b)
+        }
     }
     if !over && studio.roadTool.grip == .Nothing then return
     let tool: RoadTool! = studio.roadTool
-    fin wrong = tool.faults.size > 0
+    fin wrong = tool.faults.size > 0 || tool.steep.size > 0
+    if hasResource<RoadNet>(studio.scene) then for key in tool.followers
+        then outlineKey(app, studio, viewProj, rect, key, studioTheme.yellow.withAlpha(0.5))
+    for k in 1..<tool.contour.size {
+        fin a = onLand(studio, tool.contour[k - 1], tool.land.y)
+        fin b = onLand(studio, tool.contour[k], tool.land.y)
+        app.worldLine(viewProj, rect, a + Vec3(0.0, 0.3, 0.0), b + Vec3(0.0, 0.3, 0.0), 1.5,
+            studioTheme.teal.withAlpha(0.8))
+    }
     for i in tool.pieces {
         if tool.sketch.streets[i].gone && mode != .Bulldoze || mode == .Round && !wrong then continue
         fin street = tool.sketch.streets[i].&
@@ -645,6 +799,8 @@ func drawRoadTool(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) 
         fin at = tool.sketch.placeOn(fault.street, tool.sketch.streets[fault.street].curve.nearest(fault.at).part)
         app.worldLine(viewProj, rect, at, at + Vec3(0.0, 8.0, 0.0), 2.5, studioTheme.red)
     }
+    for check in tool.steep
+        then app.worldLine(viewProj, rect, check.at, check.at + Vec3(0.0, 8.0, 0.0), 2.5, studioTheme.red)
     for end in tool.ends then markNode(app, viewProj, rect, end.place, studioTheme.accent, true)
     if (mode != .Hand && mode.value <= RoadMode.Grid.value || mode == .Round && tool.said != "") && tool.found {
         fin at = tool.end.end.place.clone()
@@ -654,7 +810,28 @@ func drawRoadTool(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) 
         if absValue(at.y - tool.land.y) > 0.5
             then app.worldLine(viewProj, rect, at, .(at.x, tool.land.y, at.z), 1.5, color)
     }
-    if tool.note != "" then sayBeside(app, rect, tool.x, tool.y, tool.note, wrong)
+    // Whoever has it in the Road Profile looks there, and reads it there.
+    if tool.note != "" && !tool.inProfile then sayBeside(app, rect, tool.x, tool.y, tool.note, wrong)
+}
+
+/** Shows where on its road the pointer is in the Road Profile, and what is chosen there. */
+func drawProfilePlace(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
+    fin profile = studio.roadProfile.&
+    if profile.fresh == 0 then return
+    fin net = borrowResource<RoadNet>(studio.scene)
+    if profile.to > profile.from then for piece in profile.line.pieces {
+        fin first = max(profile.from, piece.from)
+        fin last = min(profile.to, piece.from + piece.length)
+        fin at = net.segmentAt.getOrDefault(piece.key, -1)
+        if last <= first || at < 0 then continue
+        fin a = piece.inside(first)
+        fin b = piece.inside(last)
+        drawAlong(app, viewProj, rect, net.segments[at], min(a, b), max(a, b), 0.0, 4.0, studioTheme.blue)
+    }
+    if profile.over < 0.0 || profile.line.pieces.size == 0 then return
+    fin place = profile.line.placeAt(net, profile.over)
+    app.worldLine(viewProj, rect, place, place + Vec3(0.0, 6.0, 0.0), 2.5, studioTheme.blue)
+    markNode(app, viewProj, rect, place, studioTheme.blue, true)
 }
 
 func markNode(app: App!, viewProj: Mat4&, rect: ViewRect&, at: Vec3&, color: Rgba, large: Bool) {
@@ -664,37 +841,4 @@ func markNode(app: App!, viewProj: Mat4&, rect: ViewRect&, at: Vec3&, color: Rgb
     app.uiRoundRect(on.x - size * 0.5 - 1.5, on.y - size * 0.5 - 1.5, size + 3.0, size + 3.0, size * 0.5 + 1.5, 0.0,
         0.0, 0.0, 0.55)
     app.uiRoundRect(on.x - size * 0.5, on.y - size * 0.5, size, size, size * 0.5, color.r, color.g, color.b, color.a)
-}
-
-/** Lines along both edges of a street and across its ends. */
-func outline(app: App!, viewProj: Mat4&, rect: ViewRect&, curve: RoadCurve&, measure: CurveMeasure&,
-    heights: RoadHeights&, half: Double, color: Rgba) {
-    fin steps = clamp(ceil(measure.length / 4.0) as Int, 2, 200)
-    var left: Vec3 = .(0.0, 0.0, 0.0)
-    var right: Vec3 = .(0.0, 0.0, 0.0)
-    for k: Int in 0..(steps) {
-        fin along = measure.length * (k as Double) / (steps as Double)
-        fin part = curve.partAt(measure, along)
-        fin at = curve.pointAt(part)
-        fin aside = curve.wayAt(part).right
-        fin height = heights.heightAt(along) + 0.25
-        fin a: Vec3 = .(at.x - aside.x * half, height, at.z - aside.z * half)
-        fin b: Vec3 = .(at.x + aside.x * half, height, at.z + aside.z * half)
-        if k == 0 || k == steps then app.worldLine(viewProj, rect, a, b, 2.0, color)
-        if k > 0 {
-            app.worldLine(viewProj, rect, left, a, 2.0, color)
-            app.worldLine(viewProj, rect, right, b, 2.0, color)
-        }
-        left = a.clone()
-        right = b.clone()
-    }
-}
-
-func sayBeside(app: App!, rect: ViewRect&, x: Double, y: Double, text: String, wrong: Bool) {
-    fin width = app.uiTextWidth(text, 12.0) + 18.0
-    fin left = clamp(x + 18.0, rect.x + 4.0, max(rect.x + rect.width - width - 4.0, rect.x + 4.0))
-    fin top = clamp(y + 20.0, rect.y + 4.0, max(rect.y + rect.height - 28.0, rect.y + 4.0))
-    fin color = if wrong then studioTheme.red else studioTheme.text
-    app.uiRoundRect(left, top, width, 24.0, 7.0, 0.04, 0.04, 0.05, 0.82)
-    app.uiTextColored(text, left + 9.0, top + (24.0 - app.uiTextHeight(12.0)) * 0.5, 12.0, color.r, color.g, color.b)
 }

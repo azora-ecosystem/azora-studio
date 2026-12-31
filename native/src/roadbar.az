@@ -66,6 +66,7 @@ func barItems(studio: Studio&): Array<BarItem> {
             addStep(items, "ring", "${formatDecimal(facts.shape.round.radius * 2.0, 1)} m across")
             addStep(items, "ringLanes", laneText(facts.shape.round.lanes))
             addToggle(items, studio, "green", "Grass")
+            addToggle(items, studio, "marks", "Markings")
             items.add(BarItem("Roundabout", "nodeRound", "", true))
             items.add(BarItem("Lanes…", "nodeLanes"))
         }
@@ -79,6 +80,7 @@ func barItems(studio: Studio&): Array<BarItem> {
             if meets && canClose(studio, facts) then addToggle(items, studio, "closed", "Median through")
             if facts.names.size == 2 && canClose(studio, facts) then items.add(BarItem("Turning place", "nodeSet",
                 if facts.settings.opening > 0.0 then "opening 0" else "opening 14", facts.settings.opening > 0.0))
+            if meets then addToggle(items, studio, "marks", "Markings")
             items.add(BarItem("Roundabout", "nodeRound"))
             if meets then items.add(BarItem("Lanes…", "nodeLanes"))
         }

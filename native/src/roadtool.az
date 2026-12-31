@@ -15,6 +15,9 @@ import engine.roads.beside
 import engine.roads.checks
 import engine.roads.curve
 import engine.roads.edit
+import engine.roads.heightchecks
+import engine.roads.markediting
+import engine.roads.marks
 import engine.roads.network
 import engine.roads.nodelanes::namesAt
 import engine.roads.settingchanges::unmetIn
@@ -27,6 +30,7 @@ import engine.roads.types
 import studio.landscape
 import studio.roadlibrary
 import studio.roadstate
+import studio.roadwatch
 import studio.state
 import studio.ui
 
@@ -42,6 +46,7 @@ inline fin roadEye: String = "roads"
 /** Has the streets around [places] there to be changed, as they are in the world. */
 func beginRoads(studio: Studio!, places: Array<PlanPoint>&) {
     if places.size == 0 then return
+    watchHeights(studio)
     var low = places[0]
     var high = places[0]
     for at in places {
@@ -65,7 +70,17 @@ func endRoads(studio: Studio!, label: String, checked: Bool = true, joined: Bool
     if !tool.sketch.changed then return false
     tool.leftOut = orphansOf(tool.sketch)
     if tool.leftOut == "" then tool.leftOut = squeezedIn(studio.scene, tool.sketch)
+    if tool.leftOut == "" then tool.leftOut = lostText(tool.sketch.lost)
     tool.draft.show(studio.scene, tool.sketch)
+    // What the heights are is known only now, with all that goes along.
+    fin followers = tool.draft.followers(studio.scene)
+    fin steep: Array<HeightCheck> = if checked then heavyFaults(studio, followers) else []
+    if steep.size > 0 {
+        studio.notify(steep[0].reason, 1)
+        tool.rest(studio.scene)
+        return false
+    }
+    for one in tool.sketch.lost then tool.lost.add(one.clone())
     fin edit = tool.draft.finish(studio.scene)
     tool.known = false
     tool.pieces = []
@@ -91,6 +106,13 @@ func orphansOf(sketch: RoadSketch&): String {
         1 then "What was set for it at an intersection is kept there"
         else "What was set for it at ${nodes.size} intersections is kept there"
     }
+}
+
+/** What was set along streets that do not come by there any more. */
+func lostText(lost: Array<LostMark>&): String = when lost.size {
+    0 then ""
+    1 then "A ${lost[0].name} has no place any more: see the Roads panel"
+    else "${lost.size} things that were set along it have no place any more: see the Roads panel"
 }
 
 /** What is set at an intersection that had its room before [sketch] changed its streets, and has none after. */
@@ -278,8 +300,9 @@ func roadMove(studio: Studio!, call: Invocation&) {
     if endRoads(studio, "move node") then sayDone(studio, "Moved a node")
 }
 
-/** How high node [i] of the plan is above the land. */
+/** How high somebody has node [i] of the plan above the land; 0 for one that goes with the land. */
 func nodeLift(studio: Studio!, i: Int): Double {
+    if studio.roadTool.sketch.nodes[i].rule == .Land then return 0.0
     fin place = studio.roadTool.sketch.nodes[i].place.clone()
     fin land = naturalLand(studio.scene, place.x, place.z)
     return if land.found then place.y - land.height else 0.0
@@ -407,12 +430,16 @@ func isOfScene(world: World!, key: String, node: Bool): Bool {
     return holders.size > 0 && !storageHas<Streamed>(ensureStorage<Streamed>(world), holders[0])
 }
 
-/** Raises the node at `x z` by the third number, or with a single number what is selected, in metres. */
+/**
+ * Raises the node at `x z` by the third number, or with a single number what is selected, in metres. It is held there
+ * from then on; a street is held at both its ends and wherever it was, or in its middle.
+ */
 @Command
 func roadRaise(studio: Studio!, call: Invocation&) {
     fin numbers = numbersIn(call.text)
     if numbers.size == 0 then return
     var nodes: Array<Int> = []
+    var street = -1
     if numbers.size >= 3 {
         fin at: PlanPoint = .(numbers[0], numbers[1])
         beginRoads(studio, [at])
@@ -422,10 +449,22 @@ func roadRaise(studio: Studio!, call: Invocation&) {
         fin streets = streetsMeant(studio, "")
         fin sketch = studio.roadTool.sketch.&
         if studio.roadTool.pick.node then nodes = [sketch.nodeOf(studio.roadTool.pick.key)]
-        else for i in streets then nodes = [sketch.streets[i].start, sketch.streets[i].end]
+        else for i in streets {
+            nodes = [sketch.streets[i].start, sketch.streets[i].end]
+            street = i
+        }
     }
     fin rise = numbers[numbers.size - 1]
     let tool: RoadTool! = studio.roadTool
+    if street >= 0 && (tool.sketch.follows || !tool.sketch.streets[street].marks.none) {
+        fin before = tool.sketch.streets[street].clone()
+        var marks = before.marks.clone()
+        fin middle = before.measure.length * 0.5
+        if !marks.holds(0.0, before.measure.length) && middle > markRoom
+            then marks.hold(middle, before.heights.heightAt(middle))
+        marks.lift(rise)
+        tool.sketch.mark(studio.scene, street, take marks)
+    }
     for i in nodes then if i >= 0 then tool.sketch.raise(studio.scene, i, tool.sketch.nodes[i].place.y + rise)
     if nodes.size == 0 then studio.notify("Select a road or a node to raise it", 1)
     else if endRoads(studio, if rise < 0.0 then "lower road" else "raise road")
@@ -470,6 +509,7 @@ func roadSelect(studio: Studio!, call: Invocation&) {
     }
     fin holders = holdersOf(studio.scene, pick.key, pick.node)
     studio.select(if holders.size == 0 then Entity::invalid else holders[0])
+    if node < 0 && on.street >= 0 then studio.roadTool.liftPart = on.part
 }
 
 // ── The tool in hand ────────────────────────────────────────────────────
@@ -563,6 +603,7 @@ func roadNumber(studio: Studio&, name: String): Double = when name {
     "turn" then studio.roadTool.rules.turn
     "ring" then max(studio.roadTool.ring.radius, 0.0)
     "ringLanes" then studio.roadTool.ring.lanes as Double
+    "height" then heldHeight(studio)
     else 0.0
 }
 
@@ -584,7 +625,7 @@ func setRoadNumber(studio: Studio!, name: String, value: Double) {
     studio.changed()
 }
 
-/** Has the ends of roads go to `nodes`, `streets`, `angles`, `lengths` or the `grid`, or not any more. */
+/** Has the ends of roads go to other `roads`, to even `angles`, `lengths` or the `grid`, or along a `level` line. */
 @Command
 func roadSnap(studio: Studio!, call: Invocation&) {
     let tool: RoadTool! = studio.roadTool
@@ -596,6 +637,7 @@ func roadSnap(studio: Studio!, call: Invocation&) {
         "angles" { tool.rules.angles = !tool.rules.angles }
         "lengths" { tool.rules.lengths = !tool.rules.lengths }
         "grid" { tool.rules.grid = !tool.rules.grid }
+        "level" { tool.rules.contour = !tool.rules.contour }
         else { }
     }
     tool.asked++

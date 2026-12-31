@@ -1,0 +1,116 @@
+/**
+ * The maps of a scene, made from it when it is saved.
+ *
+ * A `WorldMap` says where a game shows a map, and names the file that the map is in. That file is Studio's to write:
+ * each time the scene is saved its streets, buildings, lakes and rivers are drawn again, by the packages that know
+ * them (`window.az` imports them), and a game only reads what came of it. Where a scene has no `WorldMap` nothing is
+ * written.
+ */
+module studio.maps
+
+import std.traits
+import engine.core
+import engine.ecs
+import engine.io
+import engine.map.components
+import engine.math
+import engine.scene
+import engine.scene.cells
+import engine.scene.mapsheet
+import engine.world.partition::PartitionState
+import studio.host
+import studio.state
+
+/** The folder of a project that maps are in. */
+inline fin mapFolder: String = "Maps"
+
+/** Puts a map into the scene, unless it has one, and draws it as the scene is now. */
+@Command(title: "Add Map", menu: "World", group: 1, order: 4)
+func addMap(studio: Studio!, call: Invocation&) {
+    if storageLength<WorldMap>(ensureStorage<WorldMap>(studio.scene)) == 0 {
+        fin entity = studio.scene.spawn()
+        storageInsert<Name>(ensureStorage(studio.scene), entity, .("World Map"))
+        storageInsert<WorldMap>(ensureStorage(studio.scene), entity, .(sheet: mapPathOf(studio.scenePath)))
+        studio.record(entity, "", -1, "add map")
+        studio.select(entity)
+    }
+    fin failed = saveMaps(studio.scene, studio.root, studio.scenePath)
+    if failed != "" then studio.notify("Could not write ${failed}", 3)
+    else studio.notify("The map is drawn; from now on it is each time the scene is saved", 2)
+}
+
+/** The file that the map of the scene at [scene] is in, where nobody named another. */
+func mapPathOf(scene: String): String {
+    var first = 0
+    var last = stringLength(scene)
+    for i in 0..<stringLength(scene) {
+        fin letter = substring(scene, i, i + 1)
+        if letter == "/" {
+            first = i + 1
+            last = stringLength(scene)
+        } else if letter == "." { last = i }
+    }
+    return "${mapFolder}/${substring(scene, first, last)}.azon"
+}
+
+/**
+ * Draws every map of [world], the scene at [scene] of the project in the folder [root], and writes those that are not
+ * as they were. Returns the file that could not be written, or nothing.
+ */
+func saveMaps(world: World!, root: String, scene: String): String {
+    fin holders = QueryOf<WorldMap&>::provide(world).entities()
+    if holders.size == 0 then return ""
+    fin now = drawMapSheet(world)
+    var done: Array<String> = []
+    for holder in holders {
+        if world.get<WorldMap>(holder).sheet == "" then world.edit<WorldMap>(holder).sheet = mapPathOf(scene)
+        fin path = world.get<WorldMap>(holder).sheet.clone()
+        if done.contains(path) then continue
+        done.add(path)
+        fin file = "${root}/${path}"
+        fin before = textOf(file)
+        fin text = writeMapSheet(withWhatIsAway(world, now, before))
+        if text == before then continue
+        makeFolders(folderOf(file))
+        if text == "" || !writeTextFile(file, text) then return path
+    }
+    return ""
+}
+
+func textOf(path: String): String {
+    var data = readFile(path)
+    defer { data.release() }
+    return if data.ok() then data.text(0, data.size) else ""
+}
+
+func folderOf(path: String): String {
+    var last = 0
+    for i in 0..<stringLength(path) then if substring(path, i, i + 1) == "/" then last = i
+    return substring(path, 0, last)
+}
+
+/**
+ * [now], and where only some squares of a streamed world are there, what the map of [before] has in the others: whoever
+ * is in a square that is there was drawn again, or is gone.
+ */
+func withWhatIsAway(world: World!, now: MapSheet&, before: String): MapSheet {
+    var sheet = now.clone()
+    if !hasResource<CellGrid>(world) then return take sheet
+    fin grid = borrowResource<CellGrid>(world).clone()
+    fin old = readMapSheet(before)
+    for line in old.lines then if !anyHere(world, grid, line.points) then sheet.lines.add(line.clone())
+    for area in old.areas then if !anyHere(world, grid, area.points) then sheet.areas.add(area.clone())
+    return take sheet
+}
+
+/** Whether any of [points] is in a square of [grid] that is there. */
+func anyHere(world: World!, grid: CellGrid&, points: Array<MapSpot>&): Bool {
+    let states = ensureStorage<PartitionState>(world)
+    for point in points {
+        fin at = grid.under(point.x, 0.0, point.z)
+        for i in 0..<storageLength<PartitionState>(states) {
+            for cell in states.values[i].cells then if cell.column == at.column && cell.row == at.row then return true
+        }
+    }
+    return false
+}

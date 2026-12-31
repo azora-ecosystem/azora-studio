@@ -85,6 +85,7 @@ func nodeNumber(studio: Studio&, name: String): Double {
         "slip" then slipOf(facts, part)
         "opening" then facts.settings.opening
         "closed" then if shape.through.size > 0 then 1.0 else 0.0
+        "marks" then if facts.settings.bare then 0.0 else 1.0
         "ring" then shape.round.radius
         "ringLanes" then shape.round.lanes as Double
         "apron" then shape.round.apron
@@ -240,6 +241,7 @@ fin nodeNumbers: Array<(String, String, Double, Double)> = [
     ("turning", "Lanes to turn right", 0.0, 3.0), ("joining", "Lanes to join from", 0.0, 3.0),
     ("length", "Length of the lanes", 0.0, 400.0), ("taper", "Taper", 0.0, 400.0), ("median", "Median", 0.0, 20.0),
     ("builtOut", "Curbs", 0.0, 1.0), ("opening", "Opening of the median", 0.0, 60.0), ("closed", "Median", 0.0, 1.0),
+    ("marks", "Markings", 0.0, 1.0),
     ("ring", "Roundabout", 0.0, 80.0), ("ringLanes", "Lanes of the roundabout", 1.0, 3.0),
     ("apron", "Apron", 0.0, 12.0), ("green", "Island", 0.0, 1.0),
 ]
@@ -291,6 +293,7 @@ func setNodeNumber(studio: Studio!, name: String, value: Double) {
         }
         "opening" { work.settings.opening = max(kept, 0.0) }
         "closed" { work.settings.closed = kept > 0.0 }
+        "marks" { work.settings.bare = kept == 0.0 }
         "ring" { work.wants.round.radius = kept }
         "ringLanes" { work.wants.round.lanes = max(kept, 0.0) as Int }
         "apron" { work.wants.round.apron = kept }
@@ -336,7 +339,8 @@ func setArm(work: NodeWork!, arm: String, name: String, value: Double) {
 
 /**
  * Turns one thing on, or off again: lanes to turn left (`waiting`), lanes round the corners (`slip`), curbs that come
- * forward (`builtOut`), a median that goes on through (`closed`), or grass in the roundabout (`green`).
+ * forward (`builtOut`), a median that goes on through (`closed`), grass in the roundabout (`green`), or what is
+ * painted there (`marks`).
  */
 @Command
 func nodeToggle(studio: Studio!, call: Invocation&) {

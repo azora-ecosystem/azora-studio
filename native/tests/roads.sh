@@ -14,6 +14,13 @@ studio undone "$panel command roadDraw -60 -40 0 -40; wait 20; command editUndo;
 studio bent "$panel press $(at -30 40); wait 3; move $(at -30 42); wait 3; move $(at -30 58);
     wait 20; release; wait 20;"
 from drawn
+studio pulled "$panel command roadPick street; command roadDraw 50 -40 90 -40; wait 60; press $(at 70 -40); wait 3;
+    move $(at 70 -44); wait 3; move $(at 70 -130); wait 20; release; wait 20;"
+from drawn
+studio round "$panel command roadPick street; wait 5; command roadMode Curve; click $(at -60 -60); wait 5;
+    move $(at -50 -60); wait 5; click $(at -40 -60); wait 5; move $(at -50 -50); wait 5; move $(at -58 -50); wait 20;
+    shot tightest; wait 9; click $(at -58 -50); wait 20; $done"
+from drawn
 studio moved "$panel press $(at -60 40); wait 3; move $(at -58 38); wait 3; move $(at -60 0);
     wait 20; release; wait 20;"
 from drawn
@@ -38,7 +45,8 @@ studio hilly "$panel command roadPick street; command roadDraw -90 -60 10 -60; w
 from drawn
 studio typed "$panel command roadSelect -30 40; wait 5; command sectionOpen; wait 20; command sectionCopy Our Street;
     wait 10; command sectionSelect 3; command sectionAdd Bike; wait 5; command sectionSet width 1.8; wait 5;
-    command roadSelect -30 40; command roadReplace; wait 30;"
+    command sectionChoose coat Red; command sectionChoose sign BicycleArrow; wait 5; command sectionSet signEvery 25;
+    command sectionSet wear 40; wait 5; command roadSelect -30 40; command roadReplace; wait 30;"
 cp "$project/Roads/our-street.azon" "$scratch/our-street.azon"
 
 # The same land in squares, which come and go around whoever looks: two of them are far from any end of the street.
@@ -101,7 +109,7 @@ from old
 studio convertedUndone "$panel command roadsConvert; wait 120; command editUndo; wait 60;"
 
 PYTHONPATH="$ROOT/tests" python3 -B - "$scratch" <<'P'
-import json, os, sys
+import json, math, os, sys
 from roadfiles import Net, check, same, scene_of
 
 folder = sys.argv[1]
@@ -125,6 +133,14 @@ a, b = (net.between(west, cross)["RoadSegment"] for net in [drawn, bent])
 check("a street that is dragged bends, between the same nodes", bent.nodes == drawn.nodes
       and max(abs(v) for v in a["startHandle"] + a["endHandle"]) == 0
       and b["startHandle"][2] > 3 and b["endHandle"][2] > 3)
+pulled, round = Net(scene("pulled")), Net(scene("round"))
+least = pulled.tightest(pulled.between(pulled.at(50, -40), pulled.at(90, -40)))
+check(f"however far one pulls it, it is no tighter than a street may be: {least:.2f} m", 9.0 < least < 14.0)
+curves = [one for key, one in round.streets.items() if key not in drawn.streets]
+ends = [round.nodes[one["RoadSegment"][end]] for one in curves for end in ("start", "end")]
+least = min([round.tightest(one) for one in curves], default=0)
+check(f"a curve that is drawn too tight stays on the tightest arc instead: {least:.2f} m", len(curves) == 1
+      and 9.0 < least < 14.0 and min(math.dist((p[0], p[2]), (-58, -50)) for p in ends) > 3)
 check("a node that is dragged goes, and takes its street along", abs(moved.nodes[west][2]) < 3
       and moved.between(west, cross) is not None and {k: v for k, v in moved.nodes.items() if k != west}
       == {k: v for k, v in drawn.nodes.items() if k != west})
@@ -143,11 +159,17 @@ check("and one undo", same(gridUndone, drawn))
 check("deleting Roads in the tree takes all streets away", not emptied.streets and not emptied.nodes)
 check("and one undo brings them all back", same(filled, drawn))
 heights = hilly.between(hilly.at(-90, -60), hilly.at(10, -60))["RoadProfile"]["heights"]
-check("a street goes over a hill as the land does", max(heights) > 1 and max(heights[0], heights[-1]) < 0.1)
+# It is steep and only 20 m wide: a road that is not to throw anybody out of his seat goes up a little, and through it.
+check("a street goes over a hill as far as a road can", max(heights) > 0.3 and max(heights[0], heights[-1]) < 0.1)
 ours = json.load(open(f"{folder}/our-street.azon"))
 check("a type of one's own is a file with the strips one gave it", ours["name"] == "Our Street"
       and [one["use"] for one in ours["strips"]] == ["Sidewalk", "Curb", "Lane", "Lane", "Bike", "Curb", "Sidewalk"]
       and ours["strips"][4]["width"] == 1.8 and typed.types().count("our-street.azon") == 1)
+check("a strip has its colour, its sign and its wear, and their pictures come into the project",
+      {name: ours["strips"][4][name] for name in ["coat", "sign", "signEvery", "wear"]}
+      == {"coat": "Red", "sign": "BicycleArrow", "signEvery": 25, "wear": 0.4}
+      and all(os.path.exists(f"{folder}/Roads/Textures/Decals/paint-{one}/surface.aztexture")
+              for one in ["coat", "bicycle", "arrow", "turn-left", "turn-all"]))
 
 def squares(name):
     cells = {}

@@ -12,10 +12,12 @@ import engine.math
 import engine.platform
 import engine.procedural.land::WorldRecipe
 import engine.procedural.streets::madeRoadTypes
+import engine.roads.streetpaint::{coatColor, paintOf}
 import engine.roads.surface
 import engine.roads.tiledrawing
 import engine.roads.types
 import engine.scene.io
+import engine.tunnels.drawing::tunnelMaterials
 import studio.decaltool
 import studio.host
 import studio.roadstate
@@ -25,7 +27,7 @@ import studio.ui
 /** Where the types of a project are, below it. */
 inline fin roadFolder: String = "Roads"
 
-/** The Engine's materials, below its folder: in `roads`, `standard` and `decals`. */
+/** The Engine's materials, below its folder: in `roads`, `standard`, `decals` and `tunnels`. */
 func engineLibrary(name: String): String = "${azsEnvironment("AZORA_ENGINE_HOME")}/materials/${name}"
 
 // ── The list ────────────────────────────────────────────────────────────
@@ -158,15 +160,29 @@ func bringSurfaces(studio: Studio!, type: RoadType&) {
     var brought = 0
     for strip in type.strips {
         fin material = surfaceMaterial(strip.surface.value)
-        if !fileExists("${studio.root}/${material}") {
-            fin library = engineLibrary(if startsWith(material, "Materials/Roads/") then "roads" else "standard")
-            if bringFile(studio, library, material) then brought++
-            for texture in texturesOf(typeText("${library}/${material}")) then bringFile(studio, library, texture)
-        }
-        if strip.line == .None then continue
-        bringFile(studio, engineLibrary("decals"), if strip.paint == .Yellow then yellowPaint else whitePaint)
+        fin library = engineLibrary(if startsWith(material, "Materials/Roads/") then "roads" else "standard")
+        if bringMaterial(studio, library, material) then brought++
     }
-    if brought == 0 then return
+    for picture in paintOf(type.strips) then bringFile(studio, engineLibrary("decals"), picture)
+    if brought > 0 then cookBrought(studio)
+}
+
+/** Brings what a [TunnelInterior] is covered with into the project, what of it the project has not. */
+func bringTunnels(studio: Studio!) {
+    var brought = 0
+    for material in tunnelMaterials() then if bringMaterial(studio, engineLibrary("tunnels"), material) then brought++
+    if brought > 0 then cookBrought(studio)
+}
+
+/** Copies [material] and its textures from the Engine's [library]; false where the project has it, or nothing came. */
+func bringMaterial(studio: Studio!, library: String, material: String): Bool {
+    if fileExists("${studio.root}/${material}") || !bringFile(studio, library, material) then return false
+    for texture in texturesOf(typeText("${library}/${material}")) then bringFile(studio, library, texture)
+    return true
+}
+
+/** Has what was brought be ready to draw with, and be listed. */
+func cookBrought(studio: Studio!) {
     studio.shaderCookRequested = true
     studio.refreshAssets()
 }
@@ -232,6 +248,11 @@ func roadPicture(type: RoadType&, width: Int, height: Int): Long {
                 // The edge of what is higher is lit on one side and dark on the other.
                 fin edge: Double = if strip.height > before then 1.45 else 0.55
                 if at.into < scale * 1.5 && absValue(strip.height - before) > 0.02 then shown = shown * edge
+                if strip.coat != .None {
+                    // The picture is as the screen has it, and paint is as light has it: a root is about right.
+                    fin coat = coatColor(strip.coat)
+                    shown = Vec3(sqrt(coat.r), sqrt(coat.g), sqrt(coat.b)) * grain
+                }
                 if isArrow(strip, at.into, along, scale) then shown = .(0.75, 0.77, 0.78)
             }
             fin line = lineAt(type, aside, along, scale)

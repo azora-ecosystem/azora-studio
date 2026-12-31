@@ -1,0 +1,662 @@
+/**
+ * The Road Profile: the selected road from the side, with the land, what is cut and filled, what is held, how steep it
+ * is and what crosses it. Taking hold of the road there lifts it, as its arrow does in the view.
+ */
+module studio.roadprofile
+
+import std.math
+import std.string
+import std.traits::{Copy, Clone}
+import engine.core
+import engine.ecs
+import engine.gizmos
+import engine.gpu.draw
+import engine.math
+import engine.platform
+import engine.scene
+import engine.scene.ground
+import engine.scene.landnews
+import engine.roads.checks
+import engine.roads.curve
+import engine.roads.edit
+import engine.roads.heightchecks
+import engine.roads.levels
+import engine.roads.limits
+import engine.roads.markediting
+import engine.roads.marks
+import engine.roads.network
+import engine.roads.profile
+import engine.roads.profileline
+import engine.roads.sketch
+import engine.roads.solve
+import engine.roads.types
+import engine.ui.compose
+import engine.ui.docking
+import engine.ui.node
+import studio.panels
+import studio.roaddraw
+import studio.roadheights
+import studio.roadsection
+import studio.roadstate
+import studio.roadtool
+import studio.roadwatch
+import studio.state
+import studio.theme
+import studio.ui
+
+// ── What it shows ───────────────────────────────────────────────────────
+
+/** Opens the Road Profile. */
+@Command(title: "Road Profile…", menu: "World", group: 0, order: 4)
+func roadProfile(studio: Studio!, call: Invocation&) {
+    studio.showPanel = "RoadProfilePanel"
+    if studio.roadProfile.line.pieces.size == 0 && studio.roadTool.pick.key == ""
+        then studio.message("Select a road to see it from the side")
+    studio.changed()
+}
+
+/** Chooses a stretch of the road in the profile, as two numbers in metres from where that begins; none without. */
+@Command
+func profileStretch(studio: Studio!, call: Invocation&) {
+    lookAtProfile(studio)
+    fin numbers = numbersIn(call.text)
+    let profile: RoadProfileView! = studio.roadProfile
+    profile.from = if numbers.size < 2 then 0.0 else clamp(min(numbers[0], numbers[1]), 0.0, profile.line.length)
+    profile.to = if numbers.size < 2 then 0.0 else clamp(max(numbers[0], numbers[1]), 0.0, profile.line.length)
+    studio.changed()
+}
+
+/** Shows all of the road again. */
+@Command
+func profileWhole(studio: Studio!, call: Invocation&) {
+    studio.roadProfile.left = 0.0
+    studio.roadProfile.right = studio.roadProfile.line.length
+    studio.changed()
+}
+
+/** The land is looked at so many times along a road at most: closer than that nobody sees it. */
+inline fin landLooks: Int = 600
+
+/**
+ * Finds what the profile shows, where that is not what it was. While something is dragged the road stays the one that
+ * it is, and only its heights are others.
+ */
+func lookAtProfile(studio: Studio!) {
+    let tool: RoadTool! = studio.roadTool
+    let profile: RoadProfileView! = studio.roadProfile
+    if !hasResource<RoadNet>(studio.scene) {
+        profile.line = .()
+        return
+    }
+    if tool.shown < 0 || tool.draft.shown.size == 0 then tool.renew(studio.scene)
+    fin resting = tool.draft.shown.size == 0
+    fin wanted = if tool.pick.node || tool.pick.key == "" then "" else tool.pick.key
+    fin print = (netRevision(studio.scene) as Long) * 1048576 + (landNews(studio.scene).next as Long)
+    fin same = wanted == "" || isOnLine(profile.line, tool.pick)
+    if same && print == profile.print then return
+    profile.print = print
+    // The way it was looked at first it is looked at from then on, whichever of its streets is selected.
+    fin key = if same then profile.key else wanted
+    fin net = borrowResource<RoadNet>(studio.scene)
+    if resting && tool.sketch.streetOf(key) >= 0 {
+        fin before = profile.line.length
+        fin line = lineOf(net, tool.sketch, key)
+        profile.key = key
+        if !same || absValue(before - line.length) > 0.5 {
+            profile.left = 0.0
+            profile.right = line.length
+            profile.from = 0.0
+            profile.to = 0.0
+        }
+        profile.line = line.clone()
+        studio.changed()
+    } else if resting && wanted == "" && tool.sketch.streetOf(key) < 0 then profile.line = .()
+    // A street may have another place in the network by now.
+    for i in 0..<profile.line.pieces.size {
+        fin at = net.segmentAt.getOrDefault(profile.line.pieces[i].key, -1)
+        if at < 0 {
+            profile.line = .()
+            break
+        }
+        profile.line.pieces[i].segment = at
+    }
+    fin looks = "${profile.key} ${formatDecimal(profile.line.length, 2)} ${landNews(studio.scene).next}"
+    if looks != profile.looks {
+        profile.looks = looks
+        profile.land = landAlong(studio, profile.line)
+    }
+    profile.crossings = crossingsOf(studio.scene, profile.line)
+}
+
+/** How high the land is along [line], at even places from its start to its end. */
+func landAlong(studio: Studio!, line: ProfileLine&): Array<Double> {
+    if line.pieces.size == 0 then return []
+    fin count = clamp(ceil(line.length / 2.0) as Int, 2, landLooks)
+    var land: Array<Double> = []
+    fin net = borrowResource<RoadNet>(studio.scene)
+    for k: Int in 0..(count) {
+        fin at = line.placeAt(net, line.length * (k as Double) / (count as Double))
+        fin there = naturalLand(studio.scene, at.x, at.z)
+        land.add(if there.found then there.height else at.y)
+    }
+    return take land
+}
+
+impl RoadProfileView {
+    /** How high the land is [along] the line. */
+    func &.landAt(along: Double): Double {
+        if self.land.size < 2 || self.line.length <= 0.0 then return 0.0
+        fin at = clamp(along / self.line.length, 0.0, 1.0) * ((self.land.size - 1) as Double)
+        fin k = min(floor(at) as Int, self.land.size - 2)
+        return self.land[k] + (self.land[k + 1] - self.land[k]) * (at - (k as Double))
+    }
+}
+
+// ── The panel ───────────────────────────────────────────────────────────
+
+@Canvas
+@Panel(title: "Road Profile", icon: "mountain", area: .Bottom, order: 5, initiallyOpen: false)
+impl pack RoadProfilePanel {
+    react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
+        fin profile = studio.roadProfile.&
+        return Column(modifier: ::fillMaxSize(), key: "profile") {
+            PanelBar(key: "bar") {
+                if profile.line.pieces.size == 0 then Label("Select a road to see it from the side", app,
+                    studioTheme.muted, key: "none")
+                else {
+                    fin chosen = profile.to > profile.from
+                    fin said = when {
+                        chosen then "${metres(profile.to - profile.from)} chosen"
+                        profile.line.pieces.size == 1 then metres(profile.line.length)
+                        else "${metres(profile.line.length)} · ${profile.line.pieces.size} roads"
+                    }
+                    Label(said, app, studioTheme.muted, key: "said")
+                    PressText("roadLock", app, "", if chosen then "Lock this stretch" else "Lock", false, key: "lock")
+                    PressText("roadLetGo", app, "", "Let go", false, key: "free")
+                    PressText("roadBeyond", app, "Left Wall", "Wall left", false, key: "left")
+                    PressText("roadBeyond", app, "Right Wall", "Wall right", false, key: "right")
+                    PressText("roadBeyond", app, "Both Automatic", "Walls by rule", false, key: "rule")
+                    Spacer(key: "fill")
+                    if chosen then PressText("profileStretch", app, "", "Choose nothing", false, key: "nothing")
+                    BarButton("profileWhole", app, icon: "focus", label: "All of it", key: "whole")
+                }
+            }
+            Surface("RoadProfilePanel", studioTheme.sunken, key: "surface")
+        }
+    }
+
+    func draw(app: App!, studio: Studio!, rect: ViewRect&) {
+        drawProfile(app, studio, rect)
+    }
+
+    func pointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameInput&): Bool =
+        profilePointer(studio, rect, input)
+}
+
+// ── From metres to points ───────────────────────────────────────────────
+
+/** Where in the panel what lies along the line and how high it is. */
+pack ProfileScale derives (Copy, Clone) {
+    var left: Double = 0.0
+    var base: Double = 0.0
+    var from: Double = 0.0
+    var low: Double = 0.0
+    /** Points of the screen for a metre along the line, and for one of height. */
+    var along: Double = 1.0
+    var up: Double = 1.0
+}
+
+impl ProfileScale {
+    func &.x(along: Double): Double = self.left + (along - self.from) * self.along
+    func &.y(height: Double): Double = self.base - (height - self.low) * self.up
+    func &.alongAt(x: Double): Double = self.from + (x - self.left) / self.along
+    func &.heightAt(y: Double): Double = self.low + (self.base - y) / self.up
+}
+
+/** Room for the numbers at the left and below, in points. */
+inline fin besideProfile: Double = 46.0
+inline fin belowProfile: Double = 20.0
+inline fin aboveProfile: Double = 26.0
+
+/** Heights are shown so many times as large as lengths at most: more makes a cliff of every road. */
+inline fin tallestLook: Double = 12.0
+
+func scaleOf(profile: RoadProfileView&, rect: ViewRect&): ProfileScale {
+    fin wide = max(rect.width - besideProfile - 12.0, 10.0)
+    fin tall = max(rect.height - belowProfile - aboveProfile, 10.0)
+    fin along = wide / max(profile.right - profile.left, 1.0)
+    fin up = min(tall / max(profile.high - profile.low, 1.0), along * tallestLook)
+    fin spare = (tall - (profile.high - profile.low) * up) * 0.5
+    return .(rect.x + besideProfile, rect.y + rect.height - belowProfile - spare, profile.left, profile.low, along, up)
+}
+
+/** Has the heights that are seen fill the panel; not while something is held, or it would run from the hand. */
+func fitHeights(studio: Studio!) {
+    if studio.roadProfile.grip == .Height then return
+    let profile: RoadProfileView! = studio.roadProfile
+    fin net = borrowResource<RoadNet>(studio.scene)
+    var low = 1.0e9 as Double
+    var high = -1.0e9 as Double
+    for k: Int in 0..120 {
+        fin along = profile.left + (profile.right - profile.left) * (k as Double) / 120.0
+        fin road = profile.line.heightAt(net, along)
+        fin land = profile.landAt(along)
+        low = min(low, min(road, land))
+        high = max(high, max(road, land))
+    }
+    for other in profile.crossings then if other.along >= profile.left && other.along <= profile.right {
+        low = min(low, other.height)
+        high = max(high, other.height)
+    }
+    fin spare = max((high - low) * 0.12, 1.0)
+    profile.low = low - spare
+    profile.high = high + spare
+}
+
+/** An even step that gives at least [least] points between two lines, for [scale] points a metre. */
+func evenStep(least: Double, scale: Double): Double {
+    var step: Double = 0.1
+    while step * scale < least {
+        if step * 2.0 * scale >= least then return step * 2.0
+        if step * 5.0 * scale >= least then return step * 5.0
+        step *= 10.0
+    }
+    return step
+}
+
+/** Where in the window what lies along the line and how high is, for whoever follows a script. */
+func traceProfile(studio: Studio!, scale: ProfileScale) {
+    fin numbers = [scale.left, scale.base, scale.from, scale.low, scale.along, scale.up]
+    var text = "road profile"
+    for number in numbers then text += " ${formatDecimal(number, 4)}"
+    if text == studio.roadProfile.traced then return
+    studio.roadProfile.traced = text
+    println(text)
+}
+
+// ── The drawing ─────────────────────────────────────────────────────────
+
+func drawProfile(app: App!, studio: Studio!, rect: ViewRect&) {
+    lookAtProfile(studio)
+    studio.roadProfile.fresh = 2
+    if studio.roadProfile.line.pieces.size == 0 || rect.width < 80.0 || rect.height < 60.0 then return
+    fitHeights(studio)
+    fin profile = studio.roadProfile.&
+    fin scale = scaleOf(profile, rect)
+    if studio.tracing then traceProfile(studio, scale)
+    app.setScissor(rect.x, rect.y, rect.width, rect.height)
+    drawEarth(app, studio, rect, scale)
+    drawScales(app, profile, rect, scale)
+    drawRoadLine(app, studio, rect, scale)
+    drawHeld(app, studio, rect, scale)
+    if profile.to > profile.from {
+        fin a = max(scale.x(profile.from), rect.x + besideProfile)
+        fin b = min(scale.x(profile.to), rect.x + rect.width)
+        fin c = studioTheme.blue
+        if b > a then app.uiRect(a, rect.y, b - a, rect.height - belowProfile, c.r, c.g, c.b, 0.16)
+    }
+    drawCrossings(app, studio, rect, scale)
+    drawPlace(app, studio, rect, scale)
+    app.clearScissor()
+}
+
+/** The land, and between it and the road what is cut and what is filled. */
+func drawEarth(app: App!, studio: Studio!, rect: ViewRect&, scale: ProfileScale) {
+    fin profile = studio.roadProfile.&
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin bottom = rect.y + rect.height - belowProfile
+    fin wide: Double = 2.0
+    var x = rect.x + besideProfile
+    while x < rect.x + rect.width {
+        fin along = scale.alongAt(x + wide * 0.5)
+        if along > profile.line.length then break
+        fin land = scale.y(profile.landAt(along))
+        app.uiRect(x, land, wide, max(bottom - land, 0.0), 0.20, 0.17, 0.14, 1.0)
+        app.uiRect(x, land, wide, 1.5, 0.42, 0.52, 0.30, 1.0)
+        fin on = profile.line.at(along)
+        fin segment = net.segments[profile.line.pieces[on.piece].segment].&
+        fin road = scale.y(segment.heights.heightAt(on.along))
+        if segment.heights.holdAt(on.along) == .Ground {
+            if road < land then app.uiRect(x, road, wide, land - road, 0.55, 0.43, 0.27, 0.9)
+            // What was there is still to be seen where it is cut.
+            else app.uiRect(x, land, wide, road - land, 0.80, 0.52, 0.30, 0.38)
+        } else if segment.heights.holdAt(on.along) == .Tunnel
+            then app.uiRect(x, road - 6.0 * scale.up, wide, 6.0 * scale.up, 0.05, 0.05, 0.06, 0.8)
+        x += wide
+    }
+}
+
+func drawScales(app: App!, profile: RoadProfileView&, rect: ViewRect&, scale: ProfileScale) {
+    fin line = studioTheme.hairline
+    fin bottom = rect.y + rect.height - belowProfile
+    fin tall = evenStep(26.0, scale.up)
+    var height = ceil(scale.heightAt(bottom) / tall) * tall
+    while scale.y(height) > rect.y + 8.0 {
+        fin y = scale.y(height)
+        app.uiRect(rect.x + besideProfile, y, rect.width - besideProfile, 1.0, line.r, line.g, line.b, line.a)
+        fin text = "${formatDecimal(height, if tall < 1.0 then 1 else 0)} m"
+        app.uiTextColored(text, rect.x + besideProfile - 6.0 - app.uiTextWidth(text, 10.5), y - 6.0, 10.5,
+            studioTheme.faint.r, studioTheme.faint.g, studioTheme.faint.b)
+        height += tall
+    }
+    fin step = evenStep(80.0, scale.along)
+    var along = ceil(profile.left / step) * step
+    while along <= min(profile.right, profile.line.length) + 0.001 {
+        sayAt(app, "${formatDecimal(along, 0)} m", scale.x(along), bottom + 4.0, studioTheme.faint)
+        app.uiRect(scale.x(along), bottom, 1.0, 4.0, line.r, line.g, line.b, 0.3)
+        along += step
+    }
+    // How much taller it looks than it is.
+    fin tallness = scale.up / scale.along
+    if tallness > 1.2 then app.uiTextColored("heights × ${formatDecimal(tallness, 1)}", rect.x + besideProfile + 8.0,
+        rect.y + 6.0, 10.5, studioTheme.faint.r, studioTheme.faint.g, studioTheme.faint.b)
+}
+
+/** The road, in red where it is what it should not be, with its slopes and where it is a bridge or a tunnel. */
+func drawRoadLine(app: App!, studio: Studio!, rect: ViewRect&, scale: ProfileScale) {
+    fin profile = studio.roadProfile.&
+    fin right = min(profile.right, profile.line.length)
+    fin steps = clamp(((right - profile.left) * scale.along / 5.0) as Int, 2, 500)
+    fin checks = faultsAlong(studio, profile.line)
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin types = borrowResource<RoadTypes>(studio.scene)
+    var before = profile.line.heightAt(net, profile.left)
+    for k: Int in 1..(steps) {
+        fin a = profile.left + (right - profile.left) * ((k - 1) as Double) / (steps as Double)
+        fin b = profile.left + (right - profile.left) * (k as Double) / (steps as Double)
+        fin height = profile.line.heightAt(net, b)
+        fin on = profile.line.at((a + b) * 0.5)
+        fin segment = net.segments[profile.line.pieces[on.piece].segment].&
+        var color = when segment.heights.holdAt(on.along) {
+            .Bridge then studioTheme.cyan
+            .Tunnel then studioTheme.purple
+            else studioTheme.text
+        }
+        for one in checks then if b > one.0 && a < one.1 then color = studioTheme.red
+        app.uiLine(scale.x(a), scale.y(before), scale.x(b), scale.y(height), 3.0, color.r, color.g, color.b, 1.0)
+        before = height
+    }
+    // Numbers only as many as there is room for.
+    fin step = evenStep(96.0, scale.along)
+    var along = floor(profile.left / step) * step
+    while along < right {
+        fin a = max(along, profile.left)
+        fin b = min(along + step, right)
+        fin middle = (a + b) * 0.5
+        if (b - a) * scale.along > 50.0 {
+            fin slope = (profile.line.heightAt(net, b) - profile.line.heightAt(net, a)) / (b - a)
+            fin on = profile.line.at(middle)
+            fin segment = net.segments[profile.line.pieces[on.piece].segment].&
+            fin most = if segment.typeRow < 0 then 1.0 else limitsOf(types.known[segment.typeRow].type).steepest
+            fin held = segment.heights.holdAt(on.along)
+            fin name = when held {
+                .Bridge then "bridge "
+                .Tunnel then "tunnel "
+                else ""
+            }
+            sayAt(app, "${name}${signedGrade(slope)}", scale.x(middle),
+                max(scale.y(profile.line.heightAt(net, middle)) - 20.0, rect.y + 4.0),
+                if absValue(slope) > most * nearLimit then studioTheme.red else studioTheme.muted)
+        }
+        along += step
+    }
+}
+
+/** From where to where along [line] something is wrong with its heights, and what that is. */
+func faultsAlong(studio: Studio!, line: ProfileLine&): Array<(Double, Double, String)> {
+    var found: Array<(Double, Double, String)> = []
+    fin tool = studio.roadTool.&
+    for list in [tool.watch.all(), tool.steep.clone()] then for check in list then for piece in line.pieces {
+        if piece.key != check.street then continue
+        fin a = piece.outside(check.from)
+        fin b = piece.outside(check.to)
+        found.add((min(a, b), max(a, b), check.brief))
+    }
+    return take found
+}
+
+/** What holds the road: the heights at its pins and its nodes, and the stretches that are locked. */
+func drawHeld(app: App!, studio: Studio!, rect: ViewRect&, scale: ProfileScale) {
+    fin profile = studio.roadProfile.&
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin tool = studio.roadTool.&
+    for piece in profile.line.pieces {
+        fin segment = net.segments[piece.segment].&
+        for lock in segment.marks.locks {
+            fin a = piece.outside(lock.from)
+            fin b = piece.outside(lock.to)
+            fin c = studioTheme.yellow
+            fin steps = clamp(((absValue(b - a)) * scale.along / 8.0) as Int, 1, 300)
+            for k: Int in 0..<steps {
+                fin from = a + (b - a) * (k as Double) / (steps as Double)
+                fin to = a + (b - a) * ((k + 1) as Double) / (steps as Double)
+                app.uiLine(scale.x(from), scale.y(profile.line.heightAt(net, from)) + 5.0, scale.x(to),
+                    scale.y(profile.line.heightAt(net, to)) + 5.0, 3.0, c.r, c.g, c.b, 0.9)
+            }
+            if absValue(b - a) * scale.along > 60.0 then sayAt(app, "locked", scale.x((a + b) * 0.5),
+                scale.y(profile.line.heightAt(net, (a + b) * 0.5)) + 10.0, c)
+        }
+        for pin in segment.marks.pins {
+            fin chosen = tool.pick.key == piece.key && absValue(tool.pin - pin.along) < 0.05
+            drawKnob(app, scale.x(piece.outside(pin.along)), scale.y(pin.height), if chosen then studioTheme.accent
+                else studioTheme.orange, true, "${formatDecimal(pin.height, 1)} m")
+        }
+    }
+    for at in nodesAlong(net, profile.line) {
+        fin node = net.nodes[at.1].&
+        drawKnob(app, scale.x(at.0), scale.y(profile.line.heightAt(net, at.0)), studioTheme.text,
+            node.rule != .Land, "")
+    }
+}
+
+/** A place to take hold of: full where it is held, open where it goes with the land. */
+func drawKnob(app: App!, x: Double, y: Double, color: Rgba, held: Bool, text: String) {
+    app.uiRoundRect(x - 6.0, y - 6.0, 12.0, 12.0, 6.0, color.r, color.g, color.b, 1.0)
+    if !held then app.uiRoundRect(x - 4.0, y - 4.0, 8.0, 8.0, 4.0, 0.08, 0.08, 0.09, 1.0)
+    sayAt(app, text, x, y + 9.0, color)
+}
+
+/** The nodes of [line], each with where it is along it and its place in [net]. */
+func nodesAlong(net: RoadNet&, line: ProfileLine&): Array<(Double, Int)> {
+    var nodes: Array<(Double, Int)> = []
+    for i in 0..<line.pieces.size {
+        fin piece = line.pieces[i].&
+        fin segment = net.segments[piece.segment].&
+        fin first = if piece.turned then segment.endNode else segment.startNode
+        fin last = if piece.turned then segment.startNode else segment.endNode
+        if first >= 0 then nodes.add((piece.from, first))
+        if last >= 0 && i == line.pieces.size - 1 then nodes.add((piece.from + piece.length, last))
+    }
+    return take nodes
+}
+
+/** The roads that pass above or below, with the room between. */
+func drawCrossings(app: App!, studio: Studio!, rect: ViewRect&, scale: ProfileScale) {
+    fin profile = studio.roadProfile.&
+    for other in profile.crossings {
+        if other.along < profile.left || other.along > profile.right then continue
+        fin x = scale.x(other.along)
+        fin y = scale.y(other.height)
+        fin tight = other.room < other.needs - 0.05
+        fin c = if tight then studioTheme.red else studioTheme.teal
+        app.uiRect(x - 14.0, y - 2.0, 28.0, 4.0, c.r, c.g, c.b, 1.0)
+        fin road = scale.y(profile.line.heightAt(borrowResource<RoadNet>(studio.scene), other.along))
+        app.uiLine(x, y, x, road, 1.0, c.r, c.g, c.b, 0.7)
+        fin room = "${formatDecimal(other.room, 1)} m"
+        fin text = if tight then "${room} of ${formatDecimal(other.needs, 1)} m" else room
+        app.uiTextColored(text, x + 6.0, (y + road) * 0.5 - 6.0, 11.0, c.r, c.g, c.b)
+    }
+}
+
+/** What is at the pointer, here or in the view, and what is said of it. */
+func drawPlace(app: App!, studio: Studio!, rect: ViewRect&, scale: ProfileScale) {
+    fin profile = studio.roadProfile.&
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin there = if profile.over >= 0.0 then profile.over else hoverAlong(studio, profile.line)
+    if there < 0.0 then return
+    fin height = profile.line.heightAt(net, there)
+    fin x = scale.x(there)
+    fin c = studioTheme.blue
+    app.uiRect(x, rect.y, 1.0, rect.height - belowProfile, c.r, c.g, c.b, 0.6)
+    app.uiRoundRect(x - 3.0, scale.y(height) - 3.0, 7.0, 7.0, 3.5, c.r, c.g, c.b, 1.0)
+    var said = ""
+    var wrong = false
+    for one in faultsAlong(studio, profile.line) then if there >= one.0 && there <= one.1 && !wrong {
+        said = one.2
+        wrong = true
+    }
+    if !wrong {
+        fin a = max(there - 2.0, 0.0)
+        fin b = min(there + 2.0, profile.line.length)
+        fin slope = (profile.line.heightAt(net, b) - profile.line.heightAt(net, a)) / max(b - a, 0.1)
+        fin over = height - profile.landAt(there)
+        fin off = when {
+            over > 0.1 then " · ${metres(over)} above the land"
+            over < -0.1 then " · ${metres(-over)} below the land"
+            else ""
+        }
+        said = "${metres(there)} · ${formatDecimal(height, 1)} m high · ${signedGrade(slope)}${off}"
+    }
+    sayBeside(app, rect, x - 6.0, rect.y - 14.0, said, wrong)
+}
+
+/** Where along [line] the road under the pointer in the view is; below 0 where it is another. */
+func hoverAlong(studio: Studio!, line: ProfileLine&): Double {
+    fin tool = studio.roadTool.&
+    if tool.hover.key == "" || tool.hover.node then return -1.0
+    fin net = borrowResource<RoadNet>(studio.scene)
+    for piece in line.pieces then if piece.key == tool.hover.key {
+        fin segment = net.segments[piece.segment].&
+        return piece.outside(segment.curve.distanceTo(segment.measure, tool.hoverPart))
+    }
+    return -1.0
+}
+
+// ── The pointer ─────────────────────────────────────────────────────────
+
+/** A hand means the road within so many points of it, and a held height within so many along it. */
+inline fin profileHand: Double = 11.0
+
+/** Taking hold of the road, choosing a stretch of it, or looking at it closer. */
+func profilePointer(studio: Studio!, rect: ViewRect&, input: FrameInput&): Bool {
+    if studio.roadProfile.line.pieces.size == 0 || !hasResource<RoadNet>(studio.scene) then return false
+    let profile: RoadProfileView! = studio.roadProfile
+    fin scale = scaleOf(profile, rect)
+    fin along = clamp(scale.alongAt(input.x), 0.0, profile.line.length)
+    profile.over = if rect.contains(input.x, input.y) || profile.grip != .Nothing then along else -1.0
+    if profile.grip != .Nothing then return dragProfile(studio, scale, input, along)
+    if !rect.contains(input.x, input.y) then return false
+    if input.scrollX != 0.0 || input.scrollY != 0.0 || input.pinch != 0.0 {
+        zoomProfile(profile, input, along, scale)
+        return true
+    }
+    if !input.pressed then return false
+    profile.pressedX = input.x
+    profile.pressedY = input.y
+    fin height = profile.line.heightAt(borrowResource<RoadNet>(studio.scene), along)
+    if absValue(scale.y(height) - input.y) < profileHand then return holdProfile(studio, scale, input, along)
+    profile.grip = .Stretch
+    profile.from = along
+    profile.to = along
+    studio.viewDrag = 11
+    studio.changed()
+    return true
+}
+
+func zoomProfile(profile: RoadProfileView!, input: FrameInput&, along: Double, scale: ProfileScale) {
+    fin seen = profile.right - profile.left
+    // Two fingers move it sideways as they move it anywhere else; a wheel, or fingers up and down, bring it closer.
+    fin closer = exp(input.scrollY * (if input.preciseScroll then -0.0015 else -0.09)) / (1.0 + input.pinch)
+    fin wide = clamp(seen * closer, min(20.0, profile.line.length), profile.line.length)
+    fin part = (along - profile.left) / max(seen, 0.001)
+    profile.left = clamp(along - part * wide - input.scrollX / scale.along, 0.0, profile.line.length - wide)
+    profile.right = profile.left + wide
+}
+
+/** Takes hold of the node, the held height or the road at the pointer, which is [along] the line. */
+func holdProfile(studio: Studio!, scale: ProfileScale, input: FrameInput&, along: Double): Bool {
+    fin line = studio.roadProfile.line.clone()
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin reach = profileHand / scale.along
+    for one in nodesAlong(net, line) {
+        if absValue(one.0 - along) > reach then continue
+        fin key = net.nodes[one.1].key
+        takeHold(studio, .(key, true), .Height, 0.0, line.heightAt(net, one.0), input)
+        return true
+    }
+    fin on = line.at(along)
+    fin piece = line.pieces[on.piece].&
+    fin segment = net.segments[piece.segment].&
+    fin pin = segment.marks.pinNear(on.along, reach)
+    if pin >= 0 {
+        fin held = segment.marks.pins[pin]
+        takeHold(studio, .(piece.key), .Pin, held.along, held.height, input)
+        return true
+    }
+    if segment.marks.lockAt(on.along) >= 0 {
+        studio.message("It is locked there: let go of it first")
+        return true
+    }
+    takeHold(studio, .(piece.key), .Rise, on.along, segment.heights.heightAt(on.along), input)
+    return true
+}
+
+/** The hand has what is called [pick] in the profile, as [grip], where it is [height] high. */
+func takeHold(studio: Studio!, pick: RoadPick, grip: RoadGrip, along: Double, height: Double, input: FrameInput&) {
+    fin holders = holdersOf(studio.scene, pick.key, pick.node)
+    if holders.size == 0 then return
+    // The road stays selected while the hand has one of its nodes.
+    if !pick.node then studio.select(holders[0])
+    let tool: RoadTool! = studio.roadTool
+    tool.mode = .Hand
+    tool.grip = grip
+    tool.held = pick.clone()
+    tool.heldAlong = along
+    tool.inProfile = true
+    tool.profileHeight = height
+    tool.moving = false
+    tool.holds = false
+    tool.click = false
+    tool.asked++
+    studio.roadProfile.grip = .Height
+    studio.roadProfile.heldHeight = height
+    studio.viewDrag = 11
+}
+
+func dragProfile(studio: Studio!, scale: ProfileScale, input: FrameInput&, along: Double): Bool {
+    let profile: RoadProfileView! = studio.roadProfile
+    let tool: RoadTool! = studio.roadTool
+    if profile.grip == .Stretch {
+        profile.to = along
+        if input.down then return true
+        fin from = min(profile.from, profile.to)
+        fin to = max(profile.from, profile.to)
+        // Less than a hand's width is a click beside the road: it chooses nothing.
+        fin meant = (to - from) * scale.along > 5.0
+        profile.from = if meant then from else 0.0
+        profile.to = if meant then to else 0.0
+        profile.grip = .Nothing
+        studio.viewDrag = 0
+        studio.changed()
+        return true
+    }
+    if input.down {
+        if absValue(input.y - profile.pressedY) > 3.0 then tool.moving = true
+        fin height = profile.heldHeight + (profile.pressedY - input.y) / scale.up
+        if tool.moving && height != tool.profileHeight {
+            // To five centimetres: closer nobody means it with a hand.
+            tool.profileHeight = (round(height * 20.0) as Double) / 20.0
+            tool.asked++
+        }
+        return true
+    }
+    profile.grip = .Nothing
+    studio.viewDrag = 0
+    tool.release = true
+    tool.asked++
+    return true
+}
+
+/** [slope] as a number to read, with its sign: up along the profile, or down. */
+func signedGrade(slope: Double): String =
+    "${if slope > 0.0005 then "+" else if slope < -0.0005 then "−" else ""}${grade(absValue(slope))}"

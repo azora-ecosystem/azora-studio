@@ -41,7 +41,7 @@ case "$MODE" in
             "$ROOT/src/viewport.az" "$ROOT/src/code.az" "$ROOT/src/commands.az" "$ROOT/src/projectbrowser.az" \
             "$ROOT/src/landscape.az" "$ROOT/src/pluginapi.az" "$ROOT/src/worldtools.az" "$ROOT/src/foliagetool.az" "$ROOT/src/decaltool.az" \
             "$ROOT/src/roadstate.az" "$ROOT/src/roadlibrary.az" "$ROOT/src/roadtool.az" "$ROOT/src/roadview.az" \
-            "$ROOT/src/roadsection.az" "$ROOT/src/roadnode.az" "$ROOT/src/roadlanes.az" "$ROOT/src/roadbar.az" "$ROOT/src/roadnodepanel.az" "$ROOT/src/roadpanel.az" "$ROOT/src/roadconvert.az" "$ROOT/src/forge.az" "$ROOT/src/sam.az" "$ROOT/src/assistant.az" "$ROOT/src/os.az" "$ROOT/src/materials.az" "$ROOT/src/plugins.az" "$ROOT/src/menubar.az" "$ROOT/src/play.az" "$BUILD/project/src/" ;;
+            "$ROOT/src/roadwatch.az" "$ROOT/src/roaddraw.az" "$ROOT/src/roadheights.az" "$ROOT/src/roadprofile.az" "$ROOT/src/roadheightpanel.az" "$ROOT/src/roadsection.az" "$ROOT/src/roadnode.az" "$ROOT/src/roadlanes.az" "$ROOT/src/roadbar.az" "$ROOT/src/roadnodepanel.az" "$ROOT/src/roadpanel.az" "$ROOT/src/roadconvert.az" "$ROOT/src/maps.az" "$ROOT/src/forge.az" "$ROOT/src/sam.az" "$ROOT/src/assistant.az" "$ROOT/src/os.az" "$ROOT/src/materials.az" "$ROOT/src/plugins.az" "$ROOT/src/menubar.az" "$ROOT/src/play.az" "$BUILD/project/src/" ;;
     workspace-probe|model-probe)
         cp "$ROOT/src/scene.az" "$ROOT/src/workspace.az" "$ROOT/src/problems.az" "$BUILD/project/src/" ;;
 esac

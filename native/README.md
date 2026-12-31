@@ -201,6 +201,33 @@ that leaves (○) to connect them, and again to part them; click a connection to
 it away or to forbid the turn. A lane, its street or all of them can be automatic
 again.
 
+### Heights
+
+A road goes with the land. Raise a hill under it with the land's own brushes and it
+climbs while the brush moves, no steeper than its type allows, with cuts, banks and
+walls where they are needed; the brush says how steep it gets. One undo takes back
+the land and the roads. Nothing has to be opened or pressed for that.
+
+Whoever wants a road otherwise selects it:
+
+| | |
+| --- | --- |
+| Drag the arrow on a street | holds it at that height there: an orange pin |
+| Drag a pin, Backspace | another height; let it go |
+| **Goes with the land**, **Lock**, **Hold its middle** | for all of the street, or the stretch that is chosen |
+| **On its left**, **On its right** | a bank, a wall, or as it needs |
+| **One height**, among what ends go to | draws around a hill without a climb |
+| **From the side…** | the road from the side |
+
+**Road Profile** shows a street and all that goes on from it as one line: the land,
+cuts and fills, slopes with their numbers, pins, locks, bridges, tunnels, and roads
+above and below with the room there is. Click on the line and drag to hold a height,
+drag beside it to choose a stretch, scroll to look closer. What is pointed at in one
+is marked in the other.
+
+What cannot be is refused with the reason, or listed in the panel with **Show the
+next**, which goes there.
+
 Everything there is as a command, so scripts and the assistant can do it:
 
 | Command | |
@@ -221,9 +248,14 @@ Everything there is as a command, so scripts and the assistant can do it:
 | `laneSelect x z`, `laneForbid`, `laneAutomatic lane` (`street`, `all`) | one lane; no turn there; to the streets again |
 | `sectionOpen`, `sectionCopy Name`, `sectionAdd Bike`, `sectionSet width 1.8` | the cross-section |
 | `roadsConvert` | old roads into streets |
+| `roadPin x z 12`, `roadLetGo x z`, `roadHold x z` | holds a height at a place, lets go of it; a node or a street stays as high as it is |
+| `roadFollow x z`, `roadLock x z x z` | goes with the land again; stays as it is from here to there |
+| `roadBeyond Left Wall x z x z` (`Right`, `Both`; `Bank`, `Automatic`) | what is beside a stretch |
+| `roadProfile`, `profileStretch 20 80`, `profileWhole` | from the side; a stretch of it, or all |
+| `roadProblem`, `roadForgetLost` | goes to the next that is wrong; forgets marks without a place |
 
-`tests/roads.sh` and `tests/intersections.sh` drive all of this as a person would and
-read the saved files. With `AZORA_STUDIO_TRACE=1` Studio prints what it says at the
+`tests/roads.sh`, `tests/intersections.sh` and `tests/road-land.sh` drive all of this as
+a person would and read the saved files. With `AZORA_STUDIO_TRACE=1` Studio prints what it says at the
 bottom, and where the words of the bar are.
 
 ## Services and qualification

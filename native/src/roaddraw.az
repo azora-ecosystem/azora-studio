@@ -1,0 +1,121 @@
+/** Roads over Studio's view: their outlines, what is set along them, and words beside the pointer. */
+module studio.roaddraw
+
+import std.math
+import std.traits::Clone
+import engine.core
+import engine.ecs
+import engine.math
+import engine.scene
+import engine.gizmos
+import engine.gpu.draw
+import engine.roads.curve
+import engine.roads.edit
+import engine.roads.heightchecks
+import engine.roads.following
+import engine.roads.marks
+import engine.roads.network
+import engine.roads.profile
+import engine.roads.solve
+import engine.roads.types
+import studio.roadstate
+import studio.state
+import studio.theme
+
+/** The lines along the edges of street [key] of the world, if it is there. */
+func outlineKey(app: App!, studio: Studio&, viewProj: Mat4&, rect: ViewRect&, key: String, color: Rgba) {
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin at = net.segmentAt.getOrDefault(key, -1)
+    if at < 0 || !net.segments[at].solved || net.segments[at].typeRow < 0 then return
+    fin segment = net.segments[at].&
+    outline(app, viewProj, rect, segment.curve, segment.measure, segment.heights,
+        borrowResource<RoadTypes>(studio.scene).known[segment.typeRow].type.width * 0.5, color)
+}
+
+/** Lines along both edges of a street and across its ends. */
+func outline(app: App!, viewProj: Mat4&, rect: ViewRect&, curve: RoadCurve&, measure: CurveMeasure&,
+    heights: RoadHeights&, half: Double, color: Rgba) {
+    fin steps = clamp(ceil(measure.length / 4.0) as Int, 2, 200)
+    var left: Vec3 = .(0.0, 0.0, 0.0)
+    var right: Vec3 = .(0.0, 0.0, 0.0)
+    for k: Int in 0..(steps) {
+        fin along = measure.length * (k as Double) / (steps as Double)
+        fin a = besideRoad(curve, measure, heights, along, -half)
+        fin b = besideRoad(curve, measure, heights, along, half)
+        if k == 0 || k == steps then app.worldLine(viewProj, rect, a, b, 2.0, color)
+        if k > 0 {
+            app.worldLine(viewProj, rect, left, a, 2.0, color)
+            app.worldLine(viewProj, rect, right, b, 2.0, color)
+        }
+        left = a.clone()
+        right = b.clone()
+    }
+}
+
+/** Lines are drawn so far above a road, in metres, or it would hide them. */
+inline fin aboveRoad: Double = 0.25
+
+/** A place [aside] metres to the right of the middle of a street, a little above it. */
+func besideRoad(curve: RoadCurve&, measure: CurveMeasure&, heights: RoadHeights&, along: Double,
+    aside: Double): Vec3 {
+    fin part = curve.partAt(measure, along)
+    fin at = curve.pointAt(part).plus(curve.wayAt(part).right, aside)
+    return .(at.x, heights.heightAt(along) + aboveRoad, at.z)
+}
+
+/** A line from [from] to [to] along a street, [aside] metres to the right of its middle. */
+func drawAlong(app: App!, viewProj: Mat4&, rect: ViewRect&, segment: NetSegment&, from: Double, to: Double,
+    aside: Double, width: Double, color: Rgba) {
+    fin steps = clamp(ceil((to - from) / 4.0) as Int, 1, 200)
+    var last = besideRoad(segment.curve, segment.measure, segment.heights, from, aside)
+    for k: Int in 1..(steps) {
+        fin next = besideRoad(segment.curve, segment.measure, segment.heights,
+            from + (to - from) * (k as Double) / (steps as Double), aside)
+        app.worldLine(viewProj, rect, last, next, width, color)
+        last = next.clone()
+    }
+}
+
+/** What is set along the [i]th street of the network: locks on it, walls and banks at its edges. */
+func drawMarksOf(app: App!, studio: Studio&, viewProj: Mat4&, rect: ViewRect&, i: Int) {
+    fin segment = borrowResource<RoadNet>(studio.scene).segments[i].&
+    if segment.typeRow < 0 then return
+    fin half = borrowResource<RoadTypes>(studio.scene).known[segment.typeRow].type.width * 0.5
+    for lock in segment.marks.locks
+        then drawAlong(app, viewProj, rect, segment, lock.from, lock.to, 0.0, 3.0, studioTheme.yellow.withAlpha(0.85))
+    for bank in segment.marks.banks {
+        fin color = if bank.kind == .Wall then studioTheme.orange else studioTheme.green
+        for right in [false, true] {
+            if bank.side == (if right then RoadSide.Left else RoadSide.Right) then continue
+            drawAlong(app, viewProj, rect, segment, bank.from, bank.to, if right then half + 0.6 else -half - 0.6, 3.5,
+                color)
+        }
+    }
+}
+
+/** The roads that go along with the brush while it moves, and how steep they are by now. */
+func drawFollowing(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) {
+    if !studio.landBrush.shaping || !hasResource<RoadNet>(studio.scene) then return
+    fin keys = changedStreets(studio.scene)
+    if keys.size == 0 then return
+    var steepest: Double = 0.0
+    for key in keys {
+        outlineKey(app, studio, viewProj, rect, key, studioTheme.yellow.withAlpha(0.6))
+        fin net = borrowResource<RoadNet>(studio.scene)
+        fin at = net.segmentAt.getOrDefault(key, -1)
+        if at >= 0 then steepest = max(steepest, net.segments[at].heights.steepest)
+    }
+    if !studio.pluginHit.valid then return
+    fin at = project(viewProj, rect, .(studio.pluginHit.x, studio.pluginHit.y, studio.pluginHit.z))
+    fin count = if keys.size == 1 then "A road goes" else "${keys.size} roads go"
+    if at.visible then sayBeside(app, rect, at.x, at.y, "${count} along · up to ${grade(steepest)}", false)
+}
+
+func sayBeside(app: App!, rect: ViewRect&, x: Double, y: Double, text: String, wrong: Bool) {
+    fin width = app.uiTextWidth(text, 12.0) + 18.0
+    fin left = clamp(x + 18.0, rect.x + 4.0, max(rect.x + rect.width - width - 4.0, rect.x + 4.0))
+    fin top = clamp(y + 20.0, rect.y + 4.0, max(rect.y + rect.height - 28.0, rect.y + 4.0))
+    fin color = if wrong then studioTheme.red else studioTheme.text
+    app.uiRoundRect(left, top, width, 24.0, 7.0, 0.04, 0.04, 0.05, 0.82)
+    app.uiTextColored(text, left + 9.0, top + (24.0 - app.uiTextHeight(12.0)) * 0.5, 12.0, color.r, color.g, color.b)
+}

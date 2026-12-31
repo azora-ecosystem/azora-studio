@@ -1,0 +1,102 @@
+/** What is wrong with the heights of roads, and what is said of them in numbers. */
+module studio.roadwatch
+
+import std.math
+import std.traits::Clone
+import engine.core
+import engine.ecs
+import engine.math
+import engine.scene
+import engine.roads.checks
+import engine.roads.edit
+import engine.roads.heightchecks
+import engine.roads.network
+import engine.roads.profileline
+import engine.roads.sketch
+import engine.roads.solve
+import studio.roadstate
+import studio.state
+
+// ── What is wrong ───────────────────────────────────────────────────────
+
+/** Looks again at what is wrong with the heights of roads, if they are others than the last time. */
+func watchHeights(studio: Studio!) {
+    let tool: RoadTool! = studio.roadTool
+    if tool.draft.shown.size == 0 && tool.watch.look(studio.scene) then studio.changed()
+}
+
+/**
+ * Those faults that nobody would want to have, and that are not there without what is shown, on the streets that it
+ * changes and on its [followers].
+ */
+func heavyFaults(studio: Studio!, followers: Array<String>&): Array<HeightCheck> {
+    let tool: RoadTool! = studio.roadTool
+    var found: Array<HeightCheck> = []
+    if !hasResource<RoadNet>(studio.scene) then return take found
+    var known: Array<String> = []
+    for check in tool.watch.all() then if check.heavy then known.add(check.street)
+    var keys = followers.clone()
+    for i in 0..<tool.sketch.streets.size
+        then if tool.sketch.streetChanged(i) && !tool.sketch.streets[i].gone then keys.add(tool.sketch.streets[i].key)
+    for key in keys {
+        if known.contains(key) then continue
+        fin at = borrowResource<RoadNet>(studio.scene).segmentAt.getOrDefault(key, -1)
+        if at < 0 then continue
+        for check in heightChecks(studio.scene, at) then if check.heavy then found.add(check.clone())
+    }
+    return take found
+}
+
+// ── In numbers ──────────────────────────────────────────────────────────
+
+/** What is said of streets: how long, how steep and how far off the land they are. */
+pack RoadFacts derives Clone {
+    var length: Double = 0.0
+    var steepest: Double = 0.0
+    var earth: EarthMoved = .()
+}
+
+/** The streets called [keys] as they are solved. */
+func factsOf(world: World!, keys: Array<String>&): RoadFacts {
+    var facts: RoadFacts = .()
+    if !hasResource<RoadNet>(world) then return take facts
+    for key in keys {
+        fin i = borrowResource<RoadNet>(world).segmentAt.getOrDefault(key, -1)
+        if i < 0 then continue
+        facts.length += borrowResource<RoadNet>(world).segments[i].length
+        facts.steepest = max(facts.steepest, borrowResource<RoadNet>(world).segments[i].heights.steepest)
+        fin one = earthOf(world, i)
+        facts.earth.cut += one.cut
+        facts.earth.fill += one.fill
+        facts.earth.deepest = max(facts.earth.deepest, one.deepest)
+        facts.earth.highest = max(facts.earth.highest, one.highest)
+        facts.earth.bridged += one.bridged
+        facts.earth.tunnelled += one.tunnelled
+    }
+    return take facts
+}
+
+/** What [earth] is, in words, as far as it is worth one. */
+func earthText(earth: EarthMoved): String {
+    var text = ""
+    if earth.deepest > 0.4 then text += " · cut ${metres(earth.deepest)}"
+    if earth.highest > 0.4 then text += " · fill ${metres(earth.highest)}"
+    if earth.bridged > 1.0 then text += " · bridge ${formatDecimal(earth.bridged, 0)} m"
+    if earth.tunnelled > 1.0 then text += " · tunnel ${formatDecimal(earth.tunnelled, 0)} m"
+    return text
+}
+
+/** How many roads go along with a change, in words. */
+func followText(count: Int): String =
+    if count == 0 then "" else if count == 1 then " · 1 more road goes along" else " · ${count} more roads go along"
+
+/** How high the selected node is, or the held height that was chosen on the selected street. */
+func heldHeight(studio: Studio&): Double {
+    fin pick = studio.roadTool.pick.&
+    if pick.key == "" || !hasResource<RoadNet>(studio.scene) then return 0.0
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin at = (if pick.node then net.nodeAt else net.segmentAt).getOrDefault(pick.key, -1)
+    if at < 0 then return 0.0
+    if pick.node then return net.nodes[at].place.y
+    return net.segments[at].heights.heightAt(max(studio.roadTool.pin, 0.0))
+}

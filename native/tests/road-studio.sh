@@ -50,12 +50,14 @@ print(*re.search(r"\[" + re.escape(sys.argv[1]) + r"\*? (\d+ \d+)\]", shown).gro
 P
 }
 
-# at X Z: the point of the window where that place of the flat land is seen.
+# at X Z [Y [ARROW]]: the point of the window where that place is seen, on the flat land or Y metres above it; with an
+# ARROW, the head of the one that stands there on a road and is so many times as long as it is far away.
 at() {
-    python3 - "$1" "$2" <<'P'
+    python3 - "$1" "$2" "${3:-0}" "${4:-0}" <<'P'
 import math, sys
-x, z = float(sys.argv[1]), float(sys.argv[2]) - 110
-lean, up = math.radians(35), -70
+x, z, y, arrow = float(sys.argv[1]), float(sys.argv[2]) - 110, float(sys.argv[3]), float(sys.argv[4])
+lean, up = math.radians(35), y - 70
+up += arrow * math.sqrt(x * x + z * z + up * up)
 ahead = up * -math.sin(lean) - z * math.cos(lean)
 above = up * math.cos(lean) - z * math.sin(lean)
 scale = 558 / 2 / math.tan(math.radians(53) / 2)

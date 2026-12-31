@@ -24,6 +24,9 @@ words() {
     studio toggled "$pick click $(bar "Turn lanes" crossing); wait 20; click $(bar "Curbs out" crossing); wait 20;"
     from crossing
     studio through "$pick click $(bar "Median through" crossing); wait 30;"
+    from crossing
+    studio bare "$pick click $(bar "Markings" crossing); wait 40; $aside"
+    studio marked "$pick click $(bar "Markings" bare); wait 40; $aside"
 }
 
 # One corner and one street, and then the same intersection as a roundabout.
@@ -97,6 +100,8 @@ arms = {one["arm"]: one for one in at("toggled")["arms"]}
 check("without lanes to wait in, and with curbs that come forward", len(arms) == 4
       and all(one.get("builtOut") for one in arms.values()) and arms[east]["waiting"] == arms[west]["waiting"] == 0)
 check("a median goes on through", at("through").get("closed") is True)
+check("a word of the bar leaves it without paint, and paints it again", at("bare") == {"bare": True}
+      and not net["marked"].set)
 
 corner = at("corner")["corners"]
 check("the mark of a corner drags that one alone", len(corner) == 1 and 12 < corner[0]["radius"] < 30

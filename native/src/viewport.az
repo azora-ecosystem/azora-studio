@@ -40,6 +40,7 @@ import studio.worldtools
 import studio.foliagetool
 import studio.decaltool
 import studio.roadbar
+import studio.roaddraw
 import studio.roadstate
 import studio.roadview
 import engine.decals
@@ -339,7 +340,8 @@ func pickMarker(studio: Studio!, viewProj: Mat4&, rect: ViewRect&, x: Double, y:
  * animation keys. Other tools edit transforms at rest. */
 func hasPoseHandles(studio: Studio!, node: Entity): Bool {
     if studio.foliageBrush.mode != 0 || studio.decalBrush.active || studio.pluginTool != "" || studio.tool == 0 ||
-        !studio.scene.isAlive(node) || studio.roadTool.mode != .Hand || isRoadPart(studio.scene, node) then return false
+        !studio.scene.isAlive(node) || studio.roadTool.mode != .Hand || isRoadPart(studio.scene, node) ||
+        isRoadMark(studio.scene, node) then return false
     if studio.poseMode == 0 || !studio.poseRig.isValid || rigOwner(studio.scene,node) != studio.poseRig then return true
     return studio.poseMode == 1 && studio.tool == 1 && storageHas<LimbIK>(ensureStorage(studio.scene),node)
 }
@@ -642,8 +644,11 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
     if !studio.scene.isAlive(hit) then hit = pickMesh(app, studio, studio.camera.ray(rect, input.x, input.y))
     studio.select(hit)
     if studio.scene.isAlive(hit) { studio.message("Selected ${studio.nameOf(hit)}") }
-    if studio.roadTool.pick.key != "" && studio.mode3d
-        then gripRoad(studio, rect, input, if studio.roadTool.pick.node then .Node else .Street)
+    if studio.roadTool.pick.key != "" && studio.mode3d {
+        // Its arrow stands where it was picked.
+        studio.roadTool.liftPart = studio.roadTool.heldPart
+        gripRoad(studio, rect, input, if studio.roadTool.pick.node then .Node else .Street)
+    }
     return true
 }
 
@@ -865,7 +870,8 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     // Decals are laid by the depth of the scene, so the scene is drawn apart from the window.
     fin layered = app.gpu.layered
     app.gpu.layered = !portrait && showsDecals(studio)
-    app.gpu.offscreenScene = water || app.gpu.layered
+    if lit && !portrait then app.applyLens(studio.scene)
+    app.gpu.offscreenScene = water || app.gpu.layered || app.gpu.farBlur > 0.0
     // What the pointer drags about counts as standing still, so that decals lie on it.
     app.gpu.sceneMeshes.settles = true
     app.beginScenePass()
@@ -983,11 +989,10 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
         while app.nextLampShadow(studio.scene, studio.meshes)
             then dispatchEditor(studio.systems, .RenderLampShadow, frame)
     }
-    var cascade = app.beginSunCascade()
-    if cascade.open {
+    var cascade: SunCascade = .()
+    while app.nextSunCascade(cascade) {
         app.drawSceneCasters(studio.scene, studio.meshes)
         dispatchEditor(studio.systems, .RenderShadow, frame)
-        app.endSunCascade(cascade)
     }
     if portrait then app.drawSkinnedMeshes(studio.scene,app.gpu.fusion.root,studio.portraitPreview)
     else {
@@ -1025,6 +1030,8 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     app.gpu.resolveSharpness = sharpness
     app.gpu.reflectWater = reflectWater
     app.gpu.offscreenScene = offscreen
+    // The lens is the edited scene's, not the interface's.
+    app.gpu.farBlur = 0.0
     app.gpu.detailShadowsOnly = detailOnly
     if portrait {
         app.clearScissor()
@@ -1035,6 +1042,7 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     if studio.scene.isAlive(selected) then boundsLines(app, studio, selected, viewProj, rect, studioTheme.accent.withAlpha(0.9))
     drawMarkers(app, studio, viewProj, rect)
     app.drawPluginBrush(studio, viewProj, rect, studioTheme.accent)
+    drawFollowing(app, studio, viewProj, rect)
     drawFoliageBrush(app,studio,viewProj,rect)
     drawDecalBrush(app,studio,viewProj,rect)
     drawRoadTool(app,studio,viewProj,rect)

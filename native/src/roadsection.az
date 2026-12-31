@@ -13,6 +13,7 @@ import engine.platform
 import engine.scene
 import engine.scene.io
 import engine.roads.network
+import engine.roads.streetpaint::{coatColor, wearOf}
 import engine.roads.tiledrawing
 import engine.roads.types
 import engine.ui.compose
@@ -244,7 +245,10 @@ func sectionTurn(studio: Studio!, call: Invocation&) {
     changeStrips(studio, take type, if call.text == "all" then "turn road type round" else "turn strip round")
 }
 
-/** Sets a choice of the chosen strip: `surface Paving`, `line Dashed`, `paint Yellow`, `use Bike`. */
+/**
+ * Sets a choice of the chosen strip: `surface Paving`, `line Dashed`, `paint Yellow`, `use Bike`, `coat Red`,
+ * `sign BicycleArrow`.
+ */
 @Command
 func sectionChoose(studio: Studio!, call: Invocation&) {
     fin at = chosenStrip(studio.roadSection)
@@ -259,6 +263,8 @@ func sectionChoose(studio: Studio!, call: Invocation&) {
         "line" { strip.line = lineNamed(value) catch strip.line }
         "paint" { strip.paint = paintNamed(value) catch strip.paint }
         "use" { strip.use = useNamed(value) catch strip.use }
+        "coat" { strip.coat = coatNamed(value) catch strip.coat }
+        "sign" { strip.sign = signNamed(value) catch strip.sign }
         else { }
     }
     changeStrips(studio, take type, "change ${name}")
@@ -277,6 +283,8 @@ func sectionNumber(studio: Studio&, name: String): Double {
         "lineWidth" then strip.lineWidth
         "dash" then strip.dash
         "gap" then strip.gap
+        "signEvery" then strip.signEvery
+        "wear" then wearOf(strip) * 100.0
         else 0.0
     }
 }
@@ -295,6 +303,8 @@ func setSectionNumber(studio: Studio!, name: String, value: Double) {
             "lineWidth" { strip.lineWidth = clamp(value, 0.02, 1.0) }
             "dash" { strip.dash = clamp(value, 0.1, 100.0) }
             "gap" { strip.gap = clamp(value, 0.0, 100.0) }
+            "signEvery" { strip.signEvery = clamp(value, 1.0, 1000.0) }
+            "wear" { strip.wear = clamp(value, 0.0, 100.0) * 0.01 }
             else { }
         }
     }
@@ -411,6 +421,20 @@ react func (anchor: Anchor!).stripFields(studio: Studio&, app: App&, strip: Road
                 }
             }
         }
+        for coat in ["None", "Red", "Green"] then PressText("sectionChoose", app, "coat ${coat}",
+            if coat == "None" then "No coat" else "${coat} coat", sceneCaseName("${strip.coat}") == coat,
+            key: "coat-${coat}")
+        for sign in ["None", "Bicycle", "BicycleArrow", "Walker", "WalkerArrow", "Arrow"]
+            then PressText("sectionChoose", app, "sign ${sign}", if sign == "None" then "No sign" else fieldLabel(sign),
+            sceneCaseName("${strip.sign}") == sign, key: "sign-${sign}")
+        fin numbers: Array<(String, String)> = if strip.sign == .None then [("wear", "Wear %")]
+            else [("wear", "Wear %"), ("signEvery", "Every m")]
+        for field in numbers {
+            Row(modifier: ::size(118.0, 24.0), spacing: 4.0, key: "field-${field.0}") {
+                Label(field.1, app, studioTheme.muted, size: 12.0, key: "caption")
+                NumberField("RoadSection", field.0, 0, sectionNumber(studio, field.0), studio.focus, key: "value")
+            }
+        }
     }
 }
 
@@ -481,6 +505,11 @@ func drawSection(app: App!, studio: Studio!, rect: ViewRect&) {
         fin top = view.base - up
         app.uiRect(x, top, wide, 14.0 + up, color.x, color.y, color.z, 1.0)
         app.uiRect(x, top, wide, 2.0, color.x * 1.4, color.y * 1.4, color.z * 1.4, 1.0)
+        if strip.coat != .None {
+            // Thicker than it is, or nobody would see it; and as light as the screen has it.
+            fin coat = coatColor(strip.coat)
+            app.uiRect(x, top, wide, 4.0, sqrt(coat.r), sqrt(coat.g), sqrt(coat.b), 1.0)
+        }
         app.uiRect(x, top, 1.0, 14.0 + up, 0.0, 0.0, 0.0, 0.35)
         if i == section.strip {
             fin c = studioTheme.accent

@@ -9,8 +9,11 @@ import engine.math
 import engine.roads.checks
 import engine.roads.curve
 import engine.roads.edit
+import engine.roads.heightchecks
 import engine.roads.lanes
+import engine.roads.marks
 import engine.roads.network
+import engine.roads.profileline
 import engine.roads.sketch
 import engine.roads.snapping
 import engine.roads.types
@@ -20,7 +23,9 @@ import engine.scene.cells
 enum RoadMode: Int { Hand(0) Straight(1) Curve(2) Free(3) Grid(4) Beside(5) Replace(6) Bulldoze(7) Round(8) }
 
 /** What of a road the pointer has hold of. */
-enum RoadGrip: Int { Nothing(0) Node(1) Street(2) Height(3) Start(4) End(5) Line(6) Corner(7) Lane(8) }
+enum RoadGrip: Int { Nothing(0) Node(1) Street(2) Height(3) Start(4) End(5) Line(6) Corner(7) Lane(8)
+    /** A height that is held along the street, or one that is only now taken hold of there. */
+    Pin(9) Rise(10) }
 
 /** A node or a street by its key: the entities it is in the scene come and go. */
 pack RoadPick derives Clone {
@@ -114,6 +119,16 @@ pack RoadTool {
     var grip: RoadGrip = .Nothing
     var held: RoadPick = .()
     var heldPart: Double = 0.0
+    /** How far along the held street what is lifted is, in metres; and by how much it is lifted already. */
+    var heldAlong: Double = 0.0
+    var heldRise: Double = 0.0
+    /** How high it is to be where the profile editor holds it, which knows no ray. */
+    var inProfile: Bool = false
+    var profileHeight: Double = 0.0
+    /** The held height that was chosen on the selected street, by how far along it is; below 0 for none. */
+    var pin: Double = -1.0
+    /** Where along the selected street the arrow stands that lifts it, as a part of its curve. */
+    var liftPart: Double = 0.5
     var pressedX: Double = 0.0
     var pressedY: Double = 0.0
     var moving: Bool = false
@@ -122,6 +137,7 @@ pack RoadTool {
     /** What is selected, and what is under the pointer. */
     var pick: RoadPick = .()
     var hover: RoadPick = .()
+    var hoverPart: Double = 0.0
 
     /** The roundabout that the tool for them makes. */
     var ring: Roundabout = .()
@@ -157,7 +173,19 @@ pack RoadTool {
      */
     var pieces: Array<Int> = []
     var faults: Array<StreetCheck> = []
+    /** What nobody would want of the heights that would come of it, which is not so now. */
+    var steep: Array<HeightCheck> = []
+    /** The streets that go along with those, by key. */
+    var followers: Array<String> = []
+    /** The line on the land that is as high as where the street comes from. */
+    var contour: Array<PlanPoint> = []
     var note: String = ""
+
+    /** What is wrong with the heights of the world's streets, and what was set along one and has no place any more. */
+    var watch: HeightWatch = .()
+    var lost: Array<LostMark> = []
+    /** Which of those the list was last asked for. */
+    var problem: Int = -1
 
     var types: Array<RoadChoice> = []
     var listed: Bool = false
@@ -184,12 +212,52 @@ pack RoadSection {
 
 enum SectionGrip: Int { Nothing(0) Strip(1) Border(2) }
 
+/** The selected street from the side, with all that it goes evenly on into. */
+pack RoadProfileView {
+    var line: ProfileLine = .()
+    /** What was said of it to whoever follows a script. */
+    var traced: String = ""
+    /** The street that it was made for, and what the land was looked at for. */
+    var key: String = ""
+    var looks: String = ""
+    /** For so many frames more it is on the screen: it is drawn in each. */
+    var fresh: Int = 0
+    /** The land under it, at even places from its start to its end, and what else crosses it. */
+    var land: Array<Double> = []
+    var crossings: Array<CrossingRoad> = []
+    /** What all that was found for. */
+    var print: Long = 0
+    /** The heights at its lower and its upper edge, and how far along the line its left and its right one are. */
+    var low: Double = 0.0
+    var high: Double = 10.0
+    var left: Double = 0.0
+    var right: Double = 0.0
+    /** Where the pointer is along the line; below 0 while it is not there. */
+    var over: Double = -1.0
+    /** A stretch of the line that was chosen; none while both are the same. */
+    var from: Double = 0.0
+    var to: Double = 0.0
+    var grip: ProfileGrip = .Nothing
+    var pressedX: Double = 0.0
+    var pressedY: Double = 0.0
+    /** The height that was taken hold of, before it was moved. */
+    var heldHeight: Double = 0.0
+}
+
+enum ProfileGrip: Int { Nothing(0) Height(1) Stretch(2) }
+
 /** Whether [entity] is a node or a street of the network. */
 func isRoadPart(world: World!, entity: Entity): Bool = world.isAlive(entity) &&
     (storageHas<RoadNode>(ensureStorage<RoadNode>(world), entity) ||
     storageHas<RoadSegment>(ensureStorage<RoadSegment>(world), entity))
 
+/** Whether [entity] says something of a stretch of a street: it is a held height, a lock or a bank. */
+func isRoadMark(world: World!, entity: Entity): Bool = world.isAlive(entity) && isMark(world, entity)
+
+/** What of the network [entity] is; of a mark, the street it is on. */
 func pickOf(world: World!, entity: Entity): RoadPick {
+    if isRoadMark(world, entity) && isRoadPart(world, world.getParent(entity))
+        then return pickOf(world, world.getParent(entity))
     if !isRoadPart(world, entity) then return .()
     if storageHas<RoadNode>(ensureStorage<RoadNode>(world), entity)
         then return .(storageGet<RoadNode>(ensureStorage<RoadNode>(world), entity).key, true)
@@ -222,10 +290,18 @@ impl RoadTool {
             self.revision = netRevision(world)
         }
         self.sketch.rollBack()
+        self.clear()
+        self.shown = -1
+    }
+
+    /** Nothing is said of what is shown any more. */
+    func !.clear() {
         self.pieces = []
         self.faults = []
+        self.steep = []
+        self.followers = []
+        self.contour = []
         self.note = ""
-        self.shown = -1
     }
 
     /** Has the plan be of [world] as it is, without what is shown. */
@@ -276,6 +352,9 @@ impl RoadTool {
         self.laneNode = ""
         self.lanes = .()
         self.link = -1
+        self.watch = .()
+        self.lost = []
+        self.problem = -1
         self.drop()
     }
 
@@ -290,9 +369,8 @@ impl RoadTool {
         self.release = false
         self.click = false
         self.dragged = -1.0
-        self.pieces = []
-        self.faults = []
-        self.note = ""
+        self.inProfile = false
+        self.clear()
         self.asked++
     }
 }

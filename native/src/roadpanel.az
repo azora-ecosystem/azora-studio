@@ -17,6 +17,7 @@ import engine.ui.docking
 import engine.ui.node
 import studio.fields
 import studio.panels
+import studio.roadheightpanel
 import studio.roadlibrary
 import studio.roadnodepanel
 import studio.roadsection
@@ -82,12 +83,14 @@ impl pack RoadPanel {
                 PressText("roadSnap", app, "angles", "Angles", tool.rules.angles, key: "angles")
                 PressText("roadSnap", app, "lengths", "Lengths", tool.rules.lengths, key: "lengths")
                 PressText("roadSnap", app, "grid", "Grid", tool.rules.grid, key: "grid")
+                PressText("roadSnap", app, "level", "One height", tool.rules.contour, key: "level")
             }
             for line in roadNumbers(tool) {
                 FieldLine(line.1, key: line.0) {
                     NumberField("RoadTool", line.0, 0, roadNumber(studio, line.0), studio.focus, key: "value")
                 }
             }
+            roadProblems(studio, app)
         }
     }
 }
@@ -148,6 +151,7 @@ react func (anchor: Anchor!).selectedRoad(studio: Studio&, app: App&) {
         PressText("roadRaise", app, "-1", "Lower", false, key: "lower")
         PressText("roadRemove", app, "", "Remove", false, key: "remove")
     }
+    anchor.heightsOfPick(studio, app)
     if row >= 0 {
         fin elevation = storageGetOrDefault<RoadElevation>(storageOf(studio.scene), entity, .())
         fin form = sceneCaseName("${elevation.form}")

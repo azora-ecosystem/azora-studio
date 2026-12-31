@@ -21,6 +21,8 @@ import engine.scene.terrain
 import engine.render.scene
 import studio.plugins
 import studio.landscape
+import studio.maps
+import studio.roadheights
 import studio.roadlanes
 import studio.roadlibrary
 import studio.roadnode
@@ -138,6 +140,11 @@ func saveSceneWorld(project: Long, path: String, world: World!): Bool {
 func saveSceneDocument(studio: Studio!): Bool {
     if !saveLands(studio) then return false
     if !saveRoadTypes(studio) then return false
+    fin map = saveMaps(studio.scene, studio.root, studio.scenePath)
+    if map != "" {
+        studio.notify("Could not write ${map}", 3)
+        return false
+    }
     if !saveSceneWorld(studio.editor.project, studio.scenePath, studio.scene) {
         studio.notify(azsError(), 3)
         return false
@@ -158,7 +165,7 @@ func fileSave(studio: Studio!, call: Invocation&): Unit {
     for i in 0..<studio.sceneTabs.size {
         let tab: SceneTab! = studio.sceneTabs[i]
         if tab.path == studio.scenePath || !tab.dirty then continue
-        if !saveSceneWorld(studio.editor.project, tab.path, tab.world) {
+        if saveMaps(tab.world, studio.root, tab.path) != "" || !saveSceneWorld(studio.editor.project, tab.path, tab.world) {
             studio.notify(azsError(), 3)
             return
         }
@@ -222,6 +229,10 @@ func editDuplicate(studio: Studio!, call: Invocation&): Unit {
         studio.message("Draw another road with the Roads tool; Parallel puts one beside this")
         return
     }
+    if isRoadMark(studio.scene, selected) {
+        studio.message("Set another on its road: with its arrow, or in the Road Profile")
+        return
+    }
     fin copy = spawnFromAzon(studio.scene, studio.snapshot(selected), studio.scene.getParent(selected))
     if storageHas<Name>(ensureStorage(studio.scene), copy) {
         fin name = storageGet<Name>(ensureStorage(studio.scene), copy).value
@@ -249,12 +260,22 @@ func editDelete(studio: Studio!, call: Invocation&): Unit {
         return
     }
     if isRoadPart(studio.scene, selected) {
+        // Whoever chose a height that is held on a road means that, and not the road.
+        if studio.roadTool.pin >= 0.0 {
+            roadLetGo(studio, .())
+            studio.roadTool.pin = -1.0
+            return
+        }
         when {
             // Whoever has a connection, a corner or a street of an intersection in hand does not mean all of it.
             studio.roadTool.connects { laneDisconnect(studio, .()) }
             studio.roadTool.chosen != .Whole { nodeAutomatic(studio, .()) }
             else { roadRemove(studio, .()) }
         }
+        return
+    }
+    if isRoadMark(studio.scene, selected) {
+        removeRoadMark(studio, selected)
         return
     }
     if storageHas<RoadGroup>(ensureStorage<RoadGroup>(studio.scene), selected) {
@@ -787,6 +808,7 @@ func componentAdd(studio: Studio!, call: Invocation&): Unit {
     }
     if !pluginComponent then addComponent(studio.scene, selected, call.text)
     if endsWith(call.text, "WorldRecipe") then giveNetwork(studio, selected)
+    if endsWith(call.text, "TunnelInterior") then bringTunnels(studio)
     studio.record(selected, before, studio.scene.getParent(selected).id, "add ${call.text}")
     studio.message("Added ${call.text}")
 }

@@ -11,6 +11,7 @@ import engine.landscape.field
 import engine.landscape.files
 import engine.math
 import engine.math.mat
+import engine.roads.following
 import engine.scene
 import engine.scene.ground
 import engine.scene.transforms
@@ -147,7 +148,7 @@ func landPointer(studio: Studio!, entity: Entity, phase: String, ray: Ray&, seco
         fin scale = v3length(.(model.m00, model.m10, model.m20))
         studio.pluginHit = .(true, at.x, at.y, at.z, up.x, up.y, up.z, landRadius(studio, entity) * scale,
             distance: hit.distance)
-        lookAtLand(studio.scene, brushEye, at)
+        lookAtLand(studio.scene, brushEye, at, patient: true)
     }
     if phase == "begin" then beginStroke(studio, entity, local)
     if (phase == "begin" || phase == "drag") && studio.landBrush.land == entity
@@ -167,7 +168,10 @@ func beginStroke(studio: Studio!, entity: Entity, local: Ray&) {
     fin under = landUnder(studio, entity, local, sculpted: true)
     if !under.found then return
     fin level = studio.pluginTool == "flatten" && landSetting(studio, "flattenSlope", 0.0) < 0.5
+    studio.roadTool.rest(studio.scene)
+    beginShaping(studio.scene)
     let brush: LandBrush! = studio.landBrush
+    brush.shaping = true
     brush.land = entity
     brush.plane = under.point.clone()
     brush.normal = if level then Point(0.0, 1.0, 0.0) else under.normal.clone()
@@ -209,7 +213,10 @@ func strokePoint(studio: Studio!, local: Ray&): Hit {
     return .(true, .(at.x - n.x * deep, at.y - n.y * deep, at.z - n.z * deep))
 }
 
-/** One frame of a stroke: stamps from where the brush was to where it is, as much as [seconds] are worth. */
+/**
+ * One frame of a stroke: stamps from where the brush was to where it is, as much as [seconds] are worth. The streets
+ * there go along with it, as soon as the view is drawn.
+ */
 func stroke(studio: Studio!, local: Ray&, seconds: Double) {
     fin tool = studio.pluginTool
     fin entity = studio.landBrush.land
@@ -224,10 +231,8 @@ func stroke(studio: Studio!, local: Ray&, seconds: Double) {
     // A wide brush moves more land: a hill takes about as long at any size.
     fin pace = if tool == "raise" || tool == "dig" then 9.0 * max(sqrt(radius / 9.0), 1.0) else 9.0
     fin amount = clampReal(landSetting(studio, "strength", 0.5), 0.0, 1.0) * pace * seconds
-    refreshGround(studio.scene)
-    let lands = ensureStorage<Land>(studio.scene)
-    fin row = storageIndexOf<Land>(lands, entity)
-    if row < 0 then return
+    fin model = worldMatrix(studio.scene, entity)
+    fin scale = v3length(.(model.m00, model.m10, model.m20))
     let brush: LandBrush! = studio.landBrush
     fin from = if brush.placed then brush.last.clone() else here.point.clone()
     fin way = Point(here.point.x - from.x, here.point.y - from.y, here.point.z - from.z)
@@ -235,6 +240,11 @@ func stroke(studio: Studio!, local: Ray&, seconds: Double) {
     for step: Int in 1..steps {
         fin t = (step as Double) / (steps as Double)
         fin at: Point = .(from.x + way.x * t, from.y + way.y * t, from.z + way.z * t)
+        fin there = model.transformPoint(.(at.x, at.y, at.z))
+        shapeAround(studio.scene, there.x, there.z, radius * scale)
+        let lands = ensureStorage<Land>(studio.scene)
+        fin row = storageIndexOf<Land>(lands, entity)
+        if row < 0 then return
         brush.changed.include(lands.values[row].stamp(brush.memory, groundOf(studio.scene), tool, at, radius,
             amount / (steps as Double), falloff, blend, brush.plane, brush.normal))
     }

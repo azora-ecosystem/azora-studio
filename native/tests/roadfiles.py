@@ -24,6 +24,20 @@ class Net:
         for one in self.streets.values():
             if {one["RoadSegment"]["start"], one["RoadSegment"]["end"]} == {a, b}: return one
 
+    def tightest(self, street):
+        """The least radius of the middle of [street], seen from above."""
+        one = street["RoadSegment"]
+        a, d = (self.nodes[one[end]] for end in ("start", "end"))
+        b, c = ([p + h for p, h in zip(end, one[handle])] for end, handle in ((a, "startHandle"), (d, "endHandle")))
+        least = float("inf")
+        for i in range(201):
+            t, s = i / 200, 1 - i / 200
+            way = [3 * (s * s * (b[k] - a[k]) + 2 * s * t * (c[k] - b[k]) + t * t * (d[k] - c[k])) for k in (0, 2)]
+            turn = [6 * (s * (c[k] - 2 * b[k] + a[k]) + t * (d[k] - 2 * c[k] + b[k])) for k in (0, 2)]
+            across = abs(way[0] * turn[1] - way[1] * turn[0])
+            if across > 1e-9: least = min(least, (way[0] ** 2 + way[1] ** 2) ** 1.5 / across)
+        return least
+
     def arm(self, node, x, z):
         """What the street from [node] to the one at x z is called in the settings of [node]."""
         street = self.between(node, self.at(x, z))["RoadSegment"]

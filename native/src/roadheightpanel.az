@@ -1,0 +1,94 @@
+/** What the Roads panel says of heights: how the selected road goes with the land, what holds it, and what is wrong. */
+module studio.roadheightpanel
+
+import std.math
+import engine.core
+import engine.ecs
+import engine.platform
+import engine.scene
+import engine.roads.checks
+import engine.roads.heightchecks
+import engine.roads.markediting
+import engine.roads.marks
+import engine.roads.network
+import engine.roads.profile
+import engine.roads.solve
+import engine.ui.compose
+import engine.ui.node
+import studio.fields
+import studio.roadheights
+import studio.roadsection
+import studio.roadstate
+import studio.roadwatch
+import studio.state
+import studio.theme
+import studio.ui
+
+/** Whether the selected road goes with the land, the height that is held, and how the land ends beside it. */
+react func (anchor: Anchor!).heightsOfPick(studio: Studio&, app: App&) {
+    if !hasResource<RoadNet>(studio.scene) then return
+    fin net = borrowResource<RoadNet>(studio.scene)
+    fin pick = studio.roadTool.pick.&
+    if pick.node {
+        fin at = net.nodeAt.getOrDefault(pick.key, -1)
+        if at < 0 then return
+        fin follows = net.nodes[at].rule == .Land
+        FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "node-height") {
+            PressText("roadFollow", app, "", "Goes with the land", follows, key: "follow")
+            PressText("roadHold", app, "", "Stays as it is", !follows, key: "hold")
+        }
+        FieldLine("Height", key: "height") {
+            NumberField("RoadTool", "height", 0, heldHeight(studio), studio.focus, key: "value")
+        }
+        return
+    }
+    fin at = net.segmentAt.getOrDefault(pick.key, -1)
+    if at < 0 || !net.segments[at].solved then return
+    fin segment = net.segments[at].&
+    fin held = segment.marks.holds(0.0, segment.length)
+    FieldCaption("${metres(segment.length)} · up to ${grade(segment.heights.steepest)}", key: "height-caption")
+    FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "road-height") {
+        PressText("roadFollow", app, "", "Goes with the land", !held, key: "follow")
+        PressText("roadLock", app, "", "Lock", segment.marks.locks.size > 0, key: "lock")
+        PressText("roadPin", app, "", "Hold its middle", segment.marks.pins.size > 0, key: "pin")
+        if held then PressText("roadLetGo", app, "", if studio.roadTool.pin >= 0.0 then "Let go of this height"
+            else "Let go", false, key: "free")
+        BarButton("roadProfile", app, icon: "mountain", label: "From the side…", key: "profile")
+    }
+    if studio.roadTool.pin >= 0.0 then FieldLine("Height", key: "height") {
+        NumberField("RoadTool", "height", 0, heldHeight(studio), studio.focus, key: "value")
+    }
+    for one in [("Left", "On its left", RoadSide.Left), ("Right", "On its right", RoadSide.Right)] {
+        FieldLine(one.1, key: "beyond-${one.0}") {
+            fin now = beyondOf(segment.marks, one.2, segment.length)
+            for kind in [("Automatic", "Automatic"), ("Bank", "Bank"), ("Wall", "Wall")]
+                then PressText("roadBeyond", app, "${one.0} ${kind.0}", kind.1, now == kind.0, key: kind.0)
+        }
+    }
+}
+
+/** So many problems are listed at once; the button goes on to the others. */
+inline fin listedProblems: Int = 6
+
+/** What is wrong with roads, each to be pressed and seen. */
+react func (anchor: Anchor!).roadProblems(studio: Studio&, app: App&) {
+    fin checks = studio.roadTool.watch.all()
+    fin lost = studio.roadTool.lost.&
+    fin count = checks.size + lost.size
+    if count == 0 then return
+    FieldCaption(if count == 1 then "1 problem" else "${count} problems", key: "problems-caption")
+    for i: Int in 0..<min(count, listedProblems) {
+        fin text = if i < checks.size then checks[i].brief else "Its road is gone: ${lost[i - checks.size].name}"
+        fin serious = i < checks.size && checks[i].heavy
+        Press("roadProblem", modifier: ::fillMaxWidth().height(22.0).rounded(5.0).ghost().padding(start: 6.0, end: 6.0),
+            text: "${i}", spacing: 6.0, key: "problem-${i}") {
+            Shape(modifier: ::size(7.0, 7.0).rounded(3.5).fill(if serious then studioTheme.red else studioTheme.yellow),
+                key: "dot")
+            Text(text, modifier: ::weight(1.0).fontSize(11.5).ink(studioTheme.text).textAlign(.Start), key: "text")
+        }
+    }
+    FlowRow(modifier: ::fillMaxWidth(), spacing: 4.0, key: "problems-more") {
+        PressText("roadProblem", app, "", "Show the next", false, key: "next")
+        if lost.size > 0 then PressText("roadForgetLost", app, "", "Forget what has no road", false, key: "forget")
+    }
+}

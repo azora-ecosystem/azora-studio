@@ -31,6 +31,8 @@ import engine.landscape.field
 import engine.landscape.land
 import engine.lifeforge
 import engine.roads.edit
+import engine.roads.following
+import engine.roads.marks
 import engine.roads.types
 import engine.ui.docking
 import engine.ui.node
@@ -142,6 +144,13 @@ pack SourceFind {
     var current: Int = -1
 }
 
+/** How many streets [edit] changed. */
+func streetsIn(edit: RoadEdit&): Int {
+    var count = 0
+    for record in edit.after then if !record.node then count++
+    return count
+}
+
 /** A stroke on a sculpted land, from press to release. */
 pack LandBrush {
     /** The land it is on; invalid between strokes. */
@@ -158,6 +167,8 @@ pack LandBrush {
     /** What it changed, and how that was before. */
     var changed: Reach = .()
     var memory: LandMemory = .()
+    /** Whether the streets of the scene go along with it, see `beginShaping`. */
+    var shaping: Bool = false
 }
 
 pack FoliageBrush {
@@ -616,6 +627,7 @@ pack Studio {
     var decalSetsListed: Bool = false
     var roadTool: RoadTool = .()
     var roadSection: RoadSection = .()
+    var roadProfile: RoadProfileView = .()
     var vehicleKind: VehicleKind = .Car
     var vehicleTune: VehicleSetup = .()
     var humanStyle: HumanStyle = .Portrait
@@ -1040,6 +1052,9 @@ impl Studio {
             self.pluginHit = .()
         }
         self.roadTool.pick = pickOf(self.scene, entity)
+        fin pinned = isRoadMark(self.scene, entity) && storageHas<HeightPin>(ensureStorage(self.scene), entity)
+        self.roadTool.pin = if pinned then storageGet<HeightPin>(ensureStorage(self.scene), entity).along else -1.0
+        self.roadTool.liftPart = 0.5
         self.focus = FieldFocus()
         self.changed()
     }
@@ -1061,7 +1076,7 @@ impl Studio {
         fin after = self.snapshot(entity)
         if before == after && parentBefore == self.scene.getParent(entity).id then return
         // What is changed on a road changes the ones beside it, and is written into the squares of the world.
-        if before != "" && isRoadPart(self.scene, entity) {
+        if before != "" && (isRoadPart(self.scene, entity) || isRoadMark(self.scene, entity)) {
             self.keepRoads(editByHand(self.scene, entity, before), label, joined)
             return
         }
@@ -1102,13 +1117,21 @@ impl Studio {
     func !.finishLandStroke() {
         fin stroke = take self.landBrush
         self.landBrush = .()
+        if stroke.changed.changed {
+            let lands = ensureStorage<Land>(self.scene)
+            fin at = storageIndexOf<Land>(lands, stroke.land)
+            if at >= 0 {
+                lands.values[at].rest(stroke.changed, groundOf(self.scene))
+                keepDraft(self.scene, lands.values[at].draft())
+            }
+        }
+        // What became of the streets on it is a part of the same action.
+        fin roads = if stroke.shaping then endShaping(self.scene) else RoadEdit()
         if !stroke.changed.changed then return
-        let lands = ensureStorage<Land>(self.scene)
-        fin at = storageIndexOf<Land>(lands, stroke.land)
-        if at < 0 then return
-        lands.values[at].rest(stroke.changed, groundOf(self.scene))
-        keepDraft(self.scene, lands.values[at].draft())
-        self.keep(SceneEdit(stroke.land.id, label: "sculpting", land: stroke.memory.clone()))
+        self.keep(SceneEdit(stroke.land.id, label: "sculpting", land: stroke.memory.clone(), roads: roads.clone()))
+        self.holdPick()
+        fin count = streetsIn(roads)
+        if count > 0 then self.message("Sculpted · ${if count == 1 then "a road" else "${count} roads"} went along")
     }
 
     /** Takes back edit [at] of the history, the stroke of a brush on a land, or does it again. */
@@ -1154,11 +1177,13 @@ impl Studio {
     /** Takes back edit [at] of the history, or does it again. */
     func !.step(at: Int, back: Bool) {
         fin edit = self.history[at].clone()
+        // The land first, and then the streets on it.
+        if edit.land.kept.size > 0 then self.swapStroke(at)
         when {
-            edit.land.kept.size > 0 then self.swapStroke(at)
             edit.typePath != "" then setRoadType(self, edit.typePath, if back then edit.before else edit.after)
             edit.roads.before.size > 0 && back then putRoads(self.scene, edit.roads.after, edit.roads.before)
             edit.roads.before.size > 0 then putRoads(self.scene, edit.roads.before, edit.roads.after)
+            edit.land.kept.size > 0 { }
             back then self.restore(edit.entity, edit.before, edit.parentBefore)
             else self.restore(edit.entity, edit.after, edit.parentAfter)
         }

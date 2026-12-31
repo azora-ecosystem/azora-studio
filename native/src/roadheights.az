@@ -1,0 +1,387 @@
+/** Heights along roads: what is held, locked, walled or let go of again, what is wrong with them, and where. */
+module studio.roadheights
+
+import std.math
+import std.string
+import std.traits::Clone
+import engine.core
+import engine.ecs
+import engine.gizmos
+import engine.gpu.draw
+import engine.math
+import engine.platform
+import engine.scene
+import engine.scene.ground
+import engine.roads.checks
+import engine.roads.curve
+import engine.roads.edit
+import engine.roads.heightchecks
+import engine.roads.markediting
+import engine.roads.marks
+import engine.roads.network
+import engine.roads.profileline
+import engine.roads.sketch
+import engine.roads.solve
+import engine.roads.types
+import studio.roadstate
+import studio.roadtool
+import studio.roadwatch
+import studio.state
+import studio.theme
+import studio.ui
+
+// A road goes with the land until somebody holds it: a node at its height, a street at a place, or locked along a
+// stretch. Each of these is a command, and so is letting go. Whatever is held is seen on the road, where it is held.
+
+// ── What is meant ───────────────────────────────────────────────────────
+
+/** A stretch of a street, in metres from its start. */
+pack RoadStretch derives Clone {
+    /** The street in the plan. */
+    var street: Int = -1
+    var from: Double = 0.0
+    var to: Double = 0.0
+    /** Whether whoever named it goes along it the other way: then his left is its right. */
+    var turned: Bool = false
+}
+
+/**
+ * The stretches that a command is about: from the one place in [numbers] along the road to the other, all of the street
+ * at a single place, the stretch that is chosen in the profile, or without any of these all of what is selected.
+ */
+func stretchesMeant(studio: Studio!, numbers: Array<Double>&): Array<RoadStretch> {
+    if numbers.size >= 4 {
+        fin places = placesIn(numbers)
+        beginRoads(studio, [places[0], places[1]])
+        fin sketch = studio.roadTool.sketch.&
+        fin first = sketch.streetAt(places[0], 6.0)
+        fin last = sketch.streetAt(places[1], 6.0)
+        if first.street < 0 || last.street < 0 || !hasResource<RoadNet>(studio.scene) then return []
+        fin line = lineOf(borrowResource<RoadNet>(studio.scene), sketch, sketch.streets[first.street].key)
+        fin from = outsideOf(line, sketch, first)
+        fin to = outsideOf(line, sketch, last)
+        if from < 0.0 || to < 0.0 then return []
+        return stretchesOf(sketch, line, min(from, to), max(from, to), to < from)
+    }
+    fin profile = studio.roadProfile.&
+    if numbers.size == 0 && profile.fresh > 0 && profile.to > profile.from &&
+        isOnLine(profile.line, studio.roadTool.pick) {
+        fin line = profile.line.clone()
+        fin from = profile.from
+        fin to = profile.to
+        beginRoads(studio, placesOf(studio.scene, studio.roadTool.pick))
+        return stretchesOf(studio.roadTool.sketch, line, from, to, false)
+    }
+    var whole: Array<RoadStretch> = []
+    for i in streetsMeant(studio, if numbers.size >= 2 then "${numbers[0]} ${numbers[1]}" else "")
+        then whole.add(.(i, 0.0, studio.roadTool.sketch.streets[i].measure.length))
+    return take whole
+}
+
+/** How far along [line] the place [on] is; below 0 where it is not on it. */
+func outsideOf(line: ProfileLine&, sketch: RoadSketch&, on: SketchEnd&): Double {
+    fin street = sketch.streets[on.street].&
+    for piece in line.pieces then if piece.key == street.key
+        then return piece.outside(street.curve.distanceTo(street.measure, on.part))
+    return -1.0
+}
+
+func isOnLine(line: ProfileLine&, pick: RoadPick&): Bool {
+    if pick.node then return false
+    for piece in line.pieces then if piece.key == pick.key then return true
+    return false
+}
+
+/** What of the streets of [line] is between [from] and [to] along it, for whoever goes that way or [back]. */
+func stretchesOf(sketch: RoadSketch&, line: ProfileLine&, from: Double, to: Double, back: Bool): Array<RoadStretch> {
+    var found: Array<RoadStretch> = []
+    for piece in line.pieces {
+        fin first = max(from, piece.from)
+        fin last = min(to, piece.from + piece.length)
+        fin street = sketch.streetOf(piece.key)
+        if last - first < markRoom || street < 0 then continue
+        fin a = piece.inside(first)
+        fin b = piece.inside(last)
+        found.add(.(street, min(a, b), max(a, b), piece.turned != back))
+    }
+    return take found
+}
+
+/** The street that is meant and how far along it: the place in [numbers], or the middle of the one selected. */
+func placeMeant(studio: Studio!, numbers: Array<Double>&): (Int, Double) {
+    if numbers.size >= 2 {
+        fin at: PlanPoint = .(numbers[0], numbers[1])
+        beginRoads(studio, [at])
+        fin on = studio.roadTool.sketch.streetAt(at, 6.0)
+        if on.street < 0 then return (-1, 0.0)
+        fin street = studio.roadTool.sketch.streets[on.street].&
+        return (on.street, street.curve.distanceTo(street.measure, on.part))
+    }
+    if studio.roadTool.pick.node then return (-1, 0.0)
+    fin streets = streetsMeant(studio, "")
+    if streets.size == 0 then return (-1, 0.0)
+    fin street = studio.roadTool.sketch.streets[streets[0]].&
+    return (streets[0], street.curve.distanceTo(street.measure, studio.roadTool.liftPart))
+}
+
+func noneMeant(studio: Studio!) { studio.notify("Select a road, or say where on it", 1) }
+
+// ── Held, locked and let go ─────────────────────────────────────────────
+
+/** Holds the road at `x z`, or the selected one in its middle, as high as it is; or at a third number, in metres. */
+@Command
+func roadPin(studio: Studio!, call: Invocation&) {
+    fin numbers = numbersIn(call.text)
+    fin (street, along) = placeMeant(studio, numbers)
+    if street < 0 {
+        noneMeant(studio)
+        return
+    }
+    let sketch: RoadSketch! = studio.roadTool.sketch
+    fin height = if numbers.size >= 3 then numbers[2] else sketch.streets[street].heights.heightAt(along)
+    var marks = sketch.streets[street].marks.clone()
+    marks.hold(clamp(along, markRoom, sketch.streets[street].measure.length - markRoom), height)
+    sketch.mark(studio.scene, street, take marks)
+    if endRoads(studio, "hold road height") then sayDone(studio, "Held at ${metres(height)}")
+}
+
+/**
+ * Lets go of whatever holds the height near `x z`, between `x z` and `x z`, or of what is selected. It goes with the
+ * land there, as far as what is still held beside it lets it.
+ */
+@Command
+func roadLetGo(studio: Studio!, call: Invocation&) {
+    fin numbers = numbersIn(call.text)
+    var stretches: Array<RoadStretch> = []
+    if numbers.size == 2 || numbers.size == 3 {
+        fin (street, along) = placeMeant(studio, numbers)
+        if street >= 0 {
+            fin marks = studio.roadTool.sketch.streets[street].marks.&
+            fin pin = marks.pinNear(along, 8.0)
+            fin lock = marks.lockAt(along)
+            if pin >= 0 then stretches.add(.(street, marks.pins[pin].along, marks.pins[pin].along))
+            else if lock >= 0 then stretches.add(.(street, marks.locks[lock].from, marks.locks[lock].to))
+        }
+    } else if numbers.size == 0 && studio.roadTool.pin >= 0.0 && studio.roadProfile.to <= studio.roadProfile.from {
+        // One height was chosen: only that is meant.
+        fin at = studio.roadTool.pin
+        fin (street, along) = placeMeant(studio, [])
+        if street >= 0 then stretches.add(.(street, at - 0.05, at + 0.05))
+    } else stretches = stretchesMeant(studio, numbers)
+    var count = 0
+    for one in stretches {
+        let sketch: RoadSketch! = studio.roadTool.sketch
+        if !sketch.streets[one.street].marks.holds(one.from, one.to) then continue
+        var marks = sketch.streets[one.street].marks.clone()
+        marks.letGo(one.from, one.to)
+        sketch.mark(studio.scene, one.street, take marks)
+        count++
+    }
+    if count == 0 then studio.message("Nothing holds it there")
+    else if endRoads(studio, "let road go") then sayDone(studio, "It goes with the land again")
+}
+
+/** Has the node or the street at `x z`, or what is selected, go with the land again, whatever held it. */
+@Command
+func roadFollow(studio: Studio!, call: Invocation&) {
+    fin numbers = numbersIn(call.text)
+    fin node = nodeMeant(studio, numbers)
+    fin streets: Array<Int> = if node >= 0 then [] else streetsMeant(studio, call.text)
+    if node < 0 && streets.size == 0 {
+        noneMeant(studio)
+        return
+    }
+    let sketch: RoadSketch! = studio.roadTool.sketch
+    if node >= 0 then sketch.release(studio.scene, node)
+    for i in streets {
+        fin street = sketch.streets[i].clone()
+        for end in [street.start, street.end] then if sketch.nodes[end].here then sketch.release(studio.scene, end)
+        if !street.marks.holds(0.0, street.measure.length) then continue
+        var marks = street.marks.clone()
+        marks.letGo(0.0, street.measure.length)
+        sketch.mark(studio.scene, i, take marks)
+    }
+    if endRoads(studio, "follow the land") then sayDone(studio, "It goes with the land")
+    else studio.message("It goes with the land already")
+}
+
+/** Has the node or the street at `x z`, or what is selected, stay as high as it is, whatever becomes of the land. */
+@Command
+func roadHold(studio: Studio!, call: Invocation&) {
+    fin node = nodeMeant(studio, numbersIn(call.text))
+    if node < 0 {
+        roadLock(studio, call)
+        return
+    }
+    let sketch: RoadSketch! = studio.roadTool.sketch
+    sketch.raise(studio.scene, node, sketch.nodes[node].place.y)
+    if endRoads(studio, "hold node") then sayDone(studio, "It stays as high as it is")
+}
+
+/** Has it be [height] metres high. */
+func setHeldHeight(studio: Studio!, height: Double) {
+    fin pick = studio.roadTool.pick.clone()
+    if pick.key == "" || !pick.node && studio.roadTool.pin < 0.0 then return
+    beginRoads(studio, placesOf(studio.scene, pick))
+    let sketch: RoadSketch! = studio.roadTool.sketch
+    if pick.node {
+        fin node = sketch.nodeOf(pick.key)
+        if node < 0 then return
+        sketch.raise(studio.scene, node, height)
+    } else {
+        fin street = sketch.streetOf(pick.key)
+        if street < 0 then return
+        var marks = sketch.streets[street].marks.clone()
+        marks.hold(studio.roadTool.pin, height)
+        sketch.mark(studio.scene, street, take marks)
+    }
+    fin pin = studio.roadTool.pin
+    if endRoads(studio, "set road height") then sayDone(studio, "Held at ${metres(height)}")
+    studio.roadTool.pin = pin
+}
+
+/** The node that is meant: the one within 3 m of the place in [numbers], or the selected one; -1 for none. */
+func nodeMeant(studio: Studio!, numbers: Array<Double>&): Int {
+    if numbers.size >= 2 {
+        fin at: PlanPoint = .(numbers[0], numbers[1])
+        beginRoads(studio, [at])
+        return studio.roadTool.sketch.nodeAt(at, 3.0)
+    }
+    if !studio.roadTool.pick.node then return -1
+    beginRoads(studio, placesOf(studio.scene, studio.roadTool.pick))
+    return studio.roadTool.sketch.nodeOf(studio.roadTool.pick.key)
+}
+
+/**
+ * Keeps the road as it is from `x z` to `x z`, or all of the street at `x z` or of what is selected: whatever becomes
+ * of the land, cuts and banks go to it, and it goes nowhere.
+ */
+@Command
+func roadLock(studio: Studio!, call: Invocation&) {
+    fin stretches = stretchesMeant(studio, numbersIn(call.text))
+    if stretches.size == 0 {
+        noneMeant(studio)
+        return
+    }
+    let sketch: RoadSketch! = studio.roadTool.sketch
+    var long: Double = 0.0
+    for one in stretches {
+        var marks = sketch.streets[one.street].marks.clone()
+        marks.lock(one.from, one.to, sketch.streets[one.street].heights)
+        sketch.mark(studio.scene, one.street, take marks)
+        long += one.to - one.from
+        // A lock that goes to an end of the street holds that as well.
+        fin street = sketch.streets[one.street].clone()
+        for last in [false, true] {
+            fin end = if last then street.end else street.start
+            fin reaches = if last then one.to > street.measure.length - markRoom else one.from < markRoom
+            if reaches && sketch.nodes[end].here && sketch.nodes[end].rule == .Land
+                then sketch.raise(studio.scene, end, sketch.nodes[end].place.y)
+        }
+    }
+    if endRoads(studio, "lock road") then sayDone(studio, "Locked over ${metres(long)}")
+}
+
+// ── Walls ───────────────────────────────────────────────────────────────
+
+/**
+ * Says how the land ends beside a road: `Left`, `Right` or `Both`, then `Wall`, `Bank` or `Automatic`, and then where,
+ * as `x z x z`, or nothing for all of what is selected. Left is on the left of whoever goes from the first place to the
+ * second, or from the start of the street to its end.
+ */
+@Command
+func roadBeyond(studio: Studio!, call: Invocation&) {
+    fin words = split(call.text, " ")
+    if words.size < 2 then return
+    fin side: RoadSide = when words[0] {
+        "Left" then .Left
+        "Right" then .Right
+        else .Both
+    }
+    fin stretches = stretchesMeant(studio, numbersIn(substring(call.text,
+        min(stringLength(words[0]) + stringLength(words[1]) + 2, stringLength(call.text)), stringLength(call.text))))
+    if stretches.size == 0 {
+        noneMeant(studio)
+        return
+    }
+    let sketch: RoadSketch! = studio.roadTool.sketch
+    for one in stretches {
+        fin there: RoadSide = if !one.turned || side == .Both then side else if side == .Left then .Right else .Left
+        var marks = sketch.streets[one.street].marks.clone()
+        if words[1] == "Automatic" then marks.freeBank(one.from, one.to, there)
+        else marks.setBank(one.from, one.to, there, if words[1] == "Wall" then .Wall else .Bank)
+        sketch.mark(studio.scene, one.street, take marks)
+    }
+    if endRoads(studio, "change road bank") then sayDone(studio, when words[1] {
+        "Wall" then "A wall stands there"
+        "Bank" then "The land goes on as a bank there"
+        else "Walls stand there only where a bank has no room"
+    })
+}
+
+/** What is said of the banks of the selected street on [side]: `Wall`, `Bank`, `Automatic`, or `Mixed`. */
+func beyondOf(marks: StreetMarks&, side: RoadSide, length: Double): String {
+    fin said = marks.sideMarks(side)
+    if said.size == 0 then return "Automatic"
+    return if said.size == 1 && said[0].from < markRoom && said[0].to > length - markRoom
+        then (if said[0].kind == .Wall then "Wall" else "Bank") else "Mixed"
+}
+
+// ── Marks as entities ───────────────────────────────────────────────────
+
+/** Takes the mark on [entity] off its street. */
+func removeRoadMark(studio: Studio!, entity: Entity) {
+    fin street = studio.scene.getParent(entity)
+    fin pick = pickOf(studio.scene, street)
+    if pick.key == "" || pick.node then return
+    fin name = studio.nameOf(entity)
+    fin others = markEntities(studio.scene, street)
+    var kept: StreetMarks = .()
+    beginRoads(studio, placesOf(studio.scene, pick))
+    for one in others then if one != entity then kept.addFrom(studio.scene, one)
+    fin at = studio.roadTool.sketch.streetOf(pick.key)
+    if at < 0 then return
+    studio.roadTool.sketch.mark(studio.scene, at, take kept)
+    if !endRoads(studio, "remove ${name}") then return
+    studio.select(studio.roadTool.pickedEntity(studio.scene))
+    sayDone(studio, "Removed ${name}")
+}
+
+// ── What is wrong ───────────────────────────────────────────────────────
+
+/** Shows the [call.arg]th of what is wrong with the heights of roads, or the next one. */
+@Command
+func roadProblem(studio: Studio!, call: Invocation&) {
+    watchHeights(studio)
+    fin all = studio.roadTool.watch.all()
+    fin lost = studio.roadTool.lost.clone()
+    fin count = all.size + lost.size
+    if count == 0 {
+        studio.message("Nothing is wrong with the roads")
+        return
+    }
+    fin named = call.text != "" || call.arg > 0
+    fin asked = if call.text != "" then parseNumber(call.text, 0.0) as Int else call.arg
+    fin at = if named then clamp(asked, 0, count - 1) else (studio.roadTool.problem + 1) % count
+    if at < all.size {
+        fin check = all[at].&
+        fin holders = holdersOf(studio.scene, check.street, false)
+        studio.select(if holders.size == 0 then Entity::invalid else holders[0])
+        studio.camera.focus(check.at, max((check.to - check.from) * 0.5, 14.0))
+        studio.message(check.reason)
+    } else {
+        fin place = lost[at - all.size].at
+        fin land = naturalLand(studio.scene, place.x, place.z)
+        studio.camera.focus(.(place.x, if land.found then land.height else 0.0, place.z), 20.0)
+        studio.message("${lost[at - all.size].name}: its road does not come by here any more")
+    }
+    studio.roadTool.problem = at
+    studio.changed()
+}
+
+/** Forgets what was set along roads and has no place any more. */
+@Command
+func roadForgetLost(studio: Studio!, call: Invocation&) {
+    studio.roadTool.lost = []
+    studio.changed()
+}
