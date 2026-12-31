@@ -15,6 +15,7 @@ import engine.roads.beside
 import engine.roads.checks
 import engine.roads.curve
 import engine.roads.edit
+import engine.roads.layouts
 import engine.roads.heightchecks
 import engine.roads.markediting
 import engine.roads.marks
@@ -519,6 +520,7 @@ func roadSelect(studio: Studio!, call: Invocation&) {
 func roadMode(studio: Studio!, call: Invocation&) {
     fin mode: RoadMode = when call.text {
         "Straight" then .Straight
+        "Layout" then .Layout
         "Curve" then .Curve
         "Free" then .Free
         "Grid" then .Grid
@@ -549,6 +551,7 @@ func roadMode(studio: Studio!, call: Invocation&) {
 }
 
 func modeHelp(mode: RoadMode): String = when mode {
+    .Layout then "Choose a layout, click the centre and click again for direction and size"
     .Straight then "Click where the road begins, then where it ends · ↑ ↓ height · Escape ends it"
     .Curve then "Click the start, a place it heads for, and the end · it goes on from there · Escape ends it"
     .Free then "Press and draw the road"
@@ -663,4 +666,55 @@ func liftRoads(studio: Studio!, rise: Double): Bool {
     if studio.roadTool.pick.key == "" then return false
     roadRaise(studio, .(text: "${rise}"))
     return true
+}
+
+@Command
+func roadRegion(studio: Studio!, call: Invocation&) {
+    for region in [RoadRegion.Custom, RoadRegion.RO, RoadRegion.EU, RoadRegion.US, RoadRegion.UK] {
+        if sceneCaseName("${region}") != call.text || markingRegion(studio.scene) == region then continue
+        fin group = roadGroup(studio.scene)
+        fin before = studio.snapshot(group)
+        storageEdit<RoadGroup>(ensureStorage<RoadGroup>(studio.scene), group).markings = region
+        studio.record(group, before, studio.scene.getParent(group).id, "change road markings")
+        studio.changed()
+        return
+    }
+}
+
+@Command
+func roadSpiral(studio: Studio!, call: Invocation&) {
+    studio.roadTool.spiral = call.text == "spiral"
+    studio.roadTool.asked++
+    studio.changed()
+}
+
+/** Optional coordinates after the layout name exercise exactly the same sketch as a pointer preview. */
+@Command
+func roadLayout(studio: Studio!, call: Invocation&) {
+    fin kind = split(call.text, " ")[0]
+    fin options: Array<String> = ["T", "Y", "X", "Multi", "Staggered", "Mini", "Standard", "Multi-lane", "Turbo",
+        "Diamond", "Cloverleaf", "Trumpet", "Stack"]
+    if !options.contains(kind) then return
+    if interchange(kind) {
+        fin current = studio.roadTool.type
+        for name in ["highway", "ramp", "main"] {
+            roadPick(studio, .(text: name))
+            if studio.roadTool.type != "Roads/${name}.azon" {
+                studio.roadTool.type = current
+                return
+            }
+        }
+        studio.roadTool.type = current
+    }
+    studio.roadTool.layout = kind
+    studio.roadTool.asked++
+    studio.changed()
+    if stringLength(call.text) <= stringLength(kind) || !hasRoadType(studio) then return
+    fin places = placesIn(numbersIn(substring(call.text, stringLength(kind) + 1, stringLength(call.text))))
+    if places.size != 2 then return
+    beginRoads(studio, places)
+    fin type = studio.roadTool.type
+    fin from = endOf(studio, places[0], halfWidth(studio.scene, type))
+    studio.roadTool.sketch.layout(studio.scene, from, places[1], kind, type)
+    if endRoads(studio, "draw layout") then sayBuilt(studio, kind)
 }

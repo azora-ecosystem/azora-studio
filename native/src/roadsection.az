@@ -13,6 +13,7 @@ import engine.platform
 import engine.scene
 import engine.scene.io
 import engine.roads.network
+import engine.roads.boulevard
 import engine.roads.streetpaint::{coatColor, wearOf}
 import engine.roads.tiledrawing
 import engine.roads.types
@@ -97,6 +98,11 @@ func sectionCopy(studio: Studio!, call: Invocation&) {
     if studio.roadSection.path == "" then return
     var type = studio.roadSection.type.clone()
     type.name = freeTypeName(studio, if call.text == "" then type.name else call.text)
+    saveNewSection(studio, take type)
+}
+
+func saveNewSection(studio: Studio!, type: RoadType) {
+    bringSurfaces(studio, type)
     fin path = freeTypePath(studio, type.name)
     makeFolders("${studio.root}/${roadFolder}")
     if !writeTextFile("${studio.root}/${path}", writeRoadType(type)) {
@@ -180,6 +186,13 @@ func stripLike(type: RoadType&, use: StripUse): RoadStrip {
     // Sizes to begin with, and no country's.
     return when use {
         .Lane then .(.Lane, 3.25, .Forward)
+        .Tram then .(.Tram, 3.4, .Forward, surface: .Concrete, poles: .CentreT)
+        .Bus then .(.Bus, 3.35, .Forward, coat: .Red, sign: .Arrow, line: .Solid)
+        .Trolleybus then .(.Trolleybus, 3.35, .Forward, coat: .Red, sign: .Arrow, line: .Solid)
+        .Emergency then .(.Emergency, 3.35, .Forward, line: .Double)
+        .Platform then boardingIsland()
+        .Guardrail then .(.Guardrail, 0.8, height: 0.08, surface: .Concrete)
+        .Railway then .(.Railway, 4.0, .Both, surface: .Gravel)
         .Parking then .(.Parking, 2.2, .None)
         .Bike then .(.Bike, 1.6, .Forward)
         .Shoulder then .(.Shoulder, 1.0)
@@ -240,7 +253,9 @@ func sectionTurn(studio: Studio!, call: Invocation&) {
         .None then .Forward
         .Forward then .Backward
         .Backward then .Both
-        .Both then if type.strips[at].use == .Lane then .Forward else .None
+        .Both then if type.strips[at].use == .Lane then .Reversible else .None
+        .Reversible then .Reversed
+        .Reversed then .Forward
     }
     changeStrips(studio, take type, if call.text == "all" then "turn road type round" else "turn strip round")
 }
@@ -257,8 +272,29 @@ func sectionChoose(studio: Studio!, call: Invocation&) {
     fin name = substring(call.text, 0, space)
     fin value = substring(call.text, space + 1, stringLength(call.text))
     var type = studio.roadSection.type.clone()
+    if name == "gates" {
+        if type.strips[at].use != .Railway || (value != "Open" && value != "Automatic") then return
+        for i in 0..<type.strips.size then if type.strips[i].use == .Railway
+            then type.strips[i].gates = if value == "Automatic" then .Automatic else .Open
+        changeStrips(studio, take type, "change railway gates")
+        return
+    }
+    if name == "arms" {
+        if value != "Split" && value != "Joined" then return
+        for i in 0..<type.strips.size then if type.strips[i].use == .Trolleybus
+            then type.strips[i].arms = if value == "Joined" then .Joined else .Split
+        changeStrips(studio, take type, "change trolleybus arms")
+        return
+    }
+    if name == "poles" {
+        fin poles = polesNamed(value) catch type.strips[at].poles
+        for i in 0..<type.strips.size then if type.strips[i].use == .Tram then type.strips[i].poles = poles
+        changeStrips(studio, take type, "change tram poles")
+        return
+    }
     let strip: RoadStrip! = type.strips[at]
     when name {
+        "way" { strip.way = wayNamed(value) catch strip.way }
         "surface" { strip.surface = surfaceNamed(value) catch strip.surface }
         "line" { strip.line = lineNamed(value) catch strip.line }
         "paint" { strip.paint = paintNamed(value) catch strip.paint }
@@ -364,7 +400,8 @@ impl pack RoadSectionPanel {
             if section.path != "" {
                 FlowRow(modifier: ::fillMaxWidth().padding(start: 6.0, end: 6.0, bottom: 4.0), spacing: 4.0,
                     key: "adds") {
-                    for use in ["Lane", "Bike", "Parking", "Sidewalk", "Curb", "Median", "Verge", "Shoulder", "Gutter"]
+                    for use in ["Lane", "Bike", "Bus", "Tram", "Trolleybus", "Railway", "Emergency", "Parking",
+                        "Sidewalk", "Curb", "Median", "Guardrail", "Platform", "Verge", "Shoulder", "Gutter"]
                         then PressText("sectionAdd", app, use, "+ ${use}", false, key: "add-${use}")
                 }
             }
@@ -398,6 +435,7 @@ react func (anchor: Anchor!).stripFields(studio: Studio&, app: App&, strip: Road
         PressText("sectionTurn", app, "", "${sceneCaseName("${strip.use}")} · ${wayLabel(strip.way)}", true, key: "way")
         BarButton("sectionMove", app, icon: "chevron-left", arg: -1, key: "left")
         BarButton("sectionMove", app, icon: "chevron-right", arg: 1, key: "right")
+        BarButton("sectionDuplicate", app, icon: "copy", label: "Duplicate", key: "duplicate")
         BarButton("sectionRemove", app, icon: "trash-2", key: "remove")
         for field in [("width", "Width"), ("height", "Height")] {
             Row(modifier: ::size(118.0, 24.0), spacing: 4.0, key: "field-${field.0}") {
@@ -405,6 +443,14 @@ react func (anchor: Anchor!).stripFields(studio: Studio&, app: App&, strip: Road
                 NumberField("RoadSection", field.0, 0, sectionNumber(studio, field.0), studio.focus, key: "value")
             }
         }
+        if strip.use == .Railway {
+            PressText("sectionChoose", app, "gates Open", "Raised barriers", strip.gates == .Open, key: "gates-open")
+            PressText("sectionChoose", app, "gates Automatic", "Game-controlled barriers", strip.gates == .Automatic, key: "gates-auto")
+        }
+        if strip.use == .Trolleybus then for mode in trolleySupports then PressText("sectionChoose", app, "arms ${mode.0}",
+            mode.1, sceneCaseName("${strip.arms}") == mode.0, key: "arms-${mode.0}")
+        if strip.use == .Tram then for mode in tramSupports then PressText("sectionChoose", app, "poles ${mode.0}",
+            mode.1, sceneCaseName("${strip.poles}") == mode.0, key: "poles-${mode.0}")
         for surface in ["Asphalt", "Concrete", "Paving", "Curbstone", "Gravel", "Dirt", "Grass"]
             then PressText("sectionChoose", app, "surface ${surface}", surface,
             sceneCaseName("${strip.surface}") == surface, key: "surface-${surface}")
@@ -442,6 +488,8 @@ func wayLabel(way: StripWay): String = when way {
     .Forward then "ahead ↑"
     .Backward then "against ↓"
     .Both then "both ways ↕"
+    .Reversible then "reversible ↑"
+    .Reversed then "reversible ↓"
     .None then "no traffic"
 }
 
@@ -511,6 +559,16 @@ func drawSection(app: App!, studio: Studio!, rect: ViewRect&) {
             app.uiRect(x, top, wide, 4.0, sqrt(coat.r), sqrt(coat.g), sqrt(coat.b), 1.0)
         }
         app.uiRect(x, top, 1.0, 14.0 + up, 0.0, 0.0, 0.0, 0.35)
+        if tracked(strip.use) && wide > 12.0 {
+            for side in [-0.7175, 0.7175] then app.uiRect(x + wide * 0.5 + side * view.scale - 1.5, top - 4.0,
+                3.0, 5.0, 0.78, 0.82, 0.86, 1.0)
+        }
+        if wired(strip.use) && wide > 12.0 {
+            for side in [-1, 1] {
+                fin offset = if strip.use == .Tram then 0.0 else (side as Double) * 0.32 * view.scale
+                app.uiRect(x + wide * 0.5 + offset - 2.0, top - 13.0, 4.0, 4.0, 0.93, 0.64, 0.28, 1.0)
+            }
+        }
         if i == section.strip {
             fin c = studioTheme.accent
             app.uiRoundRectStroke(x + 1.0, rect.y + 6.0, max(wide - 2.0, 3.0), view.base + 14.0 - rect.y - 6.0, 5.0,
@@ -551,8 +609,8 @@ func sayAt(app: App!, text: String, middle: Double, y: Double, color: Rgba) {
 /** Which way somebody goes on a strip: away from whoever looks, towards them, or both. */
 func drawWay(app: App!, way: StripWay, x: Double, y: Double) {
     fin c = studioTheme.text
-    if way != .Backward then app.uiTriangle(x - 5.0, y + 1.0, x + 5.0, y + 1.0, x, y - 7.0, c.r, c.g, c.b, 0.9)
-    if way != .Forward then app.uiTriangle(x - 5.0, y + 3.0, x + 5.0, y + 3.0, x, y + 11.0, c.r, c.g, c.b, 0.9)
+    if !against(way) then app.uiTriangle(x - 5.0, y + 1.0, x + 5.0, y + 1.0, x, y - 7.0, c.r, c.g, c.b, 0.9)
+    if against(way) || way == .Both then app.uiTriangle(x - 5.0, y + 3.0, x + 5.0, y + 3.0, x, y + 11.0, c.r, c.g, c.b, 0.9)
 }
 
 /** Choosing a strip, dragging it to another place, or dragging its right border. */
@@ -608,4 +666,61 @@ func sectionPointer(studio: Studio!, rect: ViewRect&, input: FrameInput&): Bool 
     } else if target >= 0 then moveStrip(studio, strip, if target > strip then target - 1 else target)
     studio.changed()
     return true
+}
+
+@Command
+func sectionDuplicate(studio: Studio!, call: Invocation&) {
+    fin at = chosenStrip(studio.roadSection)
+    if at < 0 then return
+    var type = studio.roadSection.type.clone()
+    fin copy = type.strips[at].clone()
+    type.strips.insert(at + 1, take copy)
+    if changeStrips(studio, take type, "duplicate strip") then studio.roadSection.strip = at + 1
+}
+
+fin trolleySupports: Array<(String, String)> = [("Split", "Separate L arms"), ("Joined", "Joined bar")]
+
+fin tramSupports: Array<(String, String)> = [("CentreT", "Centre T"), ("Trackside", "Trackside"),
+    ("Roadside", "Roadside"), ("Suspended", "Wire only")]
+
+/** Compose in memory. Only Create writes a fresh type, leaving shared types alone. */
+@Command
+func roadRecipe(studio: Studio!, call: Invocation&) {
+    if call.text == "open" {
+        studio.roadTool.designing = !studio.roadTool.designing
+        studio.changed()
+        return
+    }
+    if call.text == "Create" || call.text == "Railway" {
+        var type = if call.text == "Railway" then railwayType() else cityStreet("City street", studio.roadTool.design)
+        type.name = freeTypeName(studio, type.name)
+        saveNewSection(studio, take type)
+        return
+    }
+    let design: StreetDesign! = studio.roadTool.design
+    for mode in tramSupports then if call.text == mode.0 {
+        design.poles = polesNamed(call.text) catch design.poles
+        studio.changed()
+        return
+    }
+    when call.text {
+        "Stops" { design.stops = !design.stops }
+        "Split" { design.arms = .Split }
+        "Joined" { design.arms = .Joined }
+        "Fewer" { design.lanes = max(1, design.lanes - 1) }
+        "More" { design.lanes = min(6, design.lanes + 1) }
+        "One way" { design.oneWay = !design.oneWay }
+        "Cycle" { design.cycle = !design.cycle }
+        "Parking" { design.parking = !design.parking }
+        "Drainage" { design.drainage = !design.drainage }
+        "Sidewalks" { design.sidewalks = !design.sidewalks }
+        "Shoulder" { design.shoulder = if design.shoulder > 0.0 then 0.0 else 1.2 }
+        "Open" { design.divider = .Open }
+        "Median" { design.divider = .Median }
+        "Grass" { design.divider = .Grass }
+        "Concrete" { design.divider = .Concrete }
+        "Guardrail" { design.divider = .Guardrail }
+        else { design.transit = useNamed(call.text) catch design.transit }
+    }
+    studio.changed()
 }

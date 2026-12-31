@@ -6,6 +6,7 @@ import engine.core
 import engine.ecs
 import engine.gizmos::Ray
 import engine.math
+import engine.roads.boulevard
 import engine.roads.checks
 import engine.roads.curve
 import engine.roads.edit
@@ -20,7 +21,7 @@ import engine.roads.types
 import engine.scene.cells
 
 /** What the pointer does to roads. Without a tool it takes hold of what is there. */
-enum RoadMode: Int { Hand(0) Straight(1) Curve(2) Free(3) Grid(4) Beside(5) Replace(6) Bulldoze(7) Round(8) }
+enum RoadMode: Int { Hand(0) Straight(1) Curve(2) Free(3) Grid(4) Beside(5) Replace(6) Bulldoze(7) Round(8) Layout(9) }
 
 /** What of a road the pointer has hold of. */
 enum RoadGrip: Int { Nothing(0) Node(1) Street(2) Height(3) Start(4) End(5) Line(6) Corner(7) Lane(8)
@@ -71,6 +72,10 @@ pack BarItem derives Clone {
 
 pack RoadTool {
     var mode: RoadMode = .Hand
+    var design: StreetDesign = .()
+    var designing: Bool = false
+    var layout: String = "X"
+    var spiral: Bool = false
     /** The type of new streets, as a path of the project. */
     var type: String = ""
     /** How high above the land the next end is, in metres. */

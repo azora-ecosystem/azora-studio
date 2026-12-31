@@ -16,6 +16,7 @@ import engine.roads.checks
 import engine.roads.contour
 import engine.roads.curve
 import engine.roads.edit
+import engine.roads.layouts
 import engine.roads.heightchecks
 import engine.roads.levels
 import engine.roads.markediting
@@ -399,6 +400,10 @@ func planRoadTool(studio: Studio!): String {
     if tool.mode == .Curve then keepRound(studio, from)
     fin to = tool.end.end.clone()
     if planOf(from).distanceTo(planOf(to)) < 0.5 then return ""
+    if tool.mode == .Layout {
+        tool.pieces = tool.sketch.layout(studio.scene, from, planOf(to), tool.layout, tool.type)
+        return "draw layout"
+    }
     if tool.mode == .Grid && tool.ends.size == 2 {
         fin whole = gridOf(tool, planOf(from), planOf(tool.ends[1]), .(tool.land.x, tool.land.z))
         tool.pieces = tool.sketch.drawGrid(studio.scene, from, whole.along, whole.across, whole.columns, whole.rows,
@@ -406,6 +411,12 @@ func planRoadTool(studio: Studio!): String {
         return "draw grid"
     }
     fin way = if tool.mode == .Curve then curveWay(tool, from) else PlanPoint()
+    if tool.spiral && way.length > 0.001 {
+        fin chord = planOf(to).minus(planOf(from))
+        fin angle = atan2(way.cross(chord), way.dot(chord))
+        tool.pieces = tool.sketch.drawSpiral(studio.scene, from, to, spiralTurn(angle), tool.type)
+        return "draw clothoid"
+    }
     fin curve = if way.length > 0.001 then arcCurve(planOf(from), way, planOf(to))
         else straightCurve(planOf(from), planOf(to))
     tool.pieces = tool.sketch.draw(studio.scene, from, to, curve, tool.type)
@@ -689,6 +700,11 @@ func finishRoadTool(studio: Studio!, label: String) {
     if label == "" then return
     fin last = tool.end.end.clone()
     if !endRoads(studio, label) then return
+    if label == "draw layout" {
+        studio.roadTool.ends = []
+        sayBuilt(studio, "a layout")
+        return
+    }
     sayBuilt(studio, if label == "draw grid" then "a grid of roads" else "a road · it goes on from its end")
     // It goes on from there, whatever is there now.
     studio.roadTool.ends = []
@@ -802,7 +818,7 @@ func drawRoadTool(app: App!, studio: Studio!, viewProj: Mat4&, rect: ViewRect&) 
     for check in tool.steep
         then app.worldLine(viewProj, rect, check.at, check.at + Vec3(0.0, 8.0, 0.0), 2.5, studioTheme.red)
     for end in tool.ends then markNode(app, viewProj, rect, end.place, studioTheme.accent, true)
-    if (mode != .Hand && mode.value <= RoadMode.Grid.value || mode == .Round && tool.said != "") && tool.found {
+    if (mode != .Hand && mode.value <= RoadMode.Grid.value || mode == .Layout || mode == .Round && tool.said != "") && tool.found {
         fin at = tool.end.end.place.clone()
         fin color = if tool.end.kind == .Nothing then studioTheme.text else studioTheme.accent
         markNode(app, viewProj, rect, at, color, true)
