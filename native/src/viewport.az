@@ -870,7 +870,13 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
     // Decals are laid by the depth of the scene, so the scene is drawn apart from the window.
     fin layered = app.gpu.layered
     app.gpu.layered = !portrait && showsDecals(studio)
-    if lit && !portrait then app.applyLens(studio.scene)
+    app.gpu.bright = false
+    app.gpu.brightTemporal = false
+    if lit && !portrait {
+        app.applyLens(studio.scene)
+        // The scene's post-processing, from where the editor looks: a volume is felt by going into it.
+        preparePostProcess(app, studio.scene, studio.camera.position(), studio.camera.forward(), app.deltaTime(), studio.mode3d)
+    }
     app.gpu.offscreenScene = water || app.gpu.layered || app.gpu.farBlur > 0.0
     // What the pointer drags about counts as standing still, so that decals lie on it.
     app.gpu.sceneMeshes.settles = true
@@ -1015,12 +1021,29 @@ func drawViewport(app: App!, studio: Studio!, rect: ViewRect&) {
         fin simulated = if storageLength<SeaGpu>(seas) > 0 then seas.values[0].revision else -1
         println("viewport ${studio.scenePath}: waves=${simulated}, shadows=${app.gpu.shadowsActive}, cascade=${app.gpu.detailReady}, atlas=${app.gpu.staticShadowReady}, pages=${app.gpu.photonPages}")
     }
+    if app.gpu.bright && app.gpu.scenePass.active {
+        app.suspendScenePass()
+        frame.view.encoder = 0
+        frame.view.commands = app.gpu.cmd
+        dispatchEditor(studio.systems, .RenderLighting, frame)
+    }
     if water && app.gpu.scenePass.active {
         app.suspendScenePass()
         frame.view.encoder = 0
         dispatchEditor(studio.systems, .RenderVolumes, frame)
     }
     app.endView()
+    if closeLight(app.gpu) {
+        frame.view.encoder = 0
+        frame.view.commands = app.gpu.cmd
+        dispatchEditor(studio.systems, .RenderPost, frame)
+        openWindow(app.gpu)
+        app.setScissor(rect.x, rect.y, rect.width, rect.height)
+        drawPostTimings(app, studio.scene, rect.x, rect.y + rect.height)
+    }
+    // Whatever else the editor draws, thumbnails and portraits, is as a display shows it.
+    app.gpu.bright = false
+    app.gpu.brightTemporal = false
     if studio.scene.isAlive(ghost) then studio.scene.despawn(ghost)
     app.gpu.layered = layered
     app.gpu.upscale = upscale

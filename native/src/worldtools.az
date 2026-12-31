@@ -293,7 +293,7 @@ func drawPhysicalSky(app: App!, studio: Studio!, rect: ViewRect&, elapsed: Doubl
     fin view = SceneView(eyeX: eye.x,eyeY: eye.y,eyeZ: eye.z,forwardX: forward.x,forwardY: forward.y,forwardZ: forward.z,
         rightX: right.x,rightY: right.y,rightZ: right.z,upX: up.x,upY: up.y,upZ: up.z
         tangent: tan(studio.camera.fov*degreesToRadians*0.5),aspect: rect.aspect(),time: elapsed
-        width: rect.width as Int,height: rect.height as Int)
+        width: rect.width as Int,height: rect.height as Int,bright: app.gpu.inBright)
     writeAetherView(studio.atmosphere.uniforms,view,sky)
     fin current = studio.camera.viewProj(rect.aspect())
     pokeMat4(studio.atmosphere.uniforms,176,mat4Inverse(current))

@@ -219,6 +219,10 @@ react func (anchor: Anchor!).componentCards(studio: Studio&, app: App&, entity: 
                         fin showTimeMultiplier = name != "AetherSky" || fieldFlag(studio.scene, entity, name, "advanceTime")
                         inline for f in reflect<C>.fields {
                             inline if !reflect<f>.hasAnnot<Hidden> {
+                                inline if reflect<f>.hasAnnot<Section> {
+                                    Text(reflect<f>.annotMeta<Section>.title, modifier: ::fillMaxWidth().height(24.0).fontSize(11.5).bodyText().textAlign(.Start),
+                                        key: "section-${f.name}")
+                                }
                                 if f.name != "timeMultiplier" || showTimeMultiplier {
                                     inline if f.typeName == "Vec3" {
                                         FieldCaption(fieldLabel(f.name), key: "caption-${f.name}")
