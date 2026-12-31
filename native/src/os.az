@@ -179,3 +179,20 @@ func temporaryFolder(root: String, purpose: String): String {
 }
 
 func removeTemporaryFolder(path: String) scope removefile(path, 0, 1)
+
+// AppKit handles the menu directly on macOS.
+func azsMenuBegin(): Int = 0
+func azsMenuAdd(group: String, title: String, index: Int) {}
+func azsMenuNext(): Int = -1
+
+// Metal uses engine.platform.embed directly.
+func azsViewCreate(name: String): Long = 0
+func azsViewData(handle: Long): Long = 0
+func azsViewClose(handle: Long) {}
+func azsViewTexture(handle: Long): Long = 0
+
+func azsChat(op: Int, param: Int, text: String): Long = 0
+func azsPrompt(): String = ""
+func azsExists(path: String): Int = 0
+func azsRecycle(path: String): Int = 0
+func azsDeviceMenu(items: String): Int = -1

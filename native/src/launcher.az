@@ -108,7 +108,7 @@ func listStudioVersions(location: String, installed: Bool, versions: Array<Studi
     if listing == 0 then return
     defer { azsBufferClose(listing) }
     for entry in split(azsBufferText(listing), "\n") {
-        if !startsWith(entry, "d ") || !endsWith(entry, ".app") then continue
+        if !startsWith(entry, "d ") || (azsEnvironment("AZORA_TARGET") != "windows" && !endsWith(entry, ".app")) then continue
         fin path = "${location}/${substring(entry, 2, stringLength(entry))}"
         fin marker = azsStudioVersion(path)
         if marker == 0 then continue
@@ -122,6 +122,15 @@ func listStudioVersions(location: String, installed: Bool, versions: Array<Studi
 
 func studioVersions(library: String, catalog: String, releases: Array<StudioVersion>&): Array<StudioVersion> {
     var versions: Array<StudioVersion> = []
+    fin portable = azsEnvironment("AZORA_STUDIO_PORTABLE")
+    if portable != "" {
+        fin marker = azsStudioVersion(portable)
+        if marker != 0 {
+            fin version = "${azsBufferText(marker)}"
+            versions.add(StudioVersion(version, portable, true, version, azsStudioBuild(portable)))
+            azsBufferClose(marker)
+        }
+    }
     listStudioVersions(library, true, versions)
     listStudioVersions(catalog, false, versions)
     for item in releases {
@@ -256,7 +265,8 @@ react func main() {
         if action >= launchVersionAction && action - launchVersionAction < versions.size {
             fin item = versions[action - launchVersionAction].clone()
             if item.installed && item.version != installing.version {
-                fin process = azsStudioStart("${item.packagePath}/Contents/MacOS/azora-studio")
+                fin executable = if azsEnvironment("AZORA_TARGET") == "windows" then "${item.packagePath}/azora-studio.exe" else "${item.packagePath}/Contents/MacOS/azora-studio"
+                fin process = azsStudioStart(executable)
                 if process == 0 then status = "${azsError()}"
                 else {
                     sessions.add(RunningStudio(item.version, process))

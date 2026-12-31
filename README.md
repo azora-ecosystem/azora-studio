@@ -1,5 +1,7 @@
 # Azora Studio
 
+[Windows x64 development build, Vulkan and startup scripts](native/windows/README.md)
+
 Azora Studio and Launcher must be written entirely in **azora-lang** and compiled
 through **LLVM** to native executables. The installed product must have no
 JAR/JVM dependency, including its bundled build tools and language services.

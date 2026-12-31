@@ -13,6 +13,8 @@ import engine.gpu
 import engine.gpu.draw
 import engine.gizmos
 import engine.objc
+import engine.objc.device
+import studio.startup
 import engine.io
 import engine.scene.io
 import studio.host
@@ -388,7 +390,7 @@ impl Studio {
             1 then self.startPluginLink(index)
             else {
                 self.pluginBuilding = ""
-                self.loadPlugin(app, index, "${folder}/build/plugin-${self.plugins[index].builds}.dylib")
+                self.loadPlugin(app, index, pluginBinary(folder, self.plugins[index].builds))
             }
         }
     }
@@ -430,18 +432,25 @@ impl Studio {
         fin clang = if azsEnvironment("AZORA_CLANG") != "" then azsEnvironment("AZORA_CLANG") else "/usr/bin/clang"
         fin runtime = "${azsEnvironment("AZORA_ENGINE_HOME")}/runtime/build"
         var args: Array<String> = []
-        args.add("-dynamiclib")
+        fin windows = azsEnvironment("AZORA_TARGET") == "windows"
+        args.add(if windows then "-shared" else "-dynamiclib")
         args.add("-O2")
         args.add("-Wno-override-module")
         args.add("${folder}/build/plugin.ll")
-        args.add("-L${runtime}")
-        args.add("-lazora_runtime")
-        args.add("-Wl,-rpath,${runtime}")
-        // The services resolve against the Studio that loads the library.
-        args.add("-undefined")
-        args.add("dynamic_lookup")
+        if windows {
+            args.add(azsEnvironment("AZORA_STUDIO_IMPORT_LIB"))
+            args.add("-lwinpthread")
+            args.add("-Wl,--export-all-symbols")
+        } else {
+            args.add("-L${runtime}")
+            args.add("-lazora_runtime")
+            args.add("-Wl,-rpath,${runtime}")
+            // The services resolve against the Studio that loads the library.
+            args.add("-undefined")
+            args.add("dynamic_lookup")
+        }
         args.add("-o")
-        args.add("${folder}/build/plugin-${self.plugins[index].builds}.dylib")
+        args.add(pluginBinary(folder, self.plugins[index].builds))
         self.pluginProcess = spawn(clang, folder, args, "${folder}/build/link.log")
         self.startedStep(index, 2, "Linking")
     }
@@ -526,7 +535,7 @@ impl Studio {
             index++
         }
         fin size = (update.count as Long) * 24
-        fin buffer = if update.bytes == 0 then 0 else send3(app.gpu.device, sel("newBufferWithBytes:length:options:"), update.bytes,size,0)
+        fin buffer = if update.bytes == 0 then 0 else gfxUploadBuffer(app.gpu.device,update.bytes,size,0)
         if update.bytes != 0 then azFree(update.bytes)
         if update.level == 0 {
             if index < self.pluginMeshes.size {
@@ -542,7 +551,7 @@ impl Studio {
             if index < self.pluginMeshes.size && update.level == self.pluginMeshes[index].levels.size {
                 self.pluginMeshes[index].levels.add(PluginMeshLevel(buffer,update.count,update.maxDeviation))
             } else {
-                send0(buffer, sel("release"))
+                gfxRelease(buffer)
             }
         }
     }
@@ -751,7 +760,7 @@ impl Studio {
 }
 
 func releasePluginMesh(mesh: PluginMesh&) {
-    for level in mesh.levels { if level.buffer != 0 then send0(level.buffer, sel("release")) }
+    for level in mesh.levels { if level.buffer != 0 then gfxRelease(level.buffer) }
 }
 
 impl App {
@@ -853,6 +862,10 @@ func pluginInstall(studio: Studio!, call: Invocation&) {
         studio.pluginInstallPath = call.text
         return
     }
+    if azsEnvironment("AZORA_TARGET") == "windows" {
+        studio.pluginInstallPath = chooseStartupPath("Install Studio Plugin", studio.pluginsRoot)
+        return
+    }
     fin panel = send0(cls("NSOpenPanel"), sel("openPanel"))
     send1(panel, sel("setTitle:"), nsString("Install Studio Plugin"))
     send1(panel, sel("setPrompt:"), nsString("Install"))
@@ -878,7 +891,8 @@ func pluginRemove(studio: Studio!, call: Invocation&) {
     if index < 0 || studio.plugins[index].builtIn || studio.plugins[index].state == 1 then return
     fin home = azsEnvironment("HOME")
     fin to = "${home}/.Trash/${call.text} ${formatDecimal(azsWallSeconds(), 0)}"
-    if home != "" && rename(studio.pluginFolder(index), to) == 0 {
+    fin removed = if azsEnvironment("AZORA_TARGET") == "windows" then azsRecycle(studio.pluginFolder(index)) != 0 else home != "" && rename(studio.pluginFolder(index), to) == 0
+    if removed {
         studio.notify("Removed ${studio.plugins[index].name}; it is in the Trash", 2)
         studio.pluginScanAt = 0.0
     } else {
@@ -945,4 +959,10 @@ func pluginDelete(studio: Studio!, call: Invocation&) {
         return
     }
     studio.requestPlugin(object.plugin, "{\"op\": \"delete\", \"object\": ${object.id}}")
+}
+
+
+func pluginBinary(folder: String, build: Int): String {
+    fin extension = if azsEnvironment("AZORA_TARGET") == "windows" then "dll" else "dylib"
+    return "${folder}/build/plugin-${build}.${extension}"
 }

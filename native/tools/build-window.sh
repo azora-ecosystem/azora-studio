@@ -10,14 +10,18 @@ if [ -z "${AZORA_NATIVE_COMPILER:-}" ] && [ "${AZORA_STUDIO_DEVELOPMENT_BOOTSTRA
     echo "Native installed-toolchain qualification remains open; this is an explicit development build." >&2
     exit 1
 fi
-if [[ -z "${AZORA_ENGINE_RUNTIME_DIR:-}" && ( ! -f "$RUNTIME/libazora_runtime.dylib" ||
+if [[ "${AZORA_RENDERER:-metal}" != vulkan && -z "${AZORA_ENGINE_RUNTIME_DIR:-}" && ( ! -f "$RUNTIME/libazora_runtime.dylib" ||
     "$ENGINE/runtime/src/ffi/az_ffi.c" -nt "$RUNTIME/libazora_runtime.dylib" ) ]]; then
     bash "$ENGINE/runtime/build.sh" "$RUNTIME"
 fi
-if [[ -z "${AZORA_ENGINE_RUNTIME_DIR:-}" && -f "$ENGINE/runtime/voice/build.sh" ]]; then
+if [[ "${AZORA_RENDERER:-metal}" != vulkan && -z "${AZORA_ENGINE_RUNTIME_DIR:-}" && -f "$ENGINE/runtime/voice/build.sh" ]]; then
     bash "$ENGINE/runtime/voice/build.sh" "$RUNTIME"
 fi
 MODE="${1:-studio}"
+if [[ "${AZORA_RENDERER:-metal}" = vulkan && "$MODE" != studio && "$MODE" != launcher ]]; then
+    echo "The Windows Vulkan build currently supports Studio and Launcher." >&2
+    exit 2
+fi
 case "$MODE" in
     studio) ENTRY=window ;;
     launcher) ENTRY=launcher ;;
@@ -27,6 +31,7 @@ case "$MODE" in
 esac
 # AZORA_STUDIO_BUILD_DIR builds elsewhere, e.g. while the usual Studio is running.
 BUILD="${AZORA_STUDIO_BUILD_DIR:-$ROOT/build/$MODE}"
+if [[ "${AZORA_RENDERER:-metal}" = vulkan ]]; then BUILD="$BUILD/vulkan"; fi
 rm -rf "$BUILD/staged" "$BUILD/project/src"
 mkdir -p "$BUILD/project/src" "$BUILD/staged"
 cp "$ROOT/src/$ENTRY.az" "$BUILD/project/src/main.az"
@@ -59,17 +64,31 @@ python3 "$ENGINE/tools/azpm.py" resolve "$BUILD/project" > "$BUILD/resolve.tsv"
 FLAGS=()
 while IFS=$'\t' read -r kind source destination; do
     case "$kind" in
-        STAGE) mkdir -p "$BUILD/staged/$destination"; cp "$source/"*.az "$BUILD/staged/$destination/" ;;
+        STAGE)
+            mkdir -p "$BUILD/staged/$destination"
+            cp "$source/"*.az "$BUILD/staged/$destination/"
+            if [[ "${AZORA_RENDERER:-metal}" = vulkan && -d "$source/../vulkan" ]]; then
+                cp "$source/../vulkan/"*.az "$BUILD/staged/$destination/"
+            fi ;;
         FRAMEWORK) FLAGS+=(-framework "$source") ;;
         LIB) FLAGS+=("-l$source") ;;
     esac
 done < "$BUILD/resolve.tsv"
 cp -R "$BUILD/project/src/." "$BUILD/staged/"
+if [[ "${AZORA_RENDERER:-metal}" = vulkan ]]; then
+    cat "$ROOT/windows/platform.inc" >> "$BUILD/staged/engine/platform/platform.az"
+    cp "$ROOT/windows/os.az" "$BUILD/staged/os.az"
+    sed '/^func chooseStartupPath/,$d' "$ROOT/src/startup.az" > "$BUILD/staged/startup.az"
+    cat "$ROOT/windows/startup.inc" >> "$BUILD/staged/startup.az"
+fi
 # Studio exports the services its plugins call (studio.plugins); a plugin
 # library resolves them against this executable when it is loaded.
 EXPORTS=()
 [ "$MODE" = studio ] && EXPORTS=(--export=studioPluginReply,studioPluginMesh,studioPluginObjectMesh,studioPluginObjectMeshLod,studioPluginReadFile,studioPluginWriteFile,studioMenuChosen)
 "$COMPILER" compile llvm ${EXPORTS[@]+"${EXPORTS[@]}"} "$BUILD/staged/main.az" > "$BUILD/studio.ll"
+if [[ "${AZORA_RENDERER:-metal}" = vulkan ]]; then
+    exec bash "$ROOT/tools/link-vulkan.sh" "$BUILD" "$ENGINE" "$MODE" "$COMPILER"
+fi
 "$CLANG" -std=c11 -Wall -Wextra -Werror -Wno-override-module ${AZORA_STUDIO_OPTIMIZE:--O2} \
     ${AZORA_STUDIO_SANITIZER_FLAGS:-} "$BUILD/studio.ll" "$ROOT/host/azora_studio_host.c" \
     -L "$RUNTIME" -lazora_runtime -Wl,-rpath,@executable_path \

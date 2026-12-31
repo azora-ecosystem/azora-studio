@@ -1,0 +1,86 @@
+module studio.os
+import studio.host
+import engine.io
+import std.string
+
+bridge .C {
+    func @foreignName("azs_chat")(op: Int, param: Int, text: String): Long
+    func @foreignName("azs_prompt")(): String
+    func @foreignName("azs_exists")(path: String): Int
+    func @foreignName("azs_recycle")(path: String): Int
+    func @foreignName("azs_device_menu")(items: String): Int
+    func @foreignName("azs_view_create")(name: String): Long
+    func @foreignName("azs_view_data")(handle: Long): Long
+    func @foreignName("azs_view_close")(handle: Long)
+    func @foreignName("azs_view_texture")(handle: Long): Long
+    func @foreignName("azs_menu_begin")(): Int
+    func @foreignName("azs_menu_add")(group: String, title: String, index: Int)
+    func @foreignName("azs_menu_next")(): Int
+    func @foreignName("azs_library")(path: String): Long
+    func @foreignName("azs_symbol_address")(library: Long, name: String): Long
+    func @foreignName("azs_unload")(library: Long)
+    func @foreignName("azs_tool")(program: String, directory: String, args: Long, log: String, input: String): Long
+    func @foreignName("azs_stamp")(path: String): Double
+    func @foreignName("azs_temp")(root: String, purpose: String): String
+    func @foreignName("azs_cleanup")(path: String)
+}
+
+func openLibrary(path: String): Long = azsLibrary(path)
+func libraryError(): String = "Could not load Windows DLL"
+func librarySymbol(library: Long, symbol: String): Long = azsSymbolAddress(library, symbol)
+func closeLibrary(library: Long) scope azsUnload(library)
+func treeStamp(path: String): Double = azsStamp(path)
+func temporaryFolder(root: String, purpose: String): String = azsTemp(root, purpose)
+func removeTemporaryFolder(path: String) scope azsCleanup(path)
+
+func listFolders(path: String): Array<String> {
+    var folders: Array<String> = []
+    fin project = azsProjectOpen(path, 0)
+    if project == 0 then return folders
+    defer { azsProjectClose(project) }
+    fin listing = azsProjectList(project, "")
+    if listing == 0 then return folders
+    defer { azsBufferClose(listing) }
+    for entry in split(azsBufferText(listing), "\n") {
+        if startsWith(entry, "d ") then folders.add(substring(entry, 2, stringLength(entry)))
+    }
+    return folders
+}
+
+pack Spawned derives Clone {
+    var pid: Int = 0
+    var log: String = ""
+    var status: Int = -1
+    var process: Long = 0
+}
+
+func spawn(program: String, directory: String, args: Array<String>&, log: String, input: String = ""): Spawned {
+    var started: Spawned = .()
+    started.log = log
+    fin argv = azAlloc(((args.size + 1) as Long) * 8)
+    for i in 0..<args.size then azPoke64(argv, (i as Long) * 8, args[i] as Long)
+    azPoke64(argv, (args.size as Long) * 8, 0)
+    started.process = azsTool(program, directory, argv, log, input)
+    azFree(argv)
+    if started.process != 0 then started.pid = azsProcessPid(started.process)
+    return started
+}
+
+impl Spawned {
+    func !.poll(): Int {
+        if self.process == 0 then return self.status
+        self.status = azsProcessPoll(self.process)
+        if self.status != -1 {
+            azsProcessClose(self.process)
+            self.process = 0
+        }
+        return self.status
+    }
+    func !.cancel() {
+        if self.process == 0 then return
+        azsProcessCancel(self.process)
+        azsProcessClose(self.process)
+        self.process = 0
+        self.status = 137
+    }
+}

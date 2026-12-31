@@ -79,6 +79,7 @@ import engine.water.mapping
 import studio.menubar
 import studio.play
 import studio.startup
+import studio.os
 import studio.projectbrowser
 
 // The Studio window. Panels are found by reflection, commands are found by
@@ -166,6 +167,10 @@ func drawCanvases(app: App!, studio: Studio!, pass: Composition!, root: Entity) 
 func androidAdb(): String {
     var sdk = azsEnvironment("ANDROID_SDK_ROOT")
     if sdk == "" then sdk = azsEnvironment("ANDROID_HOME")
+    if azsEnvironment("AZORA_TARGET") == "windows" {
+        if sdk == "" then sdk = "${azsEnvironment("LOCALAPPDATA")}/Android/Sdk"
+        return "${sdk}/platform-tools/adb.exe"
+    }
     if sdk == "" then sdk = "${azsEnvironment("HOME")}/Library/Android/sdk"
     return "${sdk}/platform-tools/adb"
 }
@@ -193,7 +198,12 @@ func chooseAndroidDevice(studio: Studio!, output: String) {
         return
     }
     var selected = 0
-    if serials.size > 1 {
+    if serials.size > 1 && azsEnvironment("AZORA_TARGET") == "windows" {
+        var items = ""
+        for i in 0..<serials.size then items += "${labels[i]} · ${serials[i]}\n"
+        selected = azsDeviceMenu(items)
+        if selected < 0 then return
+    } else if serials.size > 1 {
         fin alert = newObject("NSAlert")
         defer { send0(alert, sel("release")) }
         send1(alert, sel("setMessageText:"), nsString("Run on Android"))

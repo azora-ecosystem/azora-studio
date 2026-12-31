@@ -89,3 +89,4 @@ func useBundledStudioToolchain() {
     // Python-backed Engine tools must leave the signed application untouched.
     azsSetEnvironment("PYTHONDONTWRITEBYTECODE", "1")
 }
+func windowsProjectName(initial: String): String = ""

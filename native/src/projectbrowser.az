@@ -142,6 +142,7 @@ impl pack TemplateCard {
 }
 
 func projectNameDialog(initial: String): String {
+    if azsEnvironment("AZORA_TARGET") == "windows" then return windowsProjectName(initial)
     fin alert = newObject("NSAlert")
     defer { send0(alert, sel("release")) }
     fin field = azSendQuad(send0(cls("NSTextField"), sel("alloc")), sel("initWithFrame:"), 0.0, 0.0, 320.0, 24.0)
@@ -189,6 +190,19 @@ func recentProjectSettings(): Long {
 
 func recentProjects(settings: Long): Array<String> {
     var recent: Array<String> = []
+    if azsEnvironment("AZORA_TARGET") == "windows" {
+        fin folder = azsProjectOpen(azsEnvironment("AZORA_STUDIO_PREFERENCES"), 0)
+        if folder == 0 then return recent
+        fin saved = azsProjectRead(folder, "recent.txt")
+        if saved != 0 {
+            for path in split(azsBufferText(saved), "\n") {
+                if path != "" && recent.size < recentLimit then recent.add("${path}")
+            }
+            azsBufferClose(saved)
+        }
+        azsProjectClose(folder)
+        return recent
+    }
     fin paths = send1(settings, sel("stringArrayForKey:"), nsString("recentProjects"))
     fin count = send0(paths, sel("count"))
     for i: Long in 0..<count {
@@ -199,6 +213,25 @@ func recentProjects(settings: Long): Array<String> {
 }
 
 func rememberProject(path: String) {
+    if azsEnvironment("AZORA_TARGET") == "windows" {
+        fin location = azsEnvironment("AZORA_STUDIO_PREFERENCES")
+        if !ensureStartupDirectory(location) then return
+        fin folder = azsProjectOpen(location, 0)
+        if folder == 0 then return
+        var text = "${path}\n"
+        var count = 1
+        for previous in recentProjects(0) {
+            if previous != path && count < recentLimit {
+                text += "${previous}\n"
+                count++
+            }
+        }
+        fin saved = azsBufferNew(text)
+        azsProjectWrite(folder, "recent.txt", saved)
+        azsBufferClose(saved)
+        azsProjectClose(folder)
+        return
+    }
     fin settings = recentProjectSettings()
     defer { send0(settings, sel("release")) }
     fin paths = send0(cls("NSMutableArray"), sel("array"))

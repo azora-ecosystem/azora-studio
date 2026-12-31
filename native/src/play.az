@@ -46,8 +46,14 @@ func startPlaySession(studio: Studio!, app: App!, root: String): Bool {
         studio.notify("Play: could not create the viewport session", 3)
         return false
     }
-    fin path = "${directory}/link"
-    var link = openEmbedLink(path, true)
+    fin windows = azsEnvironment("AZORA_TARGET") == "windows"
+    fin path = if windows then "AzoraViewport-${azsMonotonicSeconds()}-${azsWallSeconds()}" else "${directory}/link"
+    var link: EmbedLink = .()
+    if windows {
+        link.handle = azsViewCreate(path)
+        link.region = azsViewData(link.handle)
+        link.bytes = embedBytes
+    } else { link = openEmbedLink(path, true) }
     if link.region == 0 {
         removeTemporaryFolder(directory)
         studio.notify("Play: could not make ${path}", 3)
@@ -62,18 +68,22 @@ func startPlaySession(studio: Studio!, app: App!, root: String): Bool {
     azsSetEnvironment("AZORA_EMBED_SCENE", studio.scenePath)
     azsSetEnvironment("AZORA_WORKING_DIRECTORY", root)
     var none: Array<String> = []
-    fin game = spawn("${root}/.azora-build/${projectExecutableName(root)}", root, none, "${root}/.azora-build/play-in-editor.log")
+    fin executable = if windows then "${root}/.azora-build/vulkan-windows/${projectExecutableName(root)}.exe" else "${root}/.azora-build/${projectExecutableName(root)}"
+    fin shaders = azsEnvironment("AZORA_SHADER_DIR")
+    if windows then azsSetEnvironment("AZORA_SHADER_DIR", "${root}/.azora-build/vulkan-windows/shaders")
+    fin game = spawn(executable, root, none, "${root}/.azora-build/play-in-editor.log")
+    if windows then azsSetEnvironment("AZORA_SHADER_DIR", shaders)
     azsSetEnvironment("AZORA_EMBED", "")
     azsSetEnvironment("AZORA_EMBED_SCENE", "")
     azsSetEnvironment("AZORA_WORKING_DIRECTORY", "")
     if game.pid == 0 {
-        closeEmbedLink(link)
+        if windows then azsViewClose(link.handle) else closeEmbedLink(link)
         removeTemporaryFolder(directory)
         studio.notify("Play: the game did not start", 3)
         return false
     }
     studio.play.directory = directory
-    studio.play.buffer = embedBuffer(app.gpu.device, link)
+    if !windows then studio.play.buffer = embedBuffer(app.gpu.device, link)
     studio.play.link = take link
     studio.play.game = game.clone()
     studio.play.focused = true
@@ -126,7 +136,11 @@ func endPlaySession(studio: Studio!, status: Int) {
     studio.play.frameHeight = 0
     if studio.play.buffer != 0 then send0(studio.play.buffer, sel("release"))
     studio.play.buffer = 0
-    closeEmbedLink(studio.play.link)
+    if azsEnvironment("AZORA_TARGET") == "windows" {
+        azsViewClose(studio.play.link.handle)
+        studio.play.link.region = 0
+        studio.play.link.handle = 0
+    } else { closeEmbedLink(studio.play.link) }
     removeTemporaryFolder(studio.play.directory)
     studio.play.directory = ""
     studio.play.focused = false
@@ -198,7 +212,10 @@ func drawPlayFrame(app: App!, studio: Studio!, x: Double, y: Double, width: Doub
     azPoke32(region, embedAtHeight, (height * app.gpu.scale) as Int)
     app.uiRoundRect(x, y, width, height, 0.0, 0.0, 0.0, 0.0, 1.0)
     fin published = publishedGameFrames(studio)
-    if published > 0 {
+    if published > 0 && azsEnvironment("AZORA_TARGET") == "windows" {
+        fin texture = azsViewTexture(studio.play.link.handle)
+        if texture != 0 then app.drawImageQuad(x, y, width, height, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, texture)
+    } else if published > 0 {
         fin frameWidth = azPeek32(region, embedAtFrameWidth)
         fin frameHeight = azPeek32(region, embedAtFrameHeight)
         if frameWidth != studio.play.frameWidth || frameHeight != studio.play.frameHeight || studio.play.frames.size != embedSlots {

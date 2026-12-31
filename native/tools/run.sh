@@ -7,6 +7,13 @@ if [[ "$MODE" != studio && "$MODE" != launcher ]] || [[ "$MODE" = launcher && $#
     echo "usage: run.sh [launcher | studio [project]]" >&2
     exit 1
 fi
+if [[ "${MSYSTEM:-}" == CLANG64 && "$MODE" == studio ]]; then
+    exec bash "$ROOT/windows/studio.sh" run "${2:-}"
+fi
+if [[ "${AZORA_RENDERER:-metal}" == vulkan ]]; then
+    echo "Use windows.cmd run on Windows or tools/build-window.sh for cross compilation." >&2
+    exit 2
+fi
 source "$ROOT/tools/toolchain-env.sh"
 if [ "$MODE" = studio ]; then
     export AZORA_STUDIO_PROJECT="${2:-${AZORA_STUDIO_PROJECT:-}}"

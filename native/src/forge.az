@@ -3,6 +3,7 @@ module studio.forge
 import std.math
 import engine.objc
 import studio.host
+import studio.os
 import engine.core
 import engine.ecs
 import engine.math
@@ -60,18 +61,23 @@ func createVehicle(studio: Studio!, call: Invocation&) {
 func studioPortrait(studio: Studio&): LifeSkin =
     if studio.humanStyle == .Portrait then LifeSkin("LifeForge/profile.azskin","LifeForge/complexion.png") else LifeSkin()
 
+func forgeFile(files: Long, path: String): Bool {
+    if azsEnvironment("AZORA_TARGET") == "windows" then return azsExists(path) != 0
+    return send1(files,sel("fileExistsAtPath:"),nsString(path)) != 0
+}
+
 func importPortrait(studio: Studio!): Bool {
     fin files = send0(cls("NSFileManager"),sel("defaultManager"))
     fin destination = "${studio.root}/LifeForge"
-    if send1(files,sel("fileExistsAtPath:"),nsString(destination)) == 0 {
+    if !forgeFile(files,destination) {
         fin source = "${azsEnvironment("AZORA_STUDIO_RESOURCES")}/LifeForge"
-        if send3(files,sel("copyItemAtPath:toPath:error:"),nsString(source),nsString(destination),0) == 0 {
+        if azsCopyTree(source,destination) == 0 {
             studio.notify("Could not import the Life Forge portrait",1)
             return false
         }
     }
     for file in ["profile.azskin","complexion.png"] {
-        if send1(files,sel("fileExistsAtPath:"),nsString("${destination}/${file}")) == 0 {
+        if !forgeFile(files,"${destination}/${file}") {
             studio.notify("Missing LifeForge/${file}",1)
             return false
         }
@@ -100,19 +106,19 @@ func createLife(studio: Studio!, call: Invocation&) {
 func addSam(studio: Studio!, call: Invocation&) {
     fin files = send0(cls("NSFileManager"),sel("defaultManager"))
     var folder = "Characters/Sam"
-    if send1(files,sel("fileExistsAtPath:"),nsString("${studio.root}/${folder}/body.azskin")) == 0 {
+    if !forgeFile(files,"${studio.root}/${folder}/body.azskin") {
         folder = "LifeForgeSam"
         fin dest = "${studio.root}/${folder}"
-        if send1(files,sel("fileExistsAtPath:"),nsString(dest)) == 0 {
+        if !forgeFile(files,dest) {
             fin source = "${azsEnvironment("AZORA_STUDIO_RESOURCES")}/project-browser/templates/3d-third-person/Characters/Sam"
-            if send3(files,sel("copyItemAtPath:toPath:error:"),nsString(source),nsString(dest),0) == 0 {
+            if azsCopyTree(source,dest) == 0 {
                 studio.notify("Could not import Sam into this project",1)
                 return
             }
         }
     }
     for file in ["body.azskin","atlas.png","surface.png"] {
-        if send1(files,sel("fileExistsAtPath:"),nsString("${studio.root}/${folder}/${file}")) == 0 {
+        if !forgeFile(files,"${studio.root}/${folder}/${file}") {
             studio.notify("Missing ${folder}/${file}",1)
             return
         }

@@ -80,6 +80,18 @@ impl Studio {
      * exists; after it, chosen items arrive through [takeMenuChoices].
      */
     func !.installMenuBar() {
+        if azsMenuBegin() != 0 {
+            self.menuEntries = menuEntries()
+            self.menuEntries.add(MenuEntry("File", "Preferences…", 0, 0, "", false, "preferencesShow", ""))
+            inline for P in reflect<*>.withAnnot<Panel> {
+                self.menuEntries.add(MenuEntry("Window", dockPanelTitle(reflect<P>.declName), 0, 0, "", false, "panelShow", reflect<P>.declName))
+            }
+            for i in 0..<self.menuEntries.size {
+                fin item = self.menuEntries[i]
+                azsMenuAdd(item.menu, item.title, i)
+            }
+            return
+        }
         fin owner = objcAllocateClassPair(cls("NSObject"), "AzoraStudioMenuTarget", 0)
         if owner != 0 {
             classAddMethod(owner, sel("studioMenuChosen:"), librarySymbol(-2, "studioMenuChosen"), "v@:@")
@@ -160,6 +172,11 @@ impl Studio {
      */
     func !.takeMenuChoices(): Array<MenuEntry> {
         var chosen: Array<MenuEntry> = []
+        var choice = azsMenuNext()
+        while choice >= 0 {
+            menuChosen.add(choice)
+            choice = azsMenuNext()
+        }
         var index = 0
         while index < menuChosen.size {
             fin tag = menuChosen[index]
