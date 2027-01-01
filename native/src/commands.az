@@ -222,6 +222,22 @@ func editRedo(studio: Studio!, call: Invocation&): Unit {
     if !studio.redo() then studio.message("Nothing to redo")
 }
 
+/** Copies [entity] and its descendants under [parent]. Only the root gets a copy suffix. */
+func duplicateTree(studio: Studio!, entity: Entity, parent: Entity, renameRoot: Bool, joined: Bool): Entity {
+    fin copy = spawnFromAzon(studio.scene, studio.snapshot(entity), parent)
+    if renameRoot && storageHas<Name>(ensureStorage(studio.scene), copy) {
+        fin name = storageGet<Name>(ensureStorage(studio.scene), copy).value
+        storageInsert<Name>(ensureStorage(studio.scene), copy, Name("${name} copy"))
+    }
+    studio.record(copy, "", -1, "duplicate", joined)
+    var childJoined = true
+    for child in studio.scene.childrenOf(entity) {
+        duplicateTree(studio, child, copy, false, childJoined)
+        childJoined = true
+    }
+    return copy
+}
+
 @Command(title: "Duplicate", menu: "Edit", group: 1, order: 0, key: "d")
 func editDuplicate(studio: Studio!, call: Invocation&): Unit {
     fin selected = studio.selected()
@@ -243,12 +259,12 @@ func editDuplicate(studio: Studio!, call: Invocation&): Unit {
     var first = true
     for entity in chosen {
         if storageHas<PluginObject>(ensureStorage(studio.scene), entity) || isRoadPart(studio.scene, entity) || isRoadMark(studio.scene, entity) then continue
-        fin copy = spawnFromAzon(studio.scene, studio.snapshot(entity), studio.scene.getParent(entity))
-        if storageHas<Name>(ensureStorage(studio.scene), copy) {
-            fin name = storageGet<Name>(ensureStorage(studio.scene), copy).value
-            storageInsert<Name>(ensureStorage(studio.scene), copy, Name("${name} copy"))
+        var nested = false
+        for other in chosen {
+            if other != entity && isUnder(studio, entity, other) then nested = true
         }
-        studio.record(copy, "", -1, "duplicate", !first)
+        if nested then continue
+        fin copy = duplicateTree(studio, entity, studio.scene.getParent(entity), true, !first)
         first = false
         copies.add(copy)
     }
@@ -963,6 +979,20 @@ func sceneTreeFilter(studio: Studio!, call: Invocation&): Unit {
 /** Prints the Scene Tree rows the current filter shows. */
 @Command
 func sceneTreeDump(studio: Studio!, call: Invocation&): Unit = dumpSceneTree(studio)
+
+func dumpHierarchy(studio: Studio&, entity: Entity) {
+    fin parent = studio.scene.getParent(entity)
+    println("tree ${entityName(studio, entity)} ${if studio.scene.isAlive(parent) then entityName(studio, parent) else "-"}")
+    for child in studio.scene.childrenOf(entity) then dumpHierarchy(studio, child)
+}
+
+/** Prints every entity and its parent, whether or not the Scene Tree row is expanded. */
+@Command
+func sceneHierarchyDump(studio: Studio!, call: Invocation&): Unit {
+    for root in studio.scene.roots() {
+        if !storageHas<Streamed>(ensureStorage(studio.scene), root) then dumpHierarchy(studio, root)
+    }
+}
 
 @Command
 func sceneToggleExpand(studio: Studio!, call: Invocation&): Unit {
