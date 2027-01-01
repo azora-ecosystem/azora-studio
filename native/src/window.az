@@ -635,15 +635,25 @@ func commitField(studio: Studio!) {
     } else if focus.component == "RoadSearch" {
         studio.roadTool.search = focus.text
     } else if studio.scene.isAlive(entity) && !focus.replace {
-        if focus.numeric {
-            fin number = parseNumber(focus.text, fieldNumber(studio.scene, entity, focus.component, focus.field, focus.axis))
-            studio.rebaseSkyClock(entity, focus.component, focus.field)
-            if focus.component == "Transform" then studio.poseMode = 0
-            setFieldNumber(studio.scene, entity, focus.component, focus.field, focus.axis, number)
-        } else {
-            setFieldText(studio.scene, entity, focus.component, focus.field, focus.text)
+        fin chosen = studio.selectedAll()
+        var first = true
+        for item in chosen {
+            if focus.component != "Name" && focus.component != "PluginComponent" &&
+                !componentHasField(studio.scene, item, focus.component) then continue
+            fin before = if first then focus.before else studio.snapshot(item)
+            if focus.numeric {
+                fin number = parseNumber(focus.text, fieldNumber(studio.scene, item, focus.component, focus.field, focus.axis))
+                studio.rebaseSkyClock(item, focus.component, focus.field)
+                if focus.component == "Transform" then studio.poseMode = 0
+                setFieldNumber(studio.scene, item, focus.component, focus.field, focus.axis, number)
+            } else if focus.component == "Name" {
+                if item == entity then setFieldText(studio.scene, item, focus.component, focus.field, focus.text)
+            } else {
+                setFieldText(studio.scene, item, focus.component, focus.field, focus.text)
+            }
+            studio.record(item, before, studio.scene.getParent(item).id, "edit ${focus.field}", !first)
+            first = false
         }
-        studio.record(entity, focus.before, studio.scene.getParent(entity).id, "edit ${focus.field}")
     }
     studio.changed()
 }
@@ -962,6 +972,7 @@ react func main() {
         input.dx = if frames == 1 then 0.0 else input.x - lastX
         input.dy = if frames == 1 then 0.0 else input.y - lastY
         input.shift = app.keyDown(.Shift) || player.shift
+        studio.additiveSelect = input.shift
         input.alt = app.keyDown(.Alt)
         input.command = app.keyDown(.Meta) || injectedMeta
         if tracing && (app.mouseClicked(.Left) || input.pressed || input.released) {
@@ -1110,16 +1121,25 @@ react func main() {
                 if absValue(delta) > 2.0 then scrubMoved = true
                 if scrubMoved && studio.scene.isAlive(entity) {
                     fin steps = (delta / 3.0) as Int
-                    studio.rebaseSkyClock(entity, studio.focus.component, studio.focus.field)
-                    if studio.focus.component == "Transform" then studio.poseMode = 0
-                    setFieldNumber(studio.scene, entity, studio.focus.component, studio.focus.field, studio.focus.axis,
-                        studio.focus.startValue + (steps as Double) * studio.focus.step)
+                    fin value = studio.focus.startValue + (steps as Double) * studio.focus.step
+                    for item in studio.selectedAll() {
+                        if !componentHasField(studio.scene, item, studio.focus.component) then continue
+                        studio.rebaseSkyClock(item, studio.focus.component, studio.focus.field)
+                        if studio.focus.component == "Transform" then studio.poseMode = 0
+                        setFieldNumber(studio.scene, item, studio.focus.component, studio.focus.field, studio.focus.axis, value)
+                    }
                     studio.changed()
                 }
             } else {
                 studio.focus.scrubbing = false
                 if scrubMoved {
-                    studio.record(entity, studio.focus.before, studio.scene.getParent(entity).id, "edit ${studio.focus.field}")
+                    var first = true
+                    for item in studio.selectedAll() {
+                        if !componentHasField(studio.scene, item, studio.focus.component) then continue
+                        fin before = if item == entity then studio.focus.before else studio.snapshot(item)
+                        studio.record(item, before, studio.scene.getParent(item).id, "edit ${studio.focus.field}", !first)
+                        first = false
+                    }
                     studio.focus = FieldFocus()
                 } else {
                     // A click without a drag types into the field.

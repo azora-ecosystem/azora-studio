@@ -1,5 +1,6 @@
 module studio.commands
 import std.reflection
+import std.string
 import std.traits
 import std.serializer
 import std.container.list
@@ -234,13 +235,24 @@ func editDuplicate(studio: Studio!, call: Invocation&): Unit {
         studio.message("Set another on its road: with its arrow, or in the Road Profile")
         return
     }
-    fin copy = spawnFromAzon(studio.scene, studio.snapshot(selected), studio.scene.getParent(selected))
-    if storageHas<Name>(ensureStorage(studio.scene), copy) {
-        fin name = storageGet<Name>(ensureStorage(studio.scene), copy).value
-        storageInsert<Name>(ensureStorage(studio.scene), copy, Name("${name} copy"))
+    fin chosen = studio.selectedAll()
+    var copies: Array<Entity> = []
+    var first = true
+    for entity in chosen {
+        if storageHas<PluginObject>(ensureStorage(studio.scene), entity) || isRoadPart(studio.scene, entity) || isRoadMark(studio.scene, entity) then continue
+        fin copy = spawnFromAzon(studio.scene, studio.snapshot(entity), studio.scene.getParent(entity))
+        if storageHas<Name>(ensureStorage(studio.scene), copy) {
+            fin name = storageGet<Name>(ensureStorage(studio.scene), copy).value
+            storageInsert<Name>(ensureStorage(studio.scene), copy, Name("${name} copy"))
+        }
+        studio.record(copy, "", -1, "duplicate", !first)
+        first = false
+        copies.add(copy)
     }
-    studio.record(copy, "", -1, "duplicate")
-    studio.select(copy)
+    if copies.size == 0 then return
+    studio.clearSelection()
+    for copy in copies then storageInsert<Selected>(ensureStorage(studio.scene), copy, .(copy == copies[0]))
+    studio.afterSelect(copies[0])
 }
 
 @Command(title: "Delete", menu: "Edit", group: 1, order: 1, key: "backspace", hotkey: "backspace")
@@ -283,19 +295,29 @@ func editDelete(studio: Studio!, call: Invocation&): Unit {
         removeSceneRoads(studio)
         return
     }
-    fin name = studio.nameOf(selected)
-    fin before = studio.snapshot(selected)
-    fin parent = studio.scene.getParent(selected).id
-    // Children move up to the deleted entity's parent rather than vanishing with it.
-    for child in studio.scene.childrenOf(selected) {
-        fin childBefore = studio.snapshot(child)
-        if parent >= 0 then studio.scene.setParent(child, studio.scene.entityAt(parent)) else studio.scene.removeParent(child)
-        studio.record(child, childBefore, selected.id, "reparent")
+    fin chosen = studio.selectedAll()
+    var first = true
+    var lastName = studio.nameOf(selected)
+    for entity in chosen {
+        if !studio.scene.isAlive(entity) then continue
+        if storageHas<PluginObject>(ensureStorage(studio.scene), entity) || isRoadPart(studio.scene, entity) ||
+            isRoadMark(studio.scene, entity) || storageHas<RoadGroup>(ensureStorage<RoadGroup>(studio.scene), entity) then continue
+        lastName = studio.nameOf(entity)
+        fin before = studio.snapshot(entity)
+        fin parent = studio.scene.getParent(entity).id
+        // Children move up to the deleted entity's parent rather than vanishing with it.
+        for child in studio.scene.childrenOf(entity) {
+            fin childBefore = studio.snapshot(child)
+            if parent >= 0 then studio.scene.setParent(child, studio.scene.entityAt(parent)) else studio.scene.removeParent(child)
+            studio.record(child, childBefore, entity.id, "reparent", !first)
+            first = false
+        }
+        studio.scene.despawn(entity)
+        studio.keep(SceneEdit(entity.id, before, "", parent, -1, "delete", !first))
+        first = false
     }
-    studio.scene.despawn(selected)
-    studio.keep(SceneEdit(selected.id, before, "", parent, -1, "delete"))
     studio.select(::invalid)
-    studio.message("Deleted ${name}")
+    studio.message(if chosen.size > 1 then "Deleted ${chosen.size} entities" else "Deleted ${lastName}")
 }
 
 // ── Entity ──────────────────────────────────────────────────────────────
@@ -753,10 +775,66 @@ func preferencesRecompute(studio: Studio!, call: Invocation&) {
 
 // ── Scene tree ──────────────────────────────────────────────────────────
 
+func entityNamed(studio: Studio&, name: String): Entity {
+    if name == "" then return ::invalid
+    for root in studio.scene.roots() {
+        fin found = entityNamedUnder(studio, root, name)
+        if studio.scene.isAlive(found) then return found
+    }
+    return ::invalid
+}
+
+func entityNamedUnder(studio: Studio&, entity: Entity, name: String): Entity {
+    if entityName(studio, entity) == name then return entity
+    for child in studio.scene.childrenOf(entity) {
+        fin found = entityNamedUnder(studio, child, name)
+        if studio.scene.isAlive(found) then return found
+    }
+    return ::invalid
+}
+
 @Command
 func sceneSelect(studio: Studio!, call: Invocation&): Unit {
     studio.sourceFocused = false
-    studio.select(studio.scene.entityAt(call.target))
+    fin entity = if call.text != "" then entityNamed(studio, call.text) else studio.scene.entityAt(call.target)
+    if studio.additiveSelect then studio.selectToggle(entity) else studio.select(entity)
+}
+
+/** Prints the current selection, primary first. */
+@Command
+func sceneSelectionDump(studio: Studio!, call: Invocation&): Unit {
+    fin chosen = studio.selectedAll()
+    print("selection")
+    for entity in chosen then print(" ${studio.nameOf(entity)}")
+    println("")
+}
+
+/** Prints each selected entity's Transform translation. */
+@Command
+func sceneDump(studio: Studio!, call: Invocation&): Unit {
+    for entity in studio.selectedAll() {
+        fin pose = storageGetOrDefault<Transform>(ensureStorage(studio.scene), entity, .())
+        println("transform ${studio.nameOf(entity)} ${formatDecimal(pose.translation.y, 3)}")
+    }
+}
+
+/** Sets a numeric field on every selected entity that has it: `Transform translation 1 2.5`. */
+@Command
+func fieldSet(studio: Studio!, call: Invocation&): Unit {
+    fin parts = split(call.text, " ")
+    if parts.size < 4 then return
+    fin component = parts[0]
+    fin field = parts[1]
+    fin axis = parseNumber(parts[2], 0.0) as Int
+    fin number = parseNumber(parts[3], 0.0)
+    var first = true
+    for entity in studio.selectedAll() {
+        if !componentHasField(studio.scene, entity, component) then continue
+        fin before = studio.snapshot(entity)
+        setFieldNumber(studio.scene, entity, component, field, axis, number)
+        studio.record(entity, before, studio.scene.getParent(entity).id, "edit ${field}", !first)
+        first = false
+    }
 }
 
 /** Sets the Scene Tree name filter. Empty text shows every entity again. */
@@ -785,11 +863,16 @@ func sceneToggleExpand(studio: Studio!, call: Invocation&): Unit {
 @Command
 func sceneToggleVisible(studio: Studio!, call: Invocation&): Unit {
     fin entity = studio.scene.entityAt(call.target)
-    fin before = studio.snapshot(entity)
     fin visible = !storageHas<Visibility>(ensureStorage(studio.scene), entity) ||
         storageGet<Visibility>(ensureStorage(studio.scene), entity).visible
-    storageInsert<Visibility>(ensureStorage(studio.scene), entity, .(!visible))
-    studio.record(entity, before, studio.scene.getParent(entity).id, if visible then "hide" else "show")
+    fin chosen = if storageHas<Selected>(ensureStorage(studio.scene), entity) then studio.selectedAll() else [entity]
+    var first = true
+    for item in chosen {
+        fin before = studio.snapshot(item)
+        storageInsert<Visibility>(ensureStorage(studio.scene), item, .(!visible))
+        studio.record(item, before, studio.scene.getParent(item).id, if visible then "hide" else "show", !first)
+        first = false
+    }
 }
 
 // ── Components ──────────────────────────────────────────────────────────

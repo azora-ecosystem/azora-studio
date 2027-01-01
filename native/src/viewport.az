@@ -382,6 +382,34 @@ func applyGizmo(studio: Studio!, entity: Entity, rect: ViewRect&, input: FrameIn
         }
     }
     storageInsert<Transform>(ensureStorage(studio.scene), entity, take transform)
+    fin chosen = studio.selectedAll()
+    var index = 0
+    while index < chosen.size && index < studio.gizmoStarts.size {
+        fin other = chosen[index]
+        if other != entity && storageHas<Transform>(ensureStorage(studio.scene), other) {
+            var next = studio.gizmoStarts[index].clone()
+            when studio.gizmo.mode {
+                0 {
+                    fin delta = studio.gizmo.translation(studio.camera, rect, input.x, input.y)
+                    next.translation = v3add(next.translation, delta)
+                }
+                1 {
+                    fin angle = studio.gizmo.rotation(studio.camera, rect, input.x, input.y)
+                    when studio.gizmo.active {
+                        1 { next.rotation.x = next.rotation.x + angle }
+                        2 { next.rotation.y = next.rotation.y + angle }
+                        else { next.rotation.z = next.rotation.z + angle }
+                    }
+                }
+                else {
+                    fin factor = studio.gizmo.scaling(studio.camera, rect, input.x, input.y)
+                    next.scale = Vec3(next.scale.x * factor.x, next.scale.y * factor.y, next.scale.z * factor.z)
+                }
+            }
+            storageInsert<Transform>(ensureStorage(studio.scene), other, take next)
+        }
+        index++
+    }
     studio.changed()
 }
 
@@ -519,12 +547,20 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
                 return true
             }
             if studio.scene.isAlive(selected) {
-                studio.record(selected, studio.gizmoBefore, studio.scene.getParent(selected).id,
-                    when studio.gizmo.mode {
-                        0 then "move"
-                        1 then "rotate"
-                        else "scale"
-                    })
+                fin label = when studio.gizmo.mode {
+                    0 then "move"
+                    1 then "rotate"
+                    else "scale"
+                }
+                fin chosen = studio.selectedAll()
+                var first = true
+                var index = 0
+                for entity in chosen {
+                    fin before = if index < studio.gizmoBefores.size then studio.gizmoBefores[index] else studio.snapshot(entity)
+                    studio.record(entity, before, studio.scene.getParent(entity).id, label, !first)
+                    first = false
+                    index++
+                }
             }
             return true
         }
@@ -623,6 +659,12 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
         studio.draggedLimb = if isLimbHandle(studio,selected) then selected else ::invalid
         studio.limbDelta = .(0.0,0.0,0.0)
         studio.gizmoBefore = studio.snapshot(selected)
+        studio.gizmoStarts = []
+        studio.gizmoBefores = []
+        for entity in studio.selectedAll() {
+            studio.gizmoStarts.add(storageGetOrDefault<Transform>(ensureStorage(studio.scene), entity, .()))
+            studio.gizmoBefores.add(studio.snapshot(entity))
+        }
         studio.gizmoStart = storageGetOrDefault<Transform>(ensureStorage(studio.scene), selected, .())
         studio.gizmo.begin(studio.gizmo.hover, studio.camera, rect, input.x, input.y)
         studio.viewDrag = 3
@@ -642,7 +684,7 @@ func viewportPointer(app: App!, studio: Studio!, rect: ViewRect&, input: FrameIn
     var hit = pickRoadNode(studio, viewProj, rect, input.x, input.y)
     if !studio.scene.isAlive(hit) then hit = pickMarker(studio, viewProj, rect, input.x, input.y)
     if !studio.scene.isAlive(hit) then hit = pickMesh(app, studio, studio.camera.ray(rect, input.x, input.y))
-    studio.select(hit)
+    if input.shift then studio.selectToggle(hit) else studio.select(hit)
     if studio.scene.isAlive(hit) { studio.message("Selected ${studio.nameOf(hit)}") }
     if studio.roadTool.pick.key != "" && studio.mode3d {
         // Its arrow stands where it was picked.

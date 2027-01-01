@@ -116,13 +116,27 @@ func entityName(studio: Studio&, entity: Entity): String {
 func isSelected(studio: Studio&, entity: Entity): Bool = storageHas<Selected>(storageOf(studio.scene), entity)
 
 func selectedEntity(studio: Studio&): Entity {
+    var fallback: Entity = ::invalid
     var index = 0
     while index < storageLength<Selected>(storageOf(studio.scene)) {
         fin entity = storageEntityAt<Selected>(storageOf(studio.scene), index)
-        if studio.scene.isAlive(entity) then return entity
+        if studio.scene.isAlive(entity) {
+            if storageGet<Selected>(storageOf(studio.scene), entity).primary then return entity
+            if !studio.scene.isAlive(fallback) then fallback = entity
+        }
         index++
     }
-    return ::invalid
+    return fallback
+}
+
+func selectedCount(studio: Studio&): Int {
+    var count = 0
+    var index = 0
+    while index < storageLength<Selected>(storageOf(studio.scene)) {
+        if studio.scene.isAlive(storageEntityAt<Selected>(storageOf(studio.scene), index)) then count++
+        index++
+    }
+    return count
 }
 
 // ── Scene Tree ──────────────────────────────────────────────────────────
@@ -345,6 +359,7 @@ react func (anchor: Anchor!).externalComponentCards(studio: Studio&, app: App&, 
 impl pack InspectorPanel {
     react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
         fin entity = selectedEntity(studio)
+        fin picked = selectedCount(studio)
         return Column(modifier: ::fillMaxSize(), key: "inspector") {
             if !studio.scene.isAlive(entity) {
                 Text("Select an entity to see its components", modifier: ::fillMaxWidth().height(60.0).fontSize(12.0).faintText(), key: "empty")
@@ -352,6 +367,9 @@ impl pack InspectorPanel {
                 PanelBar {
                     Icon(entityIcon(studio, entity), entityTint(studio, entity), size: studioTheme.iconSize, key: "glyph")
                     TextField("Name", "value", entityName(studio, entity), studio.focus, key: "name")
+                    if picked > 1 {
+                        Label("${picked} selected", app, studioTheme.muted, 11.0, key: "count")
+                    }
                 }
                 ScrollColumn(modifier: ::fillMaxWidth().weight(1.0).padding(start: 8.0, end: 8.0, bottom: 8.0), spacing: 6.0, key: "cards") {
                     if storageHas<Streamed>(storageOf(studio.scene), entity) {

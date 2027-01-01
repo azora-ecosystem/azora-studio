@@ -541,8 +541,12 @@ pack Studio {
     var cameraSpeedChanged: Bool = false
     /** Print pointer handling as it happens (AZORA_STUDIO_TRACE). */
     var tracing: Bool = false
+    /** Shift is held: Scene Tree and viewport clicks add to the selection. */
+    var additiveSelect: Bool = false
     var gizmoStart: Transform = .()
     var gizmoBefore: String = ""
+    var gizmoStarts: Array<Transform> = []
+    var gizmoBefores: Array<String> = []
     var draggedLimb: Entity = ::invalid
     var limbBasis: Mat4 = mat4Identity()
     var limbDelta: Vec3 = .(0.0,0.0,0.0)
@@ -1028,24 +1032,65 @@ impl Studio {
 
     // ── Selection ───────────────────────────────────────────────────────
 
-    /** The selected entity, or an invalid one. */
+    /** The primary selected entity, or an invalid one. */
     func !.selected(): Entity {
+        var fallback: Entity = ::invalid
         var index = 0
         while index < storageLength<Selected>(ensureStorage(self.scene)) {
             fin entity = storageEntityAt<Selected>(ensureStorage(self.scene), index)
-            if self.scene.isAlive(entity) then return entity
+            if self.scene.isAlive(entity) {
+                if storageGet<Selected>(ensureStorage(self.scene), entity).primary then return entity
+                if !self.scene.isAlive(fallback) then fallback = entity
+            }
             index++
         }
-        return ::invalid
+        return fallback
     }
 
-    func !.select(entity: Entity) {
-        if self.portraitPreview.isValid && entity != self.portraitPreview &&
-            self.scene.getParent(entity) != self.portraitPreview then self.portraitPreview = ::invalid
+    /** Every live selected entity, primary first. */
+    func !.selectedAll(): Array<Entity> {
+        var entities: Array<Entity> = []
+        fin primary = self.selected()
+        if self.scene.isAlive(primary) then entities.add(primary)
+        var index = 0
+        while index < storageLength<Selected>(ensureStorage(self.scene)) {
+            fin entity = storageEntityAt<Selected>(ensureStorage(self.scene), index)
+            if self.scene.isAlive(entity) && entity != primary then entities.add(entity)
+            index++
+        }
+        return entities
+    }
+
+    func !.clearSelection() {
         while storageLength<Selected>(ensureStorage(self.scene)) > 0 {
             storageRemove<Selected>(ensureStorage(self.scene), storageEntityAt(ensureStorage<Selected>(self.scene), 0))
         }
-        if self.scene.isAlive(entity) then storageInsert<Selected>(ensureStorage(self.scene), entity, .())
+    }
+
+    func !.markPrimary(entity: Entity) {
+        var index = 0
+        while index < storageLength<Selected>(ensureStorage(self.scene)) {
+            fin other = storageEntityAt<Selected>(ensureStorage(self.scene), index)
+            storageInsert<Selected>(ensureStorage(self.scene), other, .(other == entity))
+            index++
+        }
+    }
+
+    /** Shift-click: add or drop [entity], and make it primary when it stays. */
+    func !.selectToggle(entity: Entity) {
+        if !self.scene.isAlive(entity) then return
+        if storageHas<Selected>(ensureStorage(self.scene), entity) {
+            storageRemove<Selected>(ensureStorage(self.scene), entity)
+            fin next = self.selected()
+            if self.scene.isAlive(next) then self.markPrimary(next)
+        } else {
+            storageInsert<Selected>(ensureStorage(self.scene), entity, .(true))
+            self.markPrimary(entity)
+        }
+        self.afterSelect(self.selected())
+    }
+
+    func !.afterSelect(entity: Entity) {
         fin plugin = if self.scene.isAlive(entity) then storageGetOrDefault<PluginObject>(ensureStorage(self.scene), entity, .()).plugin else ""
         if plugin != "" then self.showPanel = "InspectorPanel"
         if self.pluginToolOwner != "" && self.pluginToolOwner != plugin {
@@ -1059,6 +1104,14 @@ impl Studio {
         self.roadTool.liftPart = 0.5
         self.focus = FieldFocus()
         self.changed()
+    }
+
+    func !.select(entity: Entity) {
+        if self.portraitPreview.isValid && entity != self.portraitPreview &&
+            self.scene.getParent(entity) != self.portraitPreview then self.portraitPreview = ::invalid
+        self.clearSelection()
+        if self.scene.isAlive(entity) then storageInsert<Selected>(ensureStorage(self.scene), entity, .(true))
+        self.afterSelect(entity)
     }
 
     /** [entity]'s display name. */
@@ -1321,6 +1374,14 @@ func fieldStep(component: String, field: String): Double {
         }
     }
     return 0.1
+}
+
+/** Whether [entity] carries inspectable [component]. */
+func componentHasField(world: World!, entity: Entity, component: String): Bool {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if component == reflect<C>.declName then return storageHas<C>(ensureStorage(world), entity)
+    }
+    return component == "Name"
 }
 
 /** Sets a numeric field (or one channel of it), within its declared range. */
