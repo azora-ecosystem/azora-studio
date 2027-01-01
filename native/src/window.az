@@ -349,6 +349,14 @@ func addComponentOptions(studio: Studio&): Array<ComponentOption> {
     return options
 }
 
+react func (anchor: Anchor!).entityPickRows(studio: Studio&, app: App&, entity: Entity) {
+    Press("fieldEntityChoose", modifier: ::fillMaxWidth().height(28.0).rounded(5.0).ghost().padding(start: 8.0, end: 8.0),
+        target: entity.id, text: entityName(studio, entity), key: "pick-${entity.id}") {
+        Label(entityName(studio, entity), app, studioTheme.text, key: "title")
+    }
+    for child in studio.scene.childrenOf(entity) then anchor.entityPickRows(studio, app, child)
+}
+
 react func (anchor: Anchor!).addComponentOption(studio: Studio&, app: App&, option: ComponentOption&) {
     Press("componentAdd", modifier: ::fillMaxWidth().height(28.0).rounded(5.0).ghost().padding(start: 8.0, end: 8.0),
         text: option.id, spacing: 8.0, key: "add-${option.id}") {
@@ -372,6 +380,14 @@ react func (anchor: Anchor!).popupRows(studio: Studio&, app: App&) {
                 }
                 anchor.addComponentOption(studio, app, option)
             }
+        }
+        "entityPick" {
+            Text("ENTITY", modifier: ::fillMaxWidth().height(26.0).padding(start: 10.0).caption(), key: "caption")
+            Press("fieldEntityChoose", modifier: ::fillMaxWidth().height(28.0).rounded(5.0).ghost().padding(start: 8.0, end: 8.0),
+                text: "", key: "none") {
+                Label("None", app, studioTheme.muted, key: "title")
+            }
+            for root in studio.scene.roots() then anchor.entityPickRows(studio, app, root)
         }
         "addEntity" {
             Text("ADD ENTITY", modifier: ::fillMaxWidth().height(26.0).padding(start: 10.0).caption(), key: "caption")
@@ -642,10 +658,10 @@ func commitField(studio: Studio!) {
                 !componentHasField(studio.scene, item, focus.component) then continue
             fin before = if first then focus.before else studio.snapshot(item)
             if focus.numeric {
-                fin number = parseNumber(focus.text, fieldNumber(studio.scene, item, focus.component, focus.field, focus.axis))
+                fin number = parseNumber(focus.text, fieldNumber(studio.scene, item, focus.component, focus.field, focus.axis, focus.index))
                 studio.rebaseSkyClock(item, focus.component, focus.field)
                 if focus.component == "Transform" then studio.poseMode = 0
-                setFieldNumber(studio.scene, item, focus.component, focus.field, focus.axis, number)
+                setFieldNumber(studio.scene, item, focus.component, focus.field, focus.axis, number, focus.index)
             } else if focus.component == "Name" {
                 if item == entity then setFieldText(studio.scene, item, focus.component, focus.field, focus.text)
             } else {
@@ -1126,7 +1142,7 @@ react func main() {
                         if !componentHasField(studio.scene, item, studio.focus.component) then continue
                         studio.rebaseSkyClock(item, studio.focus.component, studio.focus.field)
                         if studio.focus.component == "Transform" then studio.poseMode = 0
-                        setFieldNumber(studio.scene, item, studio.focus.component, studio.focus.field, studio.focus.axis, value)
+                        setFieldNumber(studio.scene, item, studio.focus.component, studio.focus.field, studio.focus.axis, value, studio.focus.index)
                     }
                     studio.changed()
                 }
@@ -1145,7 +1161,7 @@ react func main() {
                     // A click without a drag types into the field.
                     studio.focus.typing = true
                     studio.focus.replace = true
-                    studio.focus.text = formatDecimal(fieldNumber(studio.scene, entity, studio.focus.component, studio.focus.field, studio.focus.axis), 4)
+                    studio.focus.text = formatDecimal(fieldNumber(studio.scene, entity, studio.focus.component, studio.focus.field, studio.focus.axis, studio.focus.index), 4)
                 }
                 studio.changed()
             }
@@ -1168,7 +1184,7 @@ react func main() {
                 fin binding = storageGetOrDefault<FieldTarget>(store(pass), hitField, .())
                 fin command = storageGetOrDefault<Pressable>(store(pass), hitPress, .()).command
                 fin findNavigation = studio.focus.component == sourceFindField && (command == "sourceFindNext" || command == "sourceFindPrevious")
-                if !findNavigation && (!hitField.isValid || binding.component != studio.focus.component || binding.field != studio.focus.field || binding.axis != studio.focus.axis) {
+                if !findNavigation && (!hitField.isValid || binding.component != studio.focus.component || binding.field != studio.focus.field || binding.axis != studio.focus.axis || binding.index != studio.focus.index) {
                     commitField(studio)
                 }
             }
@@ -1215,8 +1231,9 @@ react func main() {
                         input.x, 0.0, 0.0, "", false)
                 } else if binding.numeric {
                     studio.focus = FieldFocus(binding.component, binding.field, binding.axis, false, true, "", input.x,
-                        fieldNumber(studio.scene, entity, binding.component, binding.field, binding.axis)
+                        fieldNumber(studio.scene, entity, binding.component, binding.field, binding.axis, binding.index)
                         fieldStep(binding.component, binding.field), studio.snapshot(entity), true)
+                    studio.focus.index = binding.index
                     scrubMoved = false
                 } else {
                     fin current = if binding.component == "Name" then studio.nameOf(entity)

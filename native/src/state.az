@@ -131,6 +131,8 @@ pack FieldFocus derives Clone {
     /** Whether the field holds a number (typing parses it) or text. */
     var numeric: Bool = true
     var replace: Bool = false
+    /** Array element being edited, or -1. */
+    var index: Int = -1
 }
 
 /** Timing and distance shared by asset and source-editor double clicks. */
@@ -545,6 +547,9 @@ pack Studio {
     var tracing: Bool = false
     /** Shift is held: Scene Tree and viewport clicks add to the selection. */
     var additiveSelect: Bool = false
+    /** Entity field the picker is filling. */
+    var pickComponent: String = ""
+    var pickField: String = ""
     /** Scene Tree row pressed, and whether the pointer has moved far enough to reparent. */
     var treeDrag: Entity = ::invalid
     var treeDragging: Bool = false
@@ -1131,7 +1136,7 @@ impl Studio {
 
     /** Everything [entity] carries, for a [SceneEdit]; empty when it is gone. */
     func !.snapshot(entity: Entity): String =
-        if !self.scene.isAlive(entity) then "" else componentsAzon(self.scene, entity)
+        if !self.scene.isAlive(entity) then "" else studioSnapshot(self.scene, entity)
 
     /** Records a change to [entity] that began from [before]. */
     func !.record(entity: Entity, before: String, parentBefore: Int, label: String, joined: Bool = false, siblingBefore: Int = -1) {
@@ -1219,6 +1224,9 @@ impl Studio {
             if self.scene.isAlive(entity) then self.scene.despawn(entity)
             return id
         }
+        fin extraAt = indexOf(text, "\nSTUDIOEXTRA ")
+        fin body = if extraAt >= 0 then substring(text, 0, extraAt) else text
+        fin extra = if extraAt >= 0 then substring(text, extraAt + 13, stringLength(text)) else ""
         if !self.scene.isAlive(entity) {
             entity = self.scene.spawn()
             // The entity comes back under a new id; every later edit names it by that.
@@ -1229,7 +1237,8 @@ impl Studio {
             }
         }
         clearComponents(self.scene, entity)
-        replaceComponents(self.scene, entity, text)
+        replaceComponents(self.scene, entity, body)
+        if extra != "" then applyStudioExtra(self.scene, entity, extra)
         if parent >= 0 && self.scene.isAlive(self.scene.entityAt(parent)) {
             self.scene.setParent(entity, self.scene.entityAt(parent))
         } else if self.scene.getParent(entity).id >= 0 {
@@ -1341,7 +1350,7 @@ func clampTo(value: Double, min: Double, max: Double): Double {
 }
 
 /** The number a field shows: [axis] picks a vector's or colour's channel. */
-func fieldNumber(world: World!, entity: Entity, component: String, field: String, axis: Int): Double {
+func fieldNumber(world: World!, entity: Entity, component: String, field: String, axis: Int, index: Int = -1): Double {
     inline for C in reflect<*>.withAnnot<Inspectable> {
         if component == reflect<C>.declName && storageHas<C>(ensureStorage(world), entity) {
             fin value = storageGet<C>(ensureStorage(world), entity).clone()
@@ -1352,12 +1361,18 @@ func fieldNumber(world: World!, entity: Entity, component: String, field: String
                         inline if f.typeName == reflect<E>.declName { return value.${f.name}.value as Double }
                     }
                     inline if f.typeName == "Int" { return value.${f.name} as Double }
+                    inline if f.typeName == "Vec2" {
+                        return if axis == 0 then value.${f.name}.x else value.${f.name}.y
+                    }
                     inline if f.typeName == "Vec3" {
                         return when axis {
                             0 then value.${f.name}.x
                             1 then value.${f.name}.y
                             else value.${f.name}.z
                         }
+                    }
+                    inline if f.typeName == "Array" {
+                        return arrayItemNumber(value.${f.name}, index, axis)
                     }
                     inline if f.typeName == "Rgba" {
                         return when axis {
@@ -1395,7 +1410,7 @@ func componentHasField(world: World!, entity: Entity, component: String): Bool {
 }
 
 /** Sets a numeric field (or one channel of it), within its declared range. */
-func setFieldNumber(world: World!, entity: Entity, component: String, field: String, axis: Int, number: Double) {
+func setFieldNumber(world: World!, entity: Entity, component: String, field: String, axis: Int, number: Double, index: Int = -1) {
     inline for C in reflect<*>.withAnnot<Inspectable> {
         if component == reflect<C>.declName && storageHas<C>(ensureStorage(world), entity) {
             var value = storageGet<C>(ensureStorage(world), entity).clone()
@@ -1409,12 +1424,18 @@ func setFieldNumber(world: World!, entity: Entity, component: String, field: Str
                         }
                     }
                     inline if f.typeName == "Int" { value.${f.name} = bounded as Int }
+                    inline if f.typeName == "Vec2" {
+                        if axis == 0 { value.${f.name}.x = bounded } else { value.${f.name}.y = bounded }
+                    }
                     inline if f.typeName == "Vec3" {
                         when axis {
                             0 { value.${f.name}.x = bounded }
                             1 { value.${f.name}.y = bounded }
                             else { value.${f.name}.z = bounded }
                         }
+                    }
+                    inline if f.typeName == "Array" {
+                        arrayItemSet(value.${f.name}, index, axis, bounded)
                     }
                     inline if f.typeName == "Rgba" {
                         fin unit = clampTo(number, 0.0, 1.0)
@@ -1423,6 +1444,135 @@ func setFieldNumber(world: World!, entity: Entity, component: String, field: Str
                             1 { value.${f.name}.g = unit }
                             2 { value.${f.name}.b = unit }
                             else { value.${f.name}.a = unit }
+                        }
+                    }
+                }
+            }
+            storageInsert<C>(ensureStorage(world), entity, take value)
+        }
+    }
+}
+
+/** The entity an Entity field points at, or an invalid one. */
+func fieldEntity(world: World!, entity: Entity, component: String, field: String): Entity {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if component == reflect<C>.declName && storageHas<C>(ensureStorage(world), entity) {
+            fin value = storageGet<C>(ensureStorage(world), entity).clone()
+            inline for f in reflect<C>.fields {
+                inline if f.typeName == "Entity" {
+                    if field == f.name then return value.${f.name}
+                }
+            }
+        }
+    }
+    return ::invalid
+}
+
+func setFieldEntity(world: World!, entity: Entity, component: String, field: String, target: Entity) {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if component == reflect<C>.declName && storageHas<C>(ensureStorage(world), entity) {
+            var value = storageGet<C>(ensureStorage(world), entity).clone()
+            inline for f in reflect<C>.fields {
+                inline if f.typeName == "Entity" {
+                    if field == f.name then value.${f.name} = target
+                }
+            }
+            storageInsert<C>(ensureStorage(world), entity, take value)
+        }
+    }
+}
+
+inline func<T> arrayElementName(items: Array<T>&): String = T.typeName
+
+inline func<T> arrayItemNumber(items: Array<T>&, index: Int, axis: Int): Double {
+    if index < 0 || index >= items.size then return 0.0
+    inline if T.typeName == "Double" { return items[index] as Double }
+    inline if T.typeName == "Int" { return items[index] as Double }
+    inline if T.typeName == "Vec3" {
+        return when axis {
+            0 then items[index].x
+            1 then items[index].y
+            else items[index].z
+        }
+    }
+    return 0.0
+}
+
+inline func<T> arrayItemSet(items: Array<T>!, index: Int, axis: Int, number: Double) {
+    if index < 0 || index >= items.size then return
+    inline if T.typeName == "Double" { items[index] = number as T }
+    inline if T.typeName == "Int" { items[index] = (number as Int) as T }
+    inline if T.typeName == "Vec3" {
+        var item = items[index]
+        when axis {
+            0 { item.x = number }
+            1 { item.y = number }
+            else { item.z = number }
+        }
+        items[index] = item
+    }
+}
+
+inline func<T> arrayItemAdd(items: Array<T>!) {
+    inline if T.typeName == "Double" { items.add(0.0 as T) }
+    inline if T.typeName == "Int" { items.add(0 as T) }
+    inline if T.typeName == "Vec3" { items.add(.() as T) }
+}
+
+func fieldArraySize(world: World!, entity: Entity, component: String, field: String): Int {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if component == reflect<C>.declName && storageHas<C>(ensureStorage(world), entity) {
+            fin value = storageGet<C>(ensureStorage(world), entity).clone()
+            inline for f in reflect<C>.fields {
+                inline if f.typeName == "Array" {
+                    if field == f.name then return value.${f.name}.size
+                }
+            }
+        }
+    }
+    return 0
+}
+
+func arrayAddField(world: World!, entity: Entity, component: String, field: String) {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if component == reflect<C>.declName && storageHas<C>(ensureStorage(world), entity) {
+            var value = storageGet<C>(ensureStorage(world), entity).clone()
+            inline for f in reflect<C>.fields {
+                inline if f.typeName == "Array" {
+                    if field == f.name then arrayItemAdd(value.${f.name})
+                }
+            }
+            storageInsert<C>(ensureStorage(world), entity, take value)
+        }
+    }
+}
+
+func arrayRemoveField(world: World!, entity: Entity, component: String, field: String, index: Int) {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if component == reflect<C>.declName && storageHas<C>(ensureStorage(world), entity) {
+            var value = storageGet<C>(ensureStorage(world), entity).clone()
+            inline for f in reflect<C>.fields {
+                inline if f.typeName == "Array" {
+                    if field == f.name && index >= 0 && index < value.${f.name}.size then value.${f.name}.removeAt(index)
+                }
+            }
+            storageInsert<C>(ensureStorage(world), entity, take value)
+        }
+    }
+}
+
+func arrayMoveField(world: World!, entity: Entity, component: String, field: String, index: Int, delta: Int) {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if component == reflect<C>.declName && storageHas<C>(ensureStorage(world), entity) {
+            var value = storageGet<C>(ensureStorage(world), entity).clone()
+            inline for f in reflect<C>.fields {
+                inline if f.typeName == "Array" {
+                    if field == f.name {
+                        fin next = index + delta
+                        if index >= 0 && next >= 0 && index < value.${f.name}.size && next < value.${f.name}.size {
+                            fin held = value.${f.name}[index]
+                            value.${f.name}[index] = value.${f.name}[next]
+                            value.${f.name}[next] = held
                         }
                     }
                 }
@@ -1517,6 +1667,79 @@ func placeSibling(world: World!, entity: Entity, index: Int) {
     if index >= siblings.size then return
     fin next = siblings[index]
     if next != entity then world.moveChild(entity, next)
+}
+
+/** Inspectable fields the scene serializer leaves out, kept for undo. */
+func studioExtra(world: World!, entity: Entity): String {
+    var text = ""
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if storageHas<C>(ensureStorage(world), entity) {
+            fin value = storageGet<C>(ensureStorage(world), entity).clone()
+            inline for f in reflect<C>.fields {
+                inline if reflect<f>.hasAnnot<SerialIgnore> {
+                    inline if f.typeName == "Entity" {
+                        text = "${text}${reflect<C>.declName}.${f.name}=${value.${f.name}.id};"
+                    }
+                    inline if f.typeName == "Array" {
+                        var items = ""
+                        var at = 0
+                        while at < value.${f.name}.size {
+                            fin piece = formatDecimal(arrayItemNumber(value.${f.name}, at, 0), 6)
+                            items = if items == "" then piece else "${items},${piece}"
+                            at++
+                        }
+                        text = "${text}${reflect<C>.declName}.${f.name}=[${items}];"
+                    }
+                    inline if f.typeName == "Vec2" {
+                        text = "${text}${reflect<C>.declName}.${f.name}=${formatDecimal(value.${f.name}.x, 6)},${formatDecimal(value.${f.name}.y, 6)};"
+                    }
+                }
+            }
+        }
+    }
+    return text
+}
+
+func studioSnapshot(world: World!, entity: Entity): String {
+    fin extra = studioExtra(world, entity)
+    fin body = componentsAzon(world, entity)
+    return if extra == "" then body else "${body}\nSTUDIOEXTRA ${extra}"
+}
+
+func applyStudioExtra(world: World!, entity: Entity, extra: String) {
+    for part in split(extra, ";") {
+        if part == "" then continue
+        fin eq = indexOf(part, "=")
+        if eq < 0 then continue
+        fin path = substring(part, 0, eq)
+        fin raw = substring(part, eq + 1, stringLength(part))
+        fin dot = indexOf(path, ".")
+        if dot < 0 then continue
+        fin component = substring(path, 0, dot)
+        fin field = substring(path, dot + 1, stringLength(path))
+        if startsWith(raw, "[") {
+            fin inner = substring(raw, 1, stringLength(raw) - 1)
+            // Clear then refill through the array helpers.
+            while fieldArraySize(world, entity, component, field) > 0 {
+                arrayRemoveField(world, entity, component, field, 0)
+            }
+            if inner != "" {
+                var index = 0
+                for item in split(inner, ",") {
+                    arrayAddField(world, entity, component, field)
+                    setFieldNumber(world, entity, component, field, 0, parseNumber(item, 0.0), index)
+                    index++
+                }
+            }
+        } else if indexOf(raw, ",") >= 0 {
+            fin comma = indexOf(raw, ",")
+            setFieldNumber(world, entity, component, field, 0, parseNumber(substring(raw, 0, comma), 0.0))
+            setFieldNumber(world, entity, component, field, 1, parseNumber(substring(raw, comma + 1, stringLength(raw)), 0.0))
+        } else {
+            fin id = parseNumber(raw, -1.0) as Int
+            setFieldEntity(world, entity, component, field, world.entityAt(id))
+        }
+    }
 }
 
 func spawnFromAzon(world: World!, components: String, parent: Entity): Entity {

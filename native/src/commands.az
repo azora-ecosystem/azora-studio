@@ -974,6 +974,138 @@ func fieldSet(studio: Studio!, call: Invocation&): Unit {
     }
 }
 
+func splitField(text: String): Array<String> = split(text, ".")
+
+func editSelectedField(studio: Studio!, label: String) {
+    fin selected = studio.selected()
+    if studio.scene.isAlive(selected) then studio.record(selected, studio.snapshot(selected), studio.scene.getParent(selected).id, label)
+}
+
+@Command
+func fieldEntityPick(studio: Studio!, call: Invocation&): Unit {
+    fin parts = splitField(call.text)
+    if parts.size < 2 then return
+    studio.pickComponent = parts[0]
+    studio.pickField = parts[1]
+    studio.popup = Popup("entityPick", studio.pointerX, studio.pointerY, call.target)
+    studio.changed()
+}
+
+@Command
+func fieldEntityClear(studio: Studio!, call: Invocation&): Unit {
+    fin parts = splitField(call.text)
+    if parts.size < 2 then return
+    fin selected = studio.selected()
+    if !studio.scene.isAlive(selected) then return
+    fin before = studio.snapshot(selected)
+    fin cleared: Entity = ::invalid
+    setFieldEntity(studio.scene, selected, parts[0], parts[1], cleared)
+    studio.record(selected, before, studio.scene.getParent(selected).id, "edit ${parts[1]}")
+}
+
+@Command
+func fieldEntityChoose(studio: Studio!, call: Invocation&): Unit {
+    fin selected = studio.selected()
+    studio.popup = Popup()
+    if !studio.scene.isAlive(selected) || studio.pickComponent == "" then return
+    fin before = studio.snapshot(selected)
+    var target: Entity = ::invalid
+    if call.text != "" {
+        target = if call.target >= 0 then studio.scene.entityAt(call.target) else entityNamed(studio, call.text)
+    }
+    setFieldEntity(studio.scene, selected, studio.pickComponent, studio.pickField, target)
+    studio.record(selected, before, studio.scene.getParent(selected).id, "edit ${studio.pickField}")
+    studio.pickComponent = ""
+    studio.pickField = ""
+}
+
+/** Sets an Entity field: `Player body Camera`, or `Player body` to clear. */
+@Command
+func fieldEntitySet(studio: Studio!, call: Invocation&): Unit {
+    fin parts = split(call.text, " ")
+    if parts.size < 2 then return
+    fin selected = studio.selected()
+    if !studio.scene.isAlive(selected) then return
+    fin before = studio.snapshot(selected)
+    var name = ""
+    if parts.size >= 3 {
+        fin start = stringLength(parts[0]) + stringLength(parts[1]) + 2
+        name = substring(call.text, start, stringLength(call.text))
+    }
+    var target: Entity = ::invalid
+    if name != "" then target = entityNamed(studio, name)
+    setFieldEntity(studio.scene, selected, parts[0], parts[1], target)
+    studio.record(selected, before, studio.scene.getParent(selected).id, "edit ${parts[1]}")
+}
+
+@Command
+func fieldArrayAdd(studio: Studio!, call: Invocation&): Unit {
+    fin parts = splitField(call.text)
+    if parts.size < 2 then return
+    fin selected = studio.selected()
+    if !studio.scene.isAlive(selected) then return
+    fin before = studio.snapshot(selected)
+    arrayAddField(studio.scene, selected, parts[0], parts[1])
+    studio.record(selected, before, studio.scene.getParent(selected).id, "edit ${parts[1]}")
+}
+
+@Command
+func fieldArrayRemove(studio: Studio!, call: Invocation&): Unit {
+    fin spaced = split(call.text, " ")
+    fin parts = splitField(if spaced.size > 1 then spaced[0] else call.text)
+    if parts.size < 2 then return
+    fin selected = studio.selected()
+    if !studio.scene.isAlive(selected) then return
+    fin before = studio.snapshot(selected)
+    fin index = if spaced.size > 1 then parseNumber(spaced[1], 0.0) as Int else call.target
+    arrayRemoveField(studio.scene, selected, parts[0], parts[1], index)
+    studio.record(selected, before, studio.scene.getParent(selected).id, "edit ${parts[1]}")
+}
+
+@Command
+func fieldArrayMove(studio: Studio!, call: Invocation&): Unit {
+    fin spaced = split(call.text, " ")
+    fin parts = splitField(if spaced.size > 1 then spaced[0] else call.text)
+    if parts.size < 2 then return
+    fin selected = studio.selected()
+    if !studio.scene.isAlive(selected) then return
+    fin before = studio.snapshot(selected)
+    fin index = if spaced.size > 1 then parseNumber(spaced[1], 0.0) as Int else call.target
+    fin delta = if spaced.size > 2 then parseNumber(spaced[2], 0.0) as Int else call.arg
+    arrayMoveField(studio.scene, selected, parts[0], parts[1], index, delta)
+    studio.record(selected, before, studio.scene.getParent(selected).id, "edit ${parts[1]}")
+}
+
+/** Sets an array element: `RaceCourse posts 0 12.5`. */
+@Command
+func fieldArraySet(studio: Studio!, call: Invocation&): Unit {
+    fin parts = split(call.text, " ")
+    if parts.size < 4 then return
+    fin selected = studio.selected()
+    if !studio.scene.isAlive(selected) then return
+    fin before = studio.snapshot(selected)
+    fin index = parseNumber(parts[2], 0.0) as Int
+    fin axis = if parts.size > 4 then parseNumber(parts[3], 0.0) as Int else 0
+    fin number = parseNumber(parts[if parts.size > 4 then 4 else 3], 0.0)
+    setFieldNumber(studio.scene, selected, parts[0], parts[1], axis, number, index)
+    studio.record(selected, before, studio.scene.getParent(selected).id, "edit ${parts[1]}")
+}
+
+/** Prints a field value for the primary selection. */
+@Command
+func fieldDump(studio: Studio!, call: Invocation&): Unit {
+    fin parts = split(call.text, " ")
+    if parts.size < 2 then return
+    fin selected = studio.selected()
+    if !studio.scene.isAlive(selected) then return
+    fin axis = if parts.size > 2 then parseNumber(parts[2], 0.0) as Int else 0
+    fin index = if parts.size > 3 then parseNumber(parts[3], 0.0) as Int else -1
+    fin target = fieldEntity(studio.scene, selected, parts[0], parts[1])
+    println("field ${parts[0]} ${parts[1]} ${formatDecimal(fieldNumber(studio.scene, selected, parts[0], parts[1], axis, index), 3)}")
+    println("entity ${parts[0]} ${parts[1]} ${if studio.scene.isAlive(target) then studio.nameOf(target) else "None"}")
+    println("array ${parts[0]} ${parts[1]} ${fieldArraySize(studio.scene, selected, parts[0], parts[1])}")
+}
+
 /** Sets the Scene Tree name filter. Empty text shows every entity again. */
 @Command
 func sceneTreeFilter(studio: Studio!, call: Invocation&): Unit {

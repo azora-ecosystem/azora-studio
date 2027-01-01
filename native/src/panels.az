@@ -274,6 +274,13 @@ react func (anchor: Anchor!).componentCards(studio: Studio&, app: App&, entity: 
                                         key: "section-${f.name}")
                                 }
                                 if f.name != "timeMultiplier" || showTimeMultiplier {
+                                    inline if f.typeName == "Vec2" {
+                                        FieldCaption(fieldLabel(f.name), key: "caption-${f.name}")
+                                        Row(modifier: ::fillMaxWidth().height(24.0), spacing: 4.0, key: "vector2-${f.name}") {
+                                            NumberField(name, f.name, 0, value.${f.name}.x, studio.focus, badge: "X", badgeColor: studioTheme.axisX, key: "x")
+                                            NumberField(name, f.name, 1, value.${f.name}.y, studio.focus, badge: "Y", badgeColor: studioTheme.axisY, key: "y")
+                                        }
+                                    }
                                     inline if f.typeName == "Vec3" {
                                         FieldCaption(fieldLabel(f.name), key: "caption-${f.name}")
                                         Row(modifier: ::fillMaxWidth().height(24.0), spacing: 4.0, key: "vector-${f.name}") {
@@ -289,6 +296,59 @@ react func (anchor: Anchor!).componentCards(studio: Studio&, app: App&, entity: 
                                             NumberField(name, f.name, 0, value.${f.name}.r, studio.focus, badge: "R", badgeColor: studioTheme.axisX, key: "r")
                                             NumberField(name, f.name, 1, value.${f.name}.g, studio.focus, badge: "G", badgeColor: studioTheme.axisY, key: "g")
                                             NumberField(name, f.name, 2, value.${f.name}.b, studio.focus, badge: "B", badgeColor: studioTheme.axisZ, key: "b")
+                                            NumberField(name, f.name, 3, value.${f.name}.a, studio.focus, badge: "A", badgeColor: studioTheme.muted, key: "a")
+                                        }
+                                    }
+                                    inline if f.typeName == "Entity" {
+                                        FieldLine(fieldLabel(f.name), key: "line-${f.name}") {
+                                            Press("fieldEntityPick", modifier: ::weight(1.0).height(24.0).sunken().rounded(5.0).padding(start: 8.0, end: 8.0).hoverable(),
+                                                target: entity.id, text: "${name}.${f.name}", key: "pick") {
+                                                Text(if studio.scene.isAlive(value.${f.name}) then entityName(studio, value.${f.name}) else "None",
+                                                    modifier: ::weight(1.0).fontSize(12.0).bodyText().textAlign(.Start), key: "value")
+                                                Icon("chevron-down", studioTheme.muted, size: studioTheme.iconSmall, key: "mark")
+                                            }
+                                            Press("fieldEntityClear", modifier: ::size(22.0, 22.0).rounded(5.0).ghost(), target: entity.id,
+                                                text: "${name}.${f.name}", center: true, key: "clear") {
+                                                Icon("x", studioTheme.muted, size: studioTheme.iconSmall, key: "mark")
+                                            }
+                                        }
+                                    }
+                                    inline if f.typeName == "Array" {
+                                        fin kind = arrayElementName(value.${f.name})
+                                        if kind == "Double" || kind == "Int" || kind == "Vec3" {
+                                        Row(modifier: ::fillMaxWidth().height(24.0), spacing: 4.0, key: "array-head-${f.name}") {
+                                            FieldCaption(fieldLabel(f.name), key: "caption-${f.name}")
+                                            Spacer(key: "fill")
+                                            Press("fieldArrayAdd", modifier: ::size(22.0, 22.0).rounded(5.0).ghost(), target: entity.id,
+                                                text: "${name}.${f.name}", center: true, key: "add") {
+                                                Icon("plus", studioTheme.text, size: studioTheme.iconSmall, key: "mark")
+                                            }
+                                        }
+                                        var item = 0
+                                        while item < value.${f.name}.size {
+                                            Row(modifier: ::fillMaxWidth().height(24.0), spacing: 4.0, key: "array-${f.name}-${item}") {
+                                                if kind == "Vec3" {
+                                                    NumberField(name, f.name, 0, arrayItemNumber(value.${f.name}, item, 0), studio.focus, badge: "X", badgeColor: studioTheme.axisX, key: "x", index: item)
+                                                    NumberField(name, f.name, 1, arrayItemNumber(value.${f.name}, item, 1), studio.focus, badge: "Y", badgeColor: studioTheme.axisY, key: "y", index: item)
+                                                    NumberField(name, f.name, 2, arrayItemNumber(value.${f.name}, item, 2), studio.focus, badge: "Z", badgeColor: studioTheme.axisZ, key: "z", index: item)
+                                                } else {
+                                                    NumberField(name, f.name, 0, arrayItemNumber(value.${f.name}, item, 0), studio.focus, key: "value", index: item)
+                                                }
+                                                Press("fieldArrayMove", modifier: ::size(20.0, 20.0).rounded(4.0).ghost(), target: item, arg: -1,
+                                                    text: "${name}.${f.name}", center: true, key: "up") {
+                                                    Icon("move", studioTheme.muted, size: studioTheme.iconSmall, key: "mark")
+                                                }
+                                                Press("fieldArrayMove", modifier: ::size(20.0, 20.0).rounded(4.0).ghost(), target: item, arg: 1,
+                                                    text: "${name}.${f.name}", center: true, key: "down") {
+                                                    Icon("chevron-down", studioTheme.muted, size: studioTheme.iconSmall, key: "mark")
+                                                }
+                                                Press("fieldArrayRemove", modifier: ::size(20.0, 20.0).rounded(4.0).ghost(), target: item,
+                                                    text: "${name}.${f.name}", center: true, key: "remove") {
+                                                    Icon("x", studioTheme.muted, size: studioTheme.iconSmall, key: "mark")
+                                                }
+                                            }
+                                            item++
+                                        }
                                         }
                                     }
                                     inline if f.typeName == "Double" {
