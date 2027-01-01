@@ -1,4 +1,5 @@
 module studio.commands
+import std.math
 import std.reflection
 import std.string
 import std.traits
@@ -8,7 +9,9 @@ import engine.core
 import engine.ecs
 import engine.math
 import engine.scene
+import engine.scene.transforms
 import engine.scene.io
+import engine.math.mat
 import engine.render.scene
 import engine.gizmos
 import engine.ui.docking
@@ -793,11 +796,123 @@ func entityNamedUnder(studio: Studio&, entity: Entity, name: String): Entity {
     return ::invalid
 }
 
+/** Empty Scene Tree space: a drop here unparents; a click does nothing. */
+@Command
+func sceneTreeRoot(studio: Studio!, call: Invocation&): Unit {
+}
+
 @Command
 func sceneSelect(studio: Studio!, call: Invocation&): Unit {
     studio.sourceFocused = false
     fin entity = if call.text != "" then entityNamed(studio, call.text) else studio.scene.entityAt(call.target)
     if studio.additiveSelect then studio.selectToggle(entity) else studio.select(entity)
+}
+
+func isUnder(studio: Studio&, entity: Entity, ancestor: Entity): Bool {
+    var current = entity
+    var depth = 0
+    while studio.scene.isAlive(current) && depth < 64 {
+        if current == ancestor then return true
+        current = studio.scene.getParent(current)
+        depth++
+    }
+    return false
+}
+
+func columnLength(x: Double, y: Double, z: Double): Double = sqrt(x * x + y * y + z * z)
+
+/** Local TRS whose matrix is [m], matching `trsMatrix` (X, then Y, then Z, degrees). */
+func transformFromMatrix(m: Mat4&): Transform {
+    var sx = columnLength(m.m00, m.m10, m.m20)
+    var sy = columnLength(m.m01, m.m11, m.m21)
+    var sz = columnLength(m.m02, m.m12, m.m22)
+    if sx < 0.000001 then sx = 1.0
+    if sy < 0.000001 then sy = 1.0
+    if sz < 0.000001 then sz = 1.0
+    fin r20 = m.m20 / sx
+    fin ay = asin(if r20 < -1.0 then -1.0 else if r20 > 1.0 then 1.0 else -r20)
+    var ax: Double = 0.0
+    var az: Double = 0.0
+    if absValue(cos(ay)) > 0.000001 {
+        ax = atan2(m.m21 / sy, m.m22 / sz)
+        az = atan2(m.m10 / sx, m.m00 / sx)
+    } else {
+        az = atan2(-m.m01 / sy, m.m11 / sy)
+    }
+    return .(.(m.m03, m.m13, m.m23), .(ax * radiansToDegrees, ay * radiansToDegrees, az * radiansToDegrees), .(sx, sy, sz))
+}
+
+func keepWorldPose(studio: Studio!, entity: Entity, world: Mat4&) {
+    fin parent = studio.scene.getParent(entity)
+    fin local = if studio.scene.isAlive(parent) then mat4Mul(mat4Inverse(worldMatrix(studio.scene, parent)), world) else mat4Mul(mat4Identity(), world)
+    storageInsert<Transform>(ensureStorage(studio.scene), entity, transformFromMatrix(local))
+}
+
+func reparentKeepingWorld(studio: Studio!, entity: Entity, parent: Entity, joined: Bool): Bool {
+    if !studio.scene.isAlive(entity) then return false
+    if studio.scene.isAlive(parent) && (parent == entity || isUnder(studio, parent, entity)) {
+        studio.message("Cannot parent an entity under itself or its child")
+        return false
+    }
+    fin before = studio.snapshot(entity)
+    fin parentBefore = studio.scene.getParent(entity).id
+    fin world = worldMatrix(studio.scene, entity)
+    if studio.scene.isAlive(parent) {
+        if !studio.scene.setParent(entity, parent) {
+            studio.message("Cannot parent an entity under itself or its child")
+            return false
+        }
+    } else studio.scene.removeParent(entity)
+    keepWorldPose(studio, entity, world)
+    studio.record(entity, before, parentBefore, "reparent", joined)
+    return true
+}
+
+/** Reparents [call.text] as `Child` or `Child Parent`. Empty parent unparents to the root. */
+@Command
+func sceneReparent(studio: Studio!, call: Invocation&): Unit {
+    if call.text == "" && call.target < 0 then return
+    // Names may contain spaces: `Child|Parent`. An empty parent unparents to the root.
+    var childName = call.text
+    var parentName = ""
+    fin bar = indexOf(call.text, "|")
+    if bar >= 0 {
+        childName = substring(call.text, 0, bar)
+        parentName = substring(call.text, bar + 1, stringLength(call.text))
+    } else if call.target >= 0 {
+        childName = studio.nameOf(studio.scene.entityAt(call.target))
+        parentName = if call.arg >= 0 then studio.nameOf(studio.scene.entityAt(call.arg)) else ""
+        if call.arg >= 0 && !studio.scene.isAlive(studio.scene.entityAt(call.arg)) then return
+    }
+    fin child = entityNamed(studio, childName)
+    var parent: Entity = ::invalid
+    if parentName != "" then parent = entityNamed(studio, parentName)
+    if !studio.scene.isAlive(child) then return
+    if parentName != "" && !studio.scene.isAlive(parent) then return
+    fin chosen = if storageHas<Selected>(ensureStorage(studio.scene), child) then studio.selectedAll() else [child]
+    var first = true
+    for entity in chosen {
+        if reparentKeepingWorld(studio, entity, parent, !first) then first = false
+    }
+    if !first then studio.message(if chosen.size > 1 then "Reparented ${chosen.size} entities" else "Reparented ${studio.nameOf(child)}")
+}
+
+/** Prints each selected entity and its parent name, or `-` at the root. */
+@Command
+func sceneParentDump(studio: Studio!, call: Invocation&): Unit {
+    for entity in studio.selectedAll() {
+        fin parent = studio.scene.getParent(entity)
+        println("parent ${studio.nameOf(entity)} ${if studio.scene.isAlive(parent) then studio.nameOf(parent) else "-"}")
+    }
+}
+
+/** Prints world position of each selected entity. */
+@Command
+func sceneWorldDump(studio: Studio!, call: Invocation&): Unit {
+    for entity in studio.selectedAll() {
+        fin at = worldPosition(studio.scene, entity)
+        println("world ${studio.nameOf(entity)} ${formatDecimal(at.x, 3)} ${formatDecimal(at.y, 3)} ${formatDecimal(at.z, 3)}")
+    }
 }
 
 /** Prints the current selection, primary first. */

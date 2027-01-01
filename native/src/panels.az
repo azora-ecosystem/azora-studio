@@ -204,7 +204,7 @@ react func (anchor: Anchor!).treeRows(studio: Studio&, app: App&, entity: Entity
 @Panel(title: "Scene Tree", icon: "list-tree", area: .Left, order: 0)
 impl pack SceneTreePanel {
     react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
-        return Column(modifier: ::fillMaxSize(), key: "scene-tree") {
+        fin node = Column(modifier: ::fillMaxSize(), key: "scene-tree") {
             PanelBar {
                 Row(modifier: ::weight(1.0).height(24.0), verticalAlignment: .Center, spacing: 4.0, key: "filter") {
                     TextField("SceneTreeFilter", "name", studio.sceneFilter, studio.focus, placeholder: "Filter…", key: "input")
@@ -221,6 +221,8 @@ impl pack SceneTreePanel {
                 then if !storageHas<Streamed>(storageOf(studio.scene), root) then treeRows(studio, app, root, 0, filter)
             }
         }
+        storageInsert<Pressable>(store(anchor.pass), node, .("sceneTreeRoot"))
+        return node
     }
 }
 

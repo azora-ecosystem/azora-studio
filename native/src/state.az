@@ -543,6 +543,11 @@ pack Studio {
     var tracing: Bool = false
     /** Shift is held: Scene Tree and viewport clicks add to the selection. */
     var additiveSelect: Bool = false
+    /** Scene Tree row pressed, and whether the pointer has moved far enough to reparent. */
+    var treeDrag: Entity = ::invalid
+    var treeDragging: Bool = false
+    var treeDragX: Double = 0.0
+    var treeDragY: Double = 0.0
     var gizmoStart: Transform = .()
     var gizmoBefore: String = ""
     var gizmoStarts: Array<Transform> = []

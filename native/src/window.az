@@ -1236,6 +1236,12 @@ react func main() {
                     absValue(input.x - lastPressX) < doubleClickSlop && absValue(input.y - lastPressY) < doubleClickSlop
                 if tracing then println("press '${press.command}' '${press.text}'${if twice then " double '${press.double}'" else ""}")
                 fin rect = storageGet<Rect>(store(pass), hitPress)
+                if press.command == "sceneSelect" {
+                    studio.treeDrag = studio.scene.entityAt(press.target)
+                    studio.treeDragging = false
+                    studio.treeDragX = input.x
+                    studio.treeDragY = input.y
+                }
                 runCommand(studio, if twice then press.double else press.command,
                     .(press.target, press.arg, 0.0, press.text, rect.x, rect.y + rect.height))
                 // A third press starts the next double click rather than ending this one.
@@ -1259,6 +1265,25 @@ react func main() {
                     if studio.viewDrag != 0 then dragPanel = panel
                 }
             }
+        }
+
+        if studio.scene.isAlive(studio.treeDrag) && input.down {
+            if absValue(input.x - studio.treeDragX) > 4.0 || absValue(input.y - studio.treeDragY) > 4.0 {
+                studio.treeDragging = true
+            }
+        }
+        if input.released && studio.treeDragging && studio.scene.isAlive(studio.treeDrag) {
+            fin drop = dockHit<Pressable>(floatPaint, mainPaint, store(pass), input.x, input.y)
+            fin target = storageGetOrDefault<Pressable>(store(pass), drop, .())
+            if drop.isValid && target.command == "sceneSelect" {
+                runCommand(studio, "sceneReparent", .(studio.treeDrag.id, target.target, 0.0, ""))
+            } else if drop.isValid && target.command == "sceneTreeRoot" {
+                runCommand(studio, "sceneReparent", .(studio.treeDrag.id, -1, 0.0, ""))
+            }
+        }
+        if input.released {
+            studio.treeDrag = ::invalid
+            studio.treeDragging = false
         }
 
         // A speed the wheel set while flying is kept once the flight ends.
