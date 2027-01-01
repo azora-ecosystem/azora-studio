@@ -850,8 +850,8 @@ react func main() {
 
     fin askedScene = azsEnvironment("AZORA_STUDIO_SCENE")
     studio.scenePath = if isProjectScenePath(askedScene) then askedScene else files.scene
-    if readScene(studio.scene, readText(project, studio.scenePath)) < 0 {
-        if resources != 0 && readScene(studio.scene, readText(resources, "default-scene.azscene")) >= 0 {
+    if studioReadScene(studio.scene, readText(project, studio.scenePath)) < 0 {
+        if resources != 0 && studioReadScene(studio.scene, readText(resources, "default-scene.azscene")) >= 0 {
             studio.sceneDirty = true
             studio.output("Azora Studio — native build.\nThis project's scene predates scene format 2; it opened with the default scene. Save (⌘S) to keep it.")
         }

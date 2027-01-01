@@ -1513,6 +1513,34 @@ inline func<T> arrayItemSet(items: Array<T>!, index: Int, axis: Int, number: Dou
     }
 }
 
+inline func<T> arrayEntityIndex(world: World!, items: Array<T>&, index: Int): Int {
+    inline if T.typeName == "Entity" {
+        if index >= 0 && index < items.size then return sceneSaveIndex(world, items[index])
+    }
+    return -1
+}
+
+inline func<T> arrayVec3Axis(items: Array<T>&, index: Int, axis: Int): Double {
+    inline if T.typeName == "Vec3" {
+        if index >= 0 && index < items.size {
+            return when axis {
+                0 then items[index].x
+                1 then items[index].y
+                else items[index].z
+            }
+        }
+    }
+    return 0.0
+}
+
+inline func<T> arrayPushEntity(items: Array<T>!, entity: Entity) {
+    inline if T.typeName == "Entity" { items.add(entity) }
+}
+
+inline func<T> arrayPushVec3(items: Array<T>!, point: Vec3&) {
+    inline if T.typeName == "Vec3" { items.add(point) }
+}
+
 inline func<T> arrayItemAdd(items: Array<T>!) {
     inline if T.typeName == "Double" { items.add(0.0 as T) }
     inline if T.typeName == "Int" { items.add(0 as T) }
@@ -1812,4 +1840,322 @@ func setRoadType(studio: Studio!, path: String, text: String) {
     }
     studio.roadTool.asked++
     studio.changed()
+}
+
+/** Scene entities in the order `writeScene` records them. */
+func sceneSaveOrder(world: World!): Array<Entity> {
+    var entities: Array<Entity> = []
+    var id = 0
+    while id < world.entityCount {
+        if sceneEntity(world, id) then entities.add(world.entityAt(id))
+        id++
+    }
+    return entities
+}
+
+func sceneSaveIndex(world: World!, entity: Entity): Int {
+    fin order = sceneSaveOrder(world)
+    var index = 0
+    while index < order.size {
+        if order[index] == entity then return index
+        index++
+    }
+    return -1
+}
+
+func serialCount(value: Double): SerialValue = serialNumber(formatDecimal(value, 6)) catch SerialValue.Null
+
+func copySerial(value: SerialValue&): SerialValue {
+    fin text = encodeSerialValue(value, serializerOptions()) catch ""
+    return decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
+}
+
+func copyField(field: SerialField&): SerialField = SerialField(field.name, copySerial(field.value))
+
+func arraySerial(world: World!, entity: Entity, component: String, field: String): SerialValue {
+    var items: ArrayList<SerialValue> = .()
+    // Element kind is recovered from the live field through the array helpers.
+    fin size = fieldArraySize(world, entity, component, field)
+    var index = 0
+    while index < size {
+        items.add(serialCount(fieldNumber(world, entity, component, field, 0, index)))
+        index++
+    }
+    return SerialValue.Array(take items)
+}
+
+func putSerialField(fields: ArrayList<SerialField>!, name: String, value: SerialValue&) {
+    var next: ArrayList<SerialField> = .()
+    var index = 0
+    var replaced = false
+    while index < fields.size {
+        if fields[index].name == name {
+            next.add(SerialField(name, copySerial(value)))
+            replaced = true
+        } else next.add(copyField(fields[index]))
+        index++
+    }
+    if !replaced then next.add(SerialField(name, copySerial(value)))
+    fields.clear()
+    index = 0
+    while index < next.size {
+        fields.add(copyField(next[index]))
+        index++
+    }
+}
+
+func injectStudioFields(world: World!, entity: Entity, fields: ArrayList<SerialField>!) {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if storageHas<C>(ensureStorage(world), entity) {
+            fin serialized = reflect<C>.annotMeta<Inspectable>.serializedName
+            fin key = if serialized != "" then serialized else reflect<C>.declName
+            var slot = -1
+            var index = 0
+            while index < fields.size {
+                if fields[index].name == key || fields[index].name == reflect<C>.declName then slot = index
+                index++
+            }
+            var members: ArrayList<SerialField> = .()
+            if slot >= 0 {
+                when fields[slot].value {
+                    .Object(existing) {
+                        var at = 0
+                        while at < existing.size {
+                            members.add(copyField(existing[at]))
+                            at++
+                        }
+                    }
+                    else { }
+                }
+            }
+            fin value = storageGet<C>(ensureStorage(world), entity).clone()
+            var arrayKind = ""
+            inline for f in reflect<C>.fields {
+                inline if f.typeName == "Entity" {
+                    putSerialField(members, f.name, serialCount(sceneSaveIndex(world, value.${f.name}) as Double))
+                }
+                inline if f.typeName == "Vec2" {
+                    var pair: ArrayList<SerialValue> = .()
+                    pair.add(serialCount(value.${f.name}.x))
+                    pair.add(serialCount(value.${f.name}.y))
+                    putSerialField(members, f.name, SerialValue.Array(take pair))
+                }
+                inline if f.typeName == "Array" {
+                    arrayKind = arrayElementName(value.${f.name})
+                    if arrayKind == "Double" || arrayKind == "Int" {
+                        putSerialField(members, f.name, arraySerial(world, entity, reflect<C>.declName, f.name))
+                    }
+                    if arrayKind == "Entity" {
+                        var items: ArrayList<SerialValue> = .()
+                        var at = 0
+                        while at < value.${f.name}.size {
+                            items.add(serialCount(arrayEntityIndex(world, value.${f.name}, at) as Double))
+                            at++
+                        }
+                        putSerialField(members, f.name, SerialValue.Array(take items))
+                    }
+                    if arrayKind == "Vec3" {
+                        var items: ArrayList<SerialValue> = .()
+                        var at = 0
+                        while at < value.${f.name}.size {
+                            var point: ArrayList<SerialValue> = .()
+                            point.add(serialCount(arrayVec3Axis(value.${f.name}, at, 0)))
+                            point.add(serialCount(arrayVec3Axis(value.${f.name}, at, 1)))
+                            point.add(serialCount(arrayVec3Axis(value.${f.name}, at, 2)))
+                            items.add(SerialValue.Array(take point))
+                            at++
+                        }
+                        putSerialField(members, f.name, SerialValue.Array(take items))
+                    }
+                }
+            }
+            if slot >= 0 then fields[slot] = SerialField(fields[slot].name, SerialValue.Object(take members))
+            else fields.add(SerialField(key, SerialValue.Object(take members)))
+        }
+    }
+}
+
+/** Scene text with Entity, Vec2 and Array fields Engine leaves out of the file. */
+func studioWriteScene(world: World!): String {
+    fin text = writeScene(world)
+    fin root = decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
+    when root {
+        .Object(members) {
+            fin list = memberIndex(members, "entities")
+            if list < 0 then return text
+            when members[list].value {
+                .Array(records) {
+                    fin order = sceneSaveOrder(world)
+                    var entities: ArrayList<SerialValue> = .()
+                    var index = 0
+                    while index < records.size {
+                        when records[index] {
+                            .Object(fields) {
+                                var next: ArrayList<SerialField> = .()
+                                var at = 0
+                                while at < fields.size {
+                                    next.add(copyField(fields[at]))
+                                    at++
+                                }
+                                fin componentsAt = memberIndex(fields, "components")
+                                if componentsAt >= 0 && index < order.size {
+                                    when fields[componentsAt].value {
+                                        .Object(components) {
+                                            var written: ArrayList<SerialField> = .()
+                                            var c = 0
+                                            while c < components.size {
+                                                written.add(copyField(components[c]))
+                                                c++
+                                            }
+                                            injectStudioFields(world, order[index], written)
+                                            next[componentsAt] = SerialField("components", SerialValue.Object(take written))
+                                        }
+                                        else { }
+                                    }
+                                }
+                                entities.add(SerialValue.Object(take next))
+                            }
+                            else entities.add(copySerial(records[index]))
+                        }
+                        index++
+                    }
+                    fin entityList = SerialValue.Array(take entities)
+                    var writtenRoot: ArrayList<SerialField> = .()
+                    var m = 0
+                    while m < members.size {
+                        if members[m].name == "entities" then writtenRoot.add(SerialField("entities", copySerial(entityList)))
+                        else writtenRoot.add(copyField(members[m]))
+                        m++
+                    }
+                    return encodeSerialValue(SerialValue.Object(take writtenRoot), serializerOptions()) catch text
+                }
+                else return text
+            }
+        }
+        else return text
+    }
+}
+
+func restoreStudioFields(world: World!, text: String) {
+    fin root = decodeSerialValue(text, serializerOptions()) catch SerialValue.Null
+    when root {
+        .Object(members) {
+            fin list = memberIndex(members, "entities")
+            if list < 0 then return
+            when members[list].value {
+                .Array(records) {
+                    fin order = sceneSaveOrder(world)
+                    var index = 0
+                    while index < records.size && index < order.size {
+                        when records[index] {
+                            .Object(fields) {
+                                fin componentsAt = memberIndex(fields, "components")
+                                if componentsAt >= 0 {
+                                    when fields[componentsAt].value {
+                                        .Object(components) then applyStudioFields(world, order[index], components, order)
+                                        else { }
+                                    }
+                                }
+                            }
+                            else { }
+                        }
+                        index++
+                    }
+                }
+                else { }
+            }
+        }
+        else { }
+    }
+}
+
+func applyStudioFields(world: World!, entity: Entity, components: List<SerialField>&, order: Array<Entity>&) {
+    inline for C in reflect<*>.withAnnot<Inspectable> {
+        if storageHas<C>(ensureStorage(world), entity) {
+            fin serialized = reflect<C>.annotMeta<Inspectable>.serializedName
+            var at = if serialized != "" then memberIndex(components, serialized) else -1
+            if at < 0 then at = memberIndex(components, reflect<C>.declName)
+            if at >= 0 {
+                when components[at].value {
+                    .Object(fields) {
+                        var value = storageGet<C>(ensureStorage(world), entity).clone()
+                        var arrayKind = ""
+                        inline for f in reflect<C>.fields {
+                            fin slot = memberIndex(fields, f.name)
+                            if slot >= 0 {
+                                inline if f.typeName == "Entity" {
+                                    fin target = serialNumberOr(fields[slot].value, -1.0) as Int
+                                    var linked: Entity = ::invalid
+                                    if target >= 0 && target < order.size then linked = order[target]
+                                    value.${f.name} = linked
+                                }
+                                inline if f.typeName == "Vec2" {
+                                    value.${f.name}.x = serialElementOr(fields[slot].value, 0, value.${f.name}.x)
+                                    value.${f.name}.y = serialElementOr(fields[slot].value, 1, value.${f.name}.y)
+                                }
+                                inline if f.typeName == "Array" {
+                                    arrayKind = arrayElementName(value.${f.name})
+                                    if arrayKind == "Double" || arrayKind == "Int" {
+                                        while value.${f.name}.size > 0 then value.${f.name}.removeAt(0)
+                                        when fields[slot].value {
+                                            .Array(items) {
+                                                var i = 0
+                                                while i < items.size {
+                                                    arrayItemAdd(value.${f.name})
+                                                    arrayItemSet(value.${f.name}, i, 0, serialNumberOr(items[i], 0.0))
+                                                    i++
+                                                }
+                                            }
+                                            else { }
+                                        }
+                                    }
+                                    if arrayKind == "Entity" {
+                                        while value.${f.name}.size > 0 then value.${f.name}.removeAt(0)
+                                        when fields[slot].value {
+                                            .Array(items) {
+                                                var i = 0
+                                                while i < items.size {
+                                                    fin target = serialNumberOr(items[i], -1.0) as Int
+                                                    var linked: Entity = ::invalid
+                                                    if target >= 0 && target < order.size then linked = order[target]
+                                                    arrayPushEntity(value.${f.name}, linked)
+                                                    i++
+                                                }
+                                            }
+                                            else { }
+                                        }
+                                    }
+                                    if arrayKind == "Vec3" {
+                                        while value.${f.name}.size > 0 then value.${f.name}.removeAt(0)
+                                        when fields[slot].value {
+                                            .Array(items) {
+                                                var i = 0
+                                                while i < items.size {
+                                                    fin point: Vec3 = .(
+                                                        serialElementOr(items[i], 0, 0.0),
+                                                        serialElementOr(items[i], 1, 0.0),
+                                                        serialElementOr(items[i], 2, 0.0))
+                                                    arrayPushVec3(value.${f.name}, point)
+                                                    i++
+                                                }
+                                            }
+                                            else { }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        storageInsert<C>(ensureStorage(world), entity, take value)
+                    }
+                    else { }
+                }
+            }
+        }
+    }
+}
+
+func studioReadScene(world: World!, text: String): Int {
+    fin loaded = readScene(world, text)
+    if loaded >= 0 then restoreStudioFields(world, text)
+    return loaded
 }

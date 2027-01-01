@@ -30,7 +30,10 @@ if grep -E "script: no step|No command" "$scratch/studio.log"; then
     tail -40 "$scratch/studio.log" >&2
     exit 1
 fi
-python3 - "$scratch/studio.log" "$scratch/Demo/scene.azscene" <<'PY'
+# Reopen the saved project and dump the restored Entity and Array fields.
+AZORA_STUDIO_SCRIPT="wait 90; command sceneSelect Camera; command fieldDump Player body; command fieldDump RaceCourse posts 0 0; command fieldDump Light3d color 3; quit" \
+    "$BUILD/azora-studio" > "$scratch/reopen.log" 2>&1
+python3 - "$scratch/studio.log" "$scratch/Demo/scene.azscene" "$scratch/reopen.log" <<'PY'
 import json, sys
 log = open(sys.argv[1]).read().splitlines()
 alphas = [line for line in log if line.startswith("field Light3d color ")]
@@ -50,5 +53,15 @@ assert sizes[2].endswith(" 2"), sizes
 scene = json.load(open(sys.argv[2]))
 light = next(e for e in scene["entities"] if e["components"]["Name"]["value"] == "Daylight and clouds")
 assert abs(light["components"]["Light3d"]["color"][3] - 0.4) < 0.001, light
+camera = next(e for e in scene["entities"] if e["components"]["Name"]["value"] == "Camera")
+names = [e["components"]["Name"]["value"] for e in scene["entities"]]
+assert camera["components"]["Player"]["body"] == names.index("Daylight and clouds"), camera["components"]["Player"]
+assert camera["components"]["RaceCourse"]["posts"] == [4.0, 12.5] or camera["components"]["RaceCourse"]["posts"] == [4, 12.5], camera["components"]["RaceCourse"]
+reopen = open(sys.argv[3]).read().splitlines()
+assert "entity Player body Daylight and clouds" in reopen, reopen
+posts = [line for line in reopen if line.startswith("field RaceCourse posts ")]
+assert posts and abs(float(posts[0].split()[3]) - 4.0) < 0.001, posts
+sizes = [line for line in reopen if line.startswith("array RaceCourse posts ")]
+assert sizes and sizes[0].endswith(" 2"), sizes
 print("Inspector field checks passed")
 PY

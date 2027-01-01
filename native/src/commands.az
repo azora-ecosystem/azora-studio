@@ -136,7 +136,7 @@ func readPresets(text: String): Array<EntityPresetSlot> {
 /** Writes the scene [world] at [path], and what was changed in the squares of its World Partition. */
 func saveSceneWorld(project: Long, path: String, world: World!): Bool {
     if hasResource<CellGrid>(world) && !saveCellDrafts(world, borrowResource<CellGrid>(world).clone()) then return false
-    fin buffer = azsBufferNew(writeScene(world))
+    fin buffer = azsBufferNew(studioWriteScene(world))
     fin written = if buffer == 0 then 0 else azsProjectWrite(project, path, buffer)
     if buffer != 0 then azsBufferClose(buffer)
     return written != 0
@@ -1278,7 +1278,7 @@ func assetsEdit(studio: Studio!, call: Invocation&): Unit {
                 return
             }
             var world: World = .()
-            fin loaded = readScene(world, azsBufferText(file))
+            fin loaded = studioReadScene(world, azsBufferText(file))
             azsBufferClose(file)
             if loaded < 0 {
                 studio.notify("Could not read scene ${call.text}", 3)
