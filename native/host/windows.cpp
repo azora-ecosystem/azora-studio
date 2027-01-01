@@ -281,7 +281,13 @@ int azs_process_close(int64_t id) {
     return 1;
 }
 static int64_t engine(const char *project,const char *action,const char *device="") {
-    return launch(azs_environment("AZORA_BASH"),project,
+    auto python=azs_environment("AZORA_ENGINE_PYTHON");
+    if(*python && string(action)!="android")
+        return launch(python,project,{"-I","-B",azs_environment("AZORA_ENGINE_DRIVER"),project,action});
+    auto bash=azs_environment("AZORA_BASH");
+    if(!*bash || GetFileAttributesW(fs::u8path(bash).c_str())==INVALID_FILE_ATTRIBUTES)
+        return fail("Run Setup.cmd to install project build tools");
+    return launch(bash,project,
         {azs_environment("AZORA_STUDIO_ENGINE_SCRIPT"),project,action,device});
 }
 int64_t azs_engine_process_start(const char *compiler,const char *project,const char *action) {
@@ -434,7 +440,7 @@ static string packageVersion(const fs::path &root) {
     string version;
     ifstream(root/"studio-version")>>version;
     if(version.empty() || version.size()>80 || !isdigit((unsigned char)version.front()) ||
-       version.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-_")!=string::npos ||
+       version.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.+-_")!=string::npos ||
        version.back()=='.') return {};
     return version;
 }
@@ -476,12 +482,26 @@ int64_t azs_studio_start(const char *program) try {
     STARTUPINFOW si{};
     si.cb=sizeof si;
     PROCESS_INFORMATION pi{};
-    string resources=azs_environment("AZORA_STUDIO_RESOURCES"),shaders=azs_environment("AZORA_SHADER_DIR");
-    azs_set_environment("AZORA_STUDIO_RESOURCES",(root/"resources").generic_u8string().c_str());
-    azs_set_environment("AZORA_SHADER_DIR",(root/"shaders").generic_u8string().c_str());
+    map<string,string> previous;
+    auto configure=[&](const char *key,const char *relative) {
+        auto path=root/relative;
+        if(!fs::exists(path)) return;
+        previous[key]=azs_environment(key);
+        azs_set_environment(key,path.generic_u8string().c_str());
+    };
+    configure("AZORA_STUDIO_RESOURCES","resources");
+    configure("AZORA_SHADER_DIR","shaders");
+    configure("AZORA_NATIVE_COMPILER","azora.exe");
+    configure("AZORA_COMPILER_BIN","azora.exe");
+    configure("AZORA_STUDIO_IMPORT_LIB","studio.lib");
+    configure("AZORA_STUDIO_ENGINE_SCRIPT","engine.sh");
+    configure("AZORA_ENGINE_PYTHON","llvm/python/bin/python.exe");
+    configure("AZORA_ENGINE_DRIVER","engine/tools/windows-build.py");
+    configure("AZORA_GLSLANG","glslang.exe");
+    configure("AZORA_CLANG","llvm/bin/clang.exe");
+    configure("AZORA_ENGINE_HOME","engine");
     bool ok=CreateProcessW(exe.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,root.c_str(),&si,&pi);
-    azs_set_environment("AZORA_STUDIO_RESOURCES",resources.c_str());
-    azs_set_environment("AZORA_SHADER_DIR",shaders.c_str());
+    for(auto &entry:previous) azs_set_environment(entry.first.c_str(),entry.second.c_str());
     if(!ok) {release(s);return fail("Cannot launch Studio");}
     CloseHandle(pi.hThread);
     s->child=pi.hProcess;
@@ -489,13 +509,53 @@ int64_t azs_studio_start(const char *program) try {
     s->independent=1;
     return id;
 } FAILED_IO
-// The existing remote catalog contains signed macOS bundles only.
-int64_t azs_release_stage(const char*) {return fail("Use a local Windows package");}
-int64_t azs_release_process_start(const char*,const char*,const char*,const char*,const char*,const char*,const char*) {
-    return fail("No signed Windows release feed configured");
+// Release downloads run in a cancellable child. A version is visible only
+// after its signed catalog, archive and local version markers agree.
+int64_t azs_release_stage(const char *library) {
+    auto path=azs_temp(library,"release");
+    return *path?azs_buffer_new(path):fail("Could not stage Windows release");
 }
-void azs_release_discard(const char*) {}
-int azs_release_publish(const char*,const char*,int) {return fail("Expected a Windows release");}
+int64_t azs_release_process_start(const char*,const char *action,const char *url,const char *stage,
+                                  const char *version,const char *digest,const char*) try {
+    if(strlen(azs_environment("AZORA_WINDOWS_SIGNER_SHA256"))!=64)
+        return fail("Configure the Windows catalog signer first");
+    if(strcmp(action,"catalog") && (strcmp(action,"install") || !temporary.count(absolutePath(stage))))
+        return fail("Invalid Windows release operation");
+    wchar_t system[MAX_PATH];
+    if(!GetSystemDirectoryW(system,MAX_PATH)) return fail("Cannot locate PowerShell");
+    auto exe=(fs::path(system)/"WindowsPowerShell/v1.0/powershell.exe").u8string();
+    auto root=absolutePath(azs_environment("AZORA_STUDIO_RESOURCES")).parent_path();
+    auto script=(root/"Release.ps1").u8string();
+    return launch(exe.c_str(),root.u8string().c_str(),{"-NoProfile","-NonInteractive","-File",script.c_str(),
+        action,url,stage,version,digest});
+} FAILED_IO
+void azs_release_discard(const char *stage) {azs_cleanup(stage);}
+int azs_release_publish(const char *stage,const char *version,int build) try {
+    auto folder=absolutePath(stage);
+    if(!temporary.count(folder)) return fail("Unknown release staging directory");
+    auto source=folder/"package";
+    auto verified=packageVersion(source);
+    if(verified.empty() || verified!=version || build<=0 || azs_studio_build(source.u8string().c_str())!=build)
+        return fail("The downloaded version or build does not match the catalog");
+    auto target=folder.parent_path()/verified;
+    auto previous=folder/"previous";
+    if(fs::exists(target)) {
+        if(packageVersion(target)!=verified || azs_studio_build(target.u8string().c_str())>=build)
+            return fail("Cannot replace this Windows installation");
+        fs::rename(target,previous);
+    }
+    try {fs::rename(source,target);}
+    catch(...) {
+        if(fs::exists(previous)) {
+            // Preserve the prior build if restoration itself fails.
+            temporary.erase(folder);
+            fs::rename(previous,target);
+            temporary.insert(folder);
+        }
+        throw;
+    }
+    return 1;
+} FAILED_IO
 
 // The editor owns the mapping until the child has exited. The child's
 // offscreen swapchain publishes BGRA8, Vulkan texture format 80.

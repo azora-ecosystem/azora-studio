@@ -122,16 +122,18 @@ func listStudioVersions(location: String, installed: Bool, versions: Array<Studi
 
 func studioVersions(library: String, catalog: String, releases: Array<StudioVersion>&): Array<StudioVersion> {
     var versions: Array<StudioVersion> = []
+    listStudioVersions(library, true, versions)
     fin portable = azsEnvironment("AZORA_STUDIO_PORTABLE")
     if portable != "" {
         fin marker = azsStudioVersion(portable)
         if marker != 0 {
             fin version = "${azsBufferText(marker)}"
-            versions.add(StudioVersion(version, portable, true, version, azsStudioBuild(portable)))
+            var installed = false
+            for item in versions { if item.version == version then installed = true }
+            if !installed then versions.add(StudioVersion(version, portable, true, version, azsStudioBuild(portable)))
             azsBufferClose(marker)
         }
     }
-    listStudioVersions(library, true, versions)
     listStudioVersions(catalog, false, versions)
     for item in releases {
         var match = -1

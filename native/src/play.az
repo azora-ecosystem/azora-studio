@@ -69,7 +69,7 @@ func startPlaySession(studio: Studio!, app: App!, root: String): Bool {
     azsSetEnvironment("AZORA_WORKING_DIRECTORY", root)
     var none: Array<String> = []
     fin executable = if windows then "${root}/.azora-build/vulkan-windows/${projectExecutableName(root)}.exe" else "${root}/.azora-build/${projectExecutableName(root)}"
-    fin shaders = azsEnvironment("AZORA_SHADER_DIR")
+    fin shaders = "${azsEnvironment("AZORA_SHADER_DIR")}"
     if windows then azsSetEnvironment("AZORA_SHADER_DIR", "${root}/.azora-build/vulkan-windows/shaders")
     fin game = spawn(executable, root, none, "${root}/.azora-build/play-in-editor.log")
     if windows then azsSetEnvironment("AZORA_SHADER_DIR", shaders)

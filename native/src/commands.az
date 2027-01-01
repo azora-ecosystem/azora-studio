@@ -522,6 +522,17 @@ func runPlay(studio: Studio!, call: Invocation&): Unit {
     }
 }
 
+/** Reuse the last linked game, e.g. after changing scene data only. */
+@Command(title: "Play Last Build in Viewport", menu: "Run", group: 0, order: 3)
+func runLastBuild(studio: Studio!, call: Invocation&) {
+    if studio.play.running || playPending(studio) || !makeWayForTool(studio) then return
+    if saveSceneDocument(studio) {
+        studio.paused = false
+        studio.showPanel = "ScenePanel"
+        studio.requestedTool = "play-built"
+    }
+}
+
 @Command(title: "Pause Play", menu: "Run", group: 0, order: 1, key: "p", shift: true)
 func runPause(studio: Studio!, call: Invocation&): Unit {
     if studio.play.stopAsked > 0.0 || (!studio.play.running && !playPending(studio)) then return

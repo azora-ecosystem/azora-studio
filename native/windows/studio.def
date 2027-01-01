@@ -1,0 +1,9 @@
+LIBRARY azora-studio.exe
+EXPORTS
+studioPluginReply
+studioPluginMesh
+studioPluginObjectMesh
+studioPluginObjectMeshLod
+studioPluginReadFile
+studioPluginWriteFile
+az_poke_f32

@@ -56,11 +56,13 @@ func chatButton(studio: Studio!, owner: Long, title: String, command: String, x:
 }
 
 func chatStatus(chat: AssistantSession&, message: String) {
+    azsChat(1,0,message)
     send1(chat.status,sel("setStringValue:"),nsString(message))
 }
 
 func chatLine(chat: AssistantSession!, message: String) {
     chat.conversation += "${message}\n\n"
+    azsChat(2,0,chat.conversation)
     fin string = nsString(chat.conversation)
     send1(chat.transcript,sel("setString:"),string)
     send2(chat.transcript,sel("scrollRangeToVisible:"),send0(string,sel("length")),0)
@@ -68,6 +70,16 @@ func chatLine(chat: AssistantSession!, message: String) {
 
 @Command(title: "ChatGPT • Astra…", menu: "Window", group: 0, order: 0)
 func showAssistant(studio: Studio!, call: Invocation&) {
+    if azsEnvironment("AZORA_TARGET") == "windows" {
+        fin first = studio.menuEntries.size
+        if studio.chat.window == 0 {
+            for action in ["askAssistant","clearAssistant","cancelAssistant","applyAssistant"] {
+                studio.menuEntries.add(MenuEntry("","",0,0,"",false,action,""))
+            }
+        }
+        studio.chat.window = azsChat(0,first,"")
+        return
+    }
     if studio.chat.window == 0 {
         fin panel = azSendQuadI3(send0(cls("NSPanel"),sel("alloc")),sel("initWithContentRect:styleMask:backing:defer:"),
             0.0,0.0,520.0,592.0,3,2,0)
@@ -104,7 +116,8 @@ func showAssistant(studio: Studio!, call: Invocation&) {
         chatButton(studio,body,"New chat","clearAssistant",10.0,67.0,108.0)
         chatButton(studio,body,"Cancel","cancelAssistant",115.0,67.0,91.0)
         studio.chat.apply = chatButton(studio,body,"Apply changes","applyAssistant",351.0,67.0,156.0)
-        send1(studio.chat.apply,sel("setEnabled:"),0)
+        azsChat(4,0,"")
+    send1(studio.chat.apply,sel("setEnabled:"),0)
         studio.chat.status = chatLabel(body,"Sign in with codex login before sending your first message.",25.0,488.0)
     }
     if call.text != "" then send1(studio.chat.input,sel("setStringValue:"),nsString(call.text))
@@ -114,6 +127,7 @@ func showAssistant(studio: Studio!, call: Invocation&) {
 
 func assistantCLI(): String {
     fin overridePath = azsEnvironment("AZORA_CODEX_BIN")
+    if azsEnvironment("AZORA_TARGET") == "windows" then return overridePath
     fin files = send0(cls("NSFileManager"),sel("defaultManager"))
     for path in [overridePath,"/opt/homebrew/bin/codex","/usr/local/bin/codex",
         "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex"] {
@@ -127,6 +141,7 @@ func finishChatTask(chat: AssistantSession!) {
     chat.task = .()
     if chat.folder != "" then removeTemporaryFolder(chat.folder)
     chat.folder = ""
+    azsChat(3,1,"")
     send1(chat.send,sel("setEnabled:"),1)
 }
 
@@ -134,6 +149,7 @@ func finishChatTask(chat: AssistantSession!) {
 func cancelAssistant(studio: Studio!, call: Invocation&) {
     finishChatTask(studio.chat)
     studio.chat.changes.clear()
+    azsChat(4,0,"")
     send1(studio.chat.apply,sel("setEnabled:"),0)
     chatStatus(studio.chat,"Cancelled")
 }
@@ -142,7 +158,9 @@ func cancelAssistant(studio: Studio!, call: Invocation&) {
 func clearAssistant(studio: Studio!, call: Invocation&) {
     cancelAssistant(studio,call)
     studio.chat.conversation = ""
+    azsChat(2,0,"")
     send1(studio.chat.transcript,sel("setString:"),nsString(""))
+    azsChat(5,0,"")
     send1(studio.chat.input,sel("setStringValue:"),nsString(""))
     chatStatus(studio.chat,"New conversation")
 }
@@ -150,6 +168,7 @@ func clearAssistant(studio: Studio!, call: Invocation&) {
 func closeAssistant(studio: Studio!) {
     if studio.chat.window == 0 then return
     finishChatTask(studio.chat)
+    azsChat(7,0,"")
     send0(studio.chat.window,sel("close"))
     send0(studio.chat.window,sel("release"))
     send0(studio.chat.target,sel("release"))
@@ -159,7 +178,8 @@ func closeAssistant(studio: Studio!) {
 @Command
 func askAssistant(studio: Studio!, call: Invocation&) {
     if studio.chat.task.pid != 0 || studio.chat.window == 0 then return
-    fin message = nsStringText(send0(studio.chat.input,sel("stringValue")))
+    fin windows = azsEnvironment("AZORA_TARGET") == "windows"
+    fin message = if windows then azsPrompt() else nsStringText(send0(studio.chat.input,sel("stringValue")))
     if message == "" then return
     fin program = assistantCLI()
     if program == "" {
@@ -176,7 +196,7 @@ func askAssistant(studio: Studio!, call: Invocation&) {
         chatStatus(studio.chat,"Conversation full. Start a new chat or shorten the prompt.")
         return
     }
-    fin folder = temporaryFolder("/private/tmp","azora-astra")
+    fin folder = temporaryFolder(if windows then azsEnvironment("TEMP") else "/private/tmp","azora-astra")
     if folder == "" {
         chatStatus(studio.chat,"Could not create a private request directory.")
         return
@@ -188,7 +208,7 @@ func askAssistant(studio: Studio!, call: Invocation&) {
         chatStatus(studio.chat,"Could not prepare request.")
         return
     }
-    fin index = send0(studio.chat.effort,sel("indexOfSelectedItem"))
+    fin index = if windows then azsChat(6,0,"") else send0(studio.chat.effort,sel("indexOfSelectedItem"))
     fin effort = if index == 2 then "xhigh" else if index == 1 then "high" else "medium"
     fin schema = "${azsEnvironment("AZORA_STUDIO_RESOURCES")}/assistant.schema.json"
     fin args = ["exec","--ephemeral","--ignore-user-config","--skip-git-repo-check","--sandbox","read-only",
@@ -206,8 +226,11 @@ func askAssistant(studio: Studio!, call: Invocation&) {
     studio.chat.started = azsMonotonicSeconds()
     studio.chat.changes.clear()
     chatLine(studio.chat,"You\n${message}")
+    azsChat(5,0,"")
     send1(studio.chat.input,sel("setStringValue:"),nsString(""))
+    azsChat(3,0,"")
     send1(studio.chat.send,sel("setEnabled:"),0)
+    azsChat(4,0,"")
     send1(studio.chat.apply,sel("setEnabled:"),0)
     chatStatus(studio.chat,"Waiting for GPT-6.3 Astra • ${effort}")
 }
@@ -325,6 +348,7 @@ func pollAssistant(studio: Studio!) {
         chatStatus(chat,"Invalid or oversized proposal. No edits applied.")
         return
     }
+    azsChat(4,if chat.changes.size > 0 then 1 else 0,"")
     send1(chat.apply,sel("setEnabled:"),if chat.changes.size > 0 then 1 else 0)
     chatStatus(chat,if chat.changes.size > 0 then "Review ${chat.changes.size} action(s) before applying." else "Ready")
 }
@@ -392,6 +416,7 @@ func applyAssistant(studio: Studio!, call: Invocation&) {
             joined = true
         }
     }
+    azsChat(4,0,"")
     send1(studio.chat.apply,sel("setEnabled:"),0)
     if joined then chatLine(studio.chat,"Studio\nEdits applied. Use Undo to revert this group.")
     chatStatus(studio.chat,"Ready")

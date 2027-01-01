@@ -1382,7 +1382,9 @@ react func main() {
         if studio.requestedTool != "" && studio.process == 0 {
             fin action = studio.requestedTool
             studio.requestedTool = ""
-            if compiler == "" {
+            if action == "play-built" {
+                startPlaySession(studio, app, root)
+            } else if compiler == "" {
                 studio.notify("Set AZORA_NATIVE_COMPILER to build, check and run", 3)
             } else if studio.saveDocuments() {
                 fin manifest = readText(project, "azora.azon")
