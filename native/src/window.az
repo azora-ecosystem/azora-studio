@@ -616,6 +616,8 @@ func commitField(studio: Studio!) {
         }
     } else if focus.component == "AssetSearch" {
         studio.assetsFilter = focus.text
+    } else if focus.component == "SceneTreeFilter" {
+        studio.sceneFilter = focus.text
     } else if focus.component == sourceFindField {
         refreshSourceFind(studio, focus.text)
     } else if focus.component == "ProjectName" {
@@ -696,6 +698,7 @@ func typeIntoField(studio: Studio!, app: App&, typed: String, injected: Int) {
     }
     if finding then refreshSourceFind(studio, studio.focus.text, reveal: true)
     if studio.focus.component == "RoadSearch" then studio.roadTool.search = studio.focus.text
+    if studio.focus.component == "SceneTreeFilter" then studio.sceneFilter = studio.focus.text
 }
 
 // ── Layout persistence ──────────────────────────────────────────────────
@@ -1162,6 +1165,8 @@ react func main() {
                     }
                 } else if binding.component == "AssetSearch" {
                     studio.focus = FieldFocus(binding.component, binding.field, 0, true, false, studio.assetsFilter, input.x)
+                } else if binding.component == "SceneTreeFilter" {
+                    studio.focus = FieldFocus(binding.component, binding.field, 0, true, false, studio.sceneFilter, input.x)
                 } else if binding.component == sourceFindField {
                     focusSourceFind(studio, replace: false)
                 } else if binding.component == "ProjectName" {

@@ -35,6 +35,7 @@ import engine.landscape
 import studio.os
 import engine.io
 import studio.play
+import studio.panels
 
 // Every action Studio can take, as a `@Command`. A pressed node names one by
 // declaration name; the menu bar lists those with a `menu`, grouped by `group`
@@ -757,6 +758,18 @@ func sceneSelect(studio: Studio!, call: Invocation&): Unit {
     studio.sourceFocused = false
     studio.select(studio.scene.entityAt(call.target))
 }
+
+/** Sets the Scene Tree name filter. Empty text shows every entity again. */
+@Command
+func sceneTreeFilter(studio: Studio!, call: Invocation&): Unit {
+    studio.sceneFilter = call.text
+    if studio.focus.component == "SceneTreeFilter" then studio.focus = FieldFocus()
+    studio.changed()
+}
+
+/** Prints the Scene Tree rows the current filter shows. */
+@Command
+func sceneTreeDump(studio: Studio!, call: Invocation&): Unit = dumpSceneTree(studio)
 
 @Command
 func sceneToggleExpand(studio: Studio!, call: Invocation&): Unit {

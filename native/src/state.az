@@ -576,6 +576,8 @@ pack Studio {
     var popup: Popup = .()
     var assetsPath: String = ""
     var assetsFilter: String = ""
+    /** Scene Tree name filter; editor state, never written into the scene. */
+    var sceneFilter: String = ""
     /** The open asset folder's entries: "d name" or "f name", folders first. */
     var assets: Array<String> = []
     var assetSelected: String = ""

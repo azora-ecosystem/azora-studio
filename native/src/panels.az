@@ -127,11 +127,44 @@ func selectedEntity(studio: Studio&): Entity {
 
 // ── Scene Tree ──────────────────────────────────────────────────────────
 
+/** The Scene Tree filter as typed, lowercased. */
+func sceneFilterText(studio: Studio&): String =
+    strToLower(if studio.focus.typing && studio.focus.component == "SceneTreeFilter" then studio.focus.text else studio.sceneFilter)
+
+/** Whether [entity] or a descendant matches [filter]. An empty filter matches all. */
+func treeMatches(studio: Studio&, entity: Entity, filter: String): Bool {
+    if filter == "" then return true
+    if contains(strToLower(entityName(studio, entity)), filter) then return true
+    for child in studio.scene.childrenOf(entity) {
+        if treeMatches(studio, child, filter) then return true
+    }
+    return false
+}
+
+/** Prints the Scene Tree rows the current filter would show. */
+func dumpSceneTree(studio: Studio&) {
+    fin filter = sceneFilterText(studio)
+    println("scene-tree filter '${filter}'")
+    for root in studio.scene.roots() {
+        if !storageHas<Streamed>(storageOf(studio.scene), root) then dumpTreeRows(studio, root, filter)
+    }
+}
+
+func dumpTreeRows(studio: Studio&, entity: Entity, filter: String) {
+    if !treeMatches(studio, entity, filter) then return
+    println("scene-tree ${entityName(studio, entity)}")
+    fin open = filter != "" || storageHas<Expanded>(storageOf(studio.scene), entity)
+    if studio.scene.getChildCount(entity) > 0 && open {
+        for child in studio.scene.childrenOf(entity) then dumpTreeRows(studio, child, filter)
+    }
+}
+
 /** [entity]'s row and, when it is expanded, its children's. */
-react func (anchor: Anchor!).treeRows(studio: Studio&, app: App&, entity: Entity, depth: Int) {
+react func (anchor: Anchor!).treeRows(studio: Studio&, app: App&, entity: Entity, depth: Int, filter: String = "") {
+    if !treeMatches(studio, entity, filter) then return
     fin selected = isSelected(studio, entity)
     fin children = studio.scene.getChildCount(entity) > 0
-    fin open = storageHas<Expanded>(storageOf(studio.scene), entity)
+    fin open = filter != "" || storageHas<Expanded>(storageOf(studio.scene), entity)
     fin visible = !storageHas<Visibility>(storageOf(studio.scene), entity) ||
         storageGet<Visibility>(storageOf(studio.scene), entity).visible
     fin base = Modifier::fillMaxWidth().height(studioTheme.rowHeight).rounded(5.0).padding(start: 4.0 + (depth as Double) * 14.0, end: 6.0)
@@ -151,7 +184,7 @@ react func (anchor: Anchor!).treeRows(studio: Studio&, app: App&, entity: Entity
             Icon(if visible then "eye" else "eye-off", if visible then studioTheme.muted else { studioTheme.faint }, size: studioTheme.iconSmall, key: "mark")
         }
     }
-    if children && open then for child in studio.scene.childrenOf(entity) then anchor.treeRows(studio, app, child, depth + 1)
+    if children && open then for child in studio.scene.childrenOf(entity) then anchor.treeRows(studio, app, child, depth + 1, filter)
 }
 
 @Panel(title: "Scene Tree", icon: "list-tree", area: .Left, order: 0)
@@ -159,18 +192,19 @@ impl pack SceneTreePanel {
     react ctor (anchor: Anchor!).(studio: Studio&, app: App&): Entity {
         return Column(modifier: ::fillMaxSize(), key: "scene-tree") {
             PanelBar {
-                Row(modifier: ::weight(1.0).height(24.0).sunken().rounded(5.0).padding(start: 8.0, end: 6.0), verticalAlignment: .Center, key: "filter") {
-                    Text("Filter…", modifier: ::weight(1.0).fontSize(12.0).faintText().textAlign(.Start), key: "hint")
+                Row(modifier: ::weight(1.0).height(24.0), verticalAlignment: .Center, spacing: 4.0, key: "filter") {
+                    TextField("SceneTreeFilter", "name", studio.sceneFilter, studio.focus, placeholder: "Filter…", key: "input")
                     Icon("search", studioTheme.faint, size: studioTheme.iconSmall, key: "icon")
                 }
                 Press("popupAddEntity", modifier: ::size(26.0, 24.0).rounded(5.0).ghost(), center: true, key: "add") {
                     Icon("plus", studioTheme.text, size: studioTheme.iconSize, key: "plus")
                 }
             }
+            fin filter = sceneFilterText(studio)
             ScrollColumn(modifier: ::fillMaxWidth().weight(1.0).padding(start: 6.0, end: 6.0, bottom: 6.0), spacing: 1.0, key: "rows") {
                 // What a World Partition streams in hangs under its entity, a cell at a time.
                 for root in studio.scene.roots()
-                then if !storageHas<Streamed>(storageOf(studio.scene), root) then treeRows(studio, app, root, 0)
+                then if !storageHas<Streamed>(storageOf(studio.scene), root) then treeRows(studio, app, root, 0, filter)
             }
         }
     }
