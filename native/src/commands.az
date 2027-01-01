@@ -346,7 +346,7 @@ func editDelete(studio: Studio!, call: Invocation&): Unit {
 
 // ── Entity ──────────────────────────────────────────────────────────────
 
-/** Adds preset [call.arg] (resources/presets.azon) under the selection's parent. */
+/** Adds preset [call.arg] (resources/presets.azon) under the current selection, or at the root. */
 @Command(title: "Add Entity…", menu: "Entity", group: 0, order: 0, key: "n", shift: true)
 func entityAdd(studio: Studio!, call: Invocation&) {
     if call.arg < 0 || call.arg >= studio.presets.size {
@@ -355,7 +355,8 @@ func entityAdd(studio: Studio!, call: Invocation&) {
         return
     }
     fin preset = studio.presets[call.arg].clone()
-    fin entity = spawnFromAzon(studio.scene, preset.components, ::invalid)
+    fin parent = studio.selected()
+    fin entity = spawnFromAzon(studio.scene, preset.components, parent)
     studio.record(entity, "", -1, "add ${preset.name}")
     studio.popup = Popup()
     studio.select(entity)
