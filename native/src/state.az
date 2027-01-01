@@ -97,6 +97,8 @@ pack SceneEdit derives Clone {
     var after: String = ""
     var parentBefore: Int = -1
     var parentAfter: Int = -1
+    var siblingBefore: Int = -1
+    var siblingAfter: Int = -1
     var label: String = ""
     var joined: Bool = false
     /** The other state of a land that was sculpted: before the stroke, or after it once that is undone. */
@@ -1132,15 +1134,17 @@ impl Studio {
         if !self.scene.isAlive(entity) then "" else componentsAzon(self.scene, entity)
 
     /** Records a change to [entity] that began from [before]. */
-    func !.record(entity: Entity, before: String, parentBefore: Int, label: String, joined: Bool = false) {
+    func !.record(entity: Entity, before: String, parentBefore: Int, label: String, joined: Bool = false, siblingBefore: Int = -1) {
         fin after = self.snapshot(entity)
-        if before == after && parentBefore == self.scene.getParent(entity).id then return
+        fin siblingAfter = siblingIndex(self.scene, entity)
+        fin orderBefore = if siblingBefore >= 0 then siblingBefore else siblingAfter
+        if before == after && parentBefore == self.scene.getParent(entity).id && orderBefore == siblingAfter then return
         // What is changed on a road changes the ones beside it, and is written into the squares of the world.
         if before != "" && (isRoadPart(self.scene, entity) || isRoadMark(self.scene, entity)) {
             self.keepRoads(editByHand(self.scene, entity, before), label, joined)
             return
         }
-        self.keep(SceneEdit(entity.id, before, after, parentBefore, self.scene.getParent(entity).id, label, joined))
+        self.keep(SceneEdit(entity.id, before, after, parentBefore, self.scene.getParent(entity).id, orderBefore, siblingAfter, label, joined))
     }
 
     /** Records what was done to roads, and keeps selected what was: its entity can be another one now. */
@@ -1209,7 +1213,7 @@ impl Studio {
     }
 
     /** Makes [entity] carry exactly what [text] describes; an empty text removes it. */
-    func !.restore(id: Int, text: String, parent: Int): Int {
+    func !.restore(id: Int, text: String, parent: Int, sibling: Int = -1): Int {
         var entity = self.scene.entityAt(id)
         if stringLength(text) == 0 {
             if self.scene.isAlive(entity) then self.scene.despawn(entity)
@@ -1231,6 +1235,7 @@ impl Studio {
         } else if self.scene.getParent(entity).id >= 0 {
             self.scene.removeParent(entity)
         }
+        placeSibling(self.scene, entity, sibling)
         return entity.id
     }
 
@@ -1244,8 +1249,8 @@ impl Studio {
             edit.roads.before.size > 0 && back then putRoads(self.scene, edit.roads.after, edit.roads.before)
             edit.roads.before.size > 0 then putRoads(self.scene, edit.roads.before, edit.roads.after)
             edit.land.kept.size > 0 { }
-            back then self.restore(edit.entity, edit.before, edit.parentBefore)
-            else self.restore(edit.entity, edit.after, edit.parentAfter)
+            back then self.restore(edit.entity, edit.before, edit.parentBefore, edit.siblingBefore)
+            else self.restore(edit.entity, edit.after, edit.parentAfter, edit.siblingAfter)
         }
     }
 
@@ -1491,6 +1496,29 @@ func setFieldText(world: World!, entity: Entity, component: String, field: Strin
 inline fin sceneFile = "scene.azscene"
 
 /** An entity with [components] (AZON) under [parent]. */
+/** Where [entity] sits among its siblings, or among the roots. */
+func siblingIndex(world: World!, entity: Entity): Int {
+    if !world.isAlive(entity) then return -1
+    fin parent = world.getParent(entity)
+    fin siblings = if world.isAlive(parent) then world.childrenOf(parent) else world.roots()
+    var index = 0
+    while index < siblings.size {
+        if siblings[index] == entity then return index
+        index++
+    }
+    return -1
+}
+
+/** Puts [entity] back at [index] among its current siblings. */
+func placeSibling(world: World!, entity: Entity, index: Int) {
+    if index < 0 || !world.isAlive(entity) then return
+    fin parent = world.getParent(entity)
+    fin siblings = if world.isAlive(parent) then world.childrenOf(parent) else world.roots()
+    if index >= siblings.size then return
+    fin next = siblings[index]
+    if next != entity then world.moveChild(entity, next)
+}
+
 func spawnFromAzon(world: World!, components: String, parent: Entity): Entity {
     fin entity = world.spawn()
     replaceComponents(world, entity, components)

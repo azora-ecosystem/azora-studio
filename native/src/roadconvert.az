@@ -113,7 +113,7 @@ func forget(studio: Studio!, entity: Entity, joined: Bool) {
     fin before = studio.snapshot(entity)
     fin parent = studio.scene.getParent(entity).id
     studio.scene.despawn(entity)
-    studio.keep(SceneEdit(entity.id, before, "", parent, -1, "convert roads", joined))
+    studio.keep(SceneEdit(entity.id, before, "", parent, -1, -1, -1, "convert roads", joined))
 }
 
 /** The Spline Roads that [selected] stands for; all of them if it stands for none. */
