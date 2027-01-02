@@ -66,10 +66,10 @@ func useBundledStudioToolchain() {
     if send1(files, sel("fileExistsAtPath:"), nsString("${resources}/studio-version")) == 0 {
         fin bundle = azsProjectOpen(resources, 0)
         if bundle == 0 then return
-        defer { azsProjectClose(bundle) }
+        defer azsProjectClose(bundle)
         fin settings = azsProjectRead(bundle, "studio-development")
         if settings == 0 then return
-        defer { azsBufferClose(settings) }
+        defer azsBufferClose(settings)
         fin paths = split(azsBufferText(settings), "\n")
         if paths.size < 3 then return
         if azsEnvironment("AZORA_ENGINE_HOME") == "" then azsSetEnvironment("AZORA_ENGINE_HOME", paths[0])

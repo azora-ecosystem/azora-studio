@@ -205,7 +205,7 @@ func chooseAndroidDevice(studio: Studio!, output: String) {
         if selected < 0 then return
     } else if serials.size > 1 {
         fin alert = newObject("NSAlert")
-        defer { send0(alert, sel("release")) }
+        defer send0(alert, sel("release"))
         send1(alert, sel("setMessageText:"), nsString("Run on Android"))
         send1(alert, sel("setInformativeText:"), nsString("Choose a device to install and launch the debug APK."))
         for i in 0..<serials.size {

@@ -705,7 +705,7 @@ func writeProjectPreference(studio: Studio!, key: String, value: SerialValue): B
     fin project = studio.editor.project
     fin source = if dirty then (if current == path then studio.editor.source else studio.documents[parked].source)
         else azsProjectRead(project, path)
-    defer { if !dirty && source != 0 then azsBufferClose(source) }
+    defer if !dirty && source != 0 then azsBufferClose(source)
     if source == 0 && azsProjectFileStamp(project, path) != 0 {
         studio.notify("${azsError()}", 3)
         return false

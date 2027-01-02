@@ -103,10 +103,10 @@ func listStudioVersions(location: String, installed: Bool, versions: Array<Studi
     if location == "" then return
     fin folder = azsProjectOpen(location, 0)
     if folder == 0 then return
-    defer { azsProjectClose(folder) }
+    defer azsProjectClose(folder)
     fin listing = azsProjectList(folder, "")
     if listing == 0 then return
-    defer { azsBufferClose(listing) }
+    defer azsBufferClose(listing)
     for entry in split(azsBufferText(listing), "\n") {
         if !startsWith(entry, "d ") || (azsEnvironment("AZORA_TARGET") != "windows" && !endsWith(entry, ".app")) then continue
         fin path = "${location}/${substring(entry, 2, stringLength(entry))}"

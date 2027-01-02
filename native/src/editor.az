@@ -33,7 +33,7 @@ func projectManifestWithSetting(source: String, key: String, value: SerialValue)
 func namedManifest(root: String, project: Long): String {
     fin manifest = azsProjectRead(project, "azora.azon")
     if manifest == 0 then return ""
-    defer { azsBufferClose(manifest) }
+    defer azsBufferClose(manifest)
     fin path = split(root, "/")
     return projectManifestWithSetting(azsBufferText(manifest), "name", .Text(path[path.size - 1]))
 }
@@ -42,7 +42,7 @@ func createNativeProject(root: String, template: String = ""): Bool {
     if template != "" {
         fin project = azsProjectOpen(template, 0)
         if project == 0 then return false
-        defer { azsProjectClose(project) }
+        defer azsProjectClose(project)
         fin files = projectFiles(project)
         return azsProjectFromTemplateWithEntry(root, template, namedManifest(root, project), files.source) != 0
     }
@@ -119,7 +119,7 @@ func isProjectScenePath(path: String): Bool = endsWith(path, ".azscene") &&
 func projectFiles(project: Long): ProjectFiles {
     fin manifest = azsProjectRead(project, "azora.azon")
     if manifest == 0 then return .(defaultEntrySource)
-    defer { azsBufferClose(manifest) }
+    defer azsBufferClose(manifest)
     fin data = decodeSerialValue(azsBufferText(manifest), serializerOptions()) catch SerialValue.Null
     var folder = "src"
     var entry = "main.az"

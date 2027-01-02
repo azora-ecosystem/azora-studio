@@ -541,7 +541,7 @@ func refreshSourceFind(studio: Studio!, query: String, reveal: Bool = false) {
     if query != "" {
         fin needle = azsBufferNew(query)
         if needle != 0 {
-            defer { azsBufferClose(needle) }
+            defer azsBufferClose(needle)
             fin length = azsBufferSize(needle)
             fin selection = studio.selectionStart()
             studio.sourceFind.byteCount = length

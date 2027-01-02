@@ -338,7 +338,7 @@ func pollAssistant(studio: Studio!) {
     fin code = chat.task.poll()
     if code < 0 then return
     var file = readFile("${chat.folder}/reply")
-    defer { file.release() }
+    defer file.release()
     finishChatTask(chat)
     if code != 0 {
         chatStatus(chat,"Codex failed (${code}). Check login, model access and usage limits.")

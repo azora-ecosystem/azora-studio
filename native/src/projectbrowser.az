@@ -36,10 +36,10 @@ func projectTemplates(root: String): Array<ProjectTemplate> {
     var catalogue: Array<ProjectTemplate> = []
     fin project = azsProjectOpen(root, 0)
     if project == 0 then return catalogue
-    defer { azsProjectClose(project) }
+    defer azsProjectClose(project)
     fin listing = azsProjectList(project, "")
     if listing == 0 then return catalogue
-    defer { azsBufferClose(listing) }
+    defer azsBufferClose(listing)
     for entry in split(azsBufferText(listing), "\n") {
         if !startsWith(entry, "d ") then continue
         fin folder = substring(entry, 2, stringLength(entry))
@@ -144,9 +144,9 @@ impl pack TemplateCard {
 func projectNameDialog(initial: String): String {
     if azsEnvironment("AZORA_TARGET") == "windows" then return windowsProjectName(initial)
     fin alert = newObject("NSAlert")
-    defer { send0(alert, sel("release")) }
+    defer send0(alert, sel("release"))
     fin field = azSendQuad(send0(cls("NSTextField"), sel("alloc")), sel("initWithFrame:"), 0.0, 0.0, 320.0, 24.0)
-    defer { send0(field, sel("release")) }
+    defer send0(field, sel("release"))
     send1(alert, sel("setMessageText:"), nsString("Name your Azora project"))
     send1(alert, sel("addButtonWithTitle:"), nsString("Create"))
     send1(alert, sel("addButtonWithTitle:"), nsString("Cancel"))
@@ -175,7 +175,7 @@ func projectRoot(path: String): String {
 func projectCanOpen(root: String): Bool {
     fin project = azsProjectOpen(root, 0)
     if project == 0 then return false
-    defer { azsProjectClose(project) }
+    defer azsProjectClose(project)
     fin files = projectFiles(project)
     fin source = azsProjectRead(project, files.source)
     if source == 0 then return false
@@ -233,7 +233,7 @@ func rememberProject(path: String) {
         return
     }
     fin settings = recentProjectSettings()
-    defer { send0(settings, sel("release")) }
+    defer send0(settings, sel("release"))
     fin paths = send0(cls("NSMutableArray"), sel("array"))
     send1(paths, sel("addObject:"), nsString(path))
     fin recent = recentProjects(settings)
@@ -255,7 +255,7 @@ pack BrowserProject derives Clone {
 func browserProject(root: String): BrowserProject {
     fin project = azsProjectOpen(root, 0)
     if project == 0 then return .()
-    defer { azsProjectClose(project) }
+    defer azsProjectClose(project)
     fin files = projectFiles(project)
     if azsProjectFileStamp(project, files.source) == 0 then return .()
     var item: BrowserProject = .(root, if files.name != "" then files.name else startupName(root))
@@ -281,10 +281,10 @@ func discoverProjects(library: String, recent: Array<String>&, recentOnly: Bool)
     }
     fin folder = azsProjectOpen(library, 0)
     if folder == 0 then return projects
-    defer { azsProjectClose(folder) }
+    defer azsProjectClose(folder)
     fin listing = azsProjectList(folder, "")
     if listing == 0 then return projects
-    defer { azsBufferClose(listing) }
+    defer azsBufferClose(listing)
     for entry in split(azsBufferText(listing), "\n") {
         if !startsWith(entry, "d ") then continue
         fin name = substring(entry, 2, stringLength(entry))

@@ -40,7 +40,7 @@ func materialCreate(studio: Studio!, call: Invocation&) {
     }
     fin buffer = azsBufferNew(replace(template, "module project.materials.blank", "module project.materials.material${index}"))
     if buffer == 0 then return
-    defer { azsBufferClose(buffer) }
+    defer azsBufferClose(buffer)
     if azsProjectWrite(studio.editor.project, path, buffer) == 0 {
         studio.notify(azsError(), 3)
         return

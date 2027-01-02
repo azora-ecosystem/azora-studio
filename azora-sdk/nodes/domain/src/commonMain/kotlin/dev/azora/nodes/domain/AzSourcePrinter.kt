@@ -121,12 +121,15 @@ object AzSourcePrinter {
                 }
                 append("$pad}")
             }
-            is Stmt.Defer -> buildString {
-                append(pad)
-                if (stmt.onFail) append("fail ")
-                append("defer {\n")
-                appendBody(stmt.body, indent)
-                append("$pad}")
+            is Stmt.Defer -> {
+                val keyword = when {
+                    stmt.suppress -> "rescue"
+                    stmt.onFail -> "error defer"
+                    else -> "defer"
+                }
+                val single = stmt.body.singleOrNull()
+                if (single != null && !stmt.suppress) "$pad$keyword ${printStmt(single, indent).trimStart()}"
+                else printBlockKeyword(keyword, stmt.body, indent)
             }
             is Stmt.Zone -> printBlockKeyword(if (stmt.unsafe) "unsafe" else if (stmt.alloc) "zone alloc" else "zone", stmt.body, indent)
             is Stmt.FriendZone -> printBlockKeyword(if (stmt.alloc) "friend zone alloc" else "friend zone", stmt.body, indent)

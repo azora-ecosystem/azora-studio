@@ -189,7 +189,7 @@ func hasDecalSet(sets: Array<DecalChoice>&, name: String): Bool {
 /** Copies the set at [path] from the Engine's library to the same place in the project. */
 func importDecalSet(studio: Studio!, path: String): Bool {
     var file = readFile("${decalLibrary()}/${path}")
-    defer { file.release() }
+    defer file.release()
     if !file.ok() then return false
     fin parts = split(path, "/")
     makeFolders("${studio.root}/${substring(path, 0, stringLength(path) - stringLength(parts[parts.size - 1]) - 1)}")

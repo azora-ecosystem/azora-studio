@@ -37,10 +37,10 @@ func listFolders(path: String): Array<String> {
     var folders: Array<String> = []
     fin project = azsProjectOpen(path, 0)
     if project == 0 then return folders
-    defer { azsProjectClose(project) }
+    defer azsProjectClose(project)
     fin listing = azsProjectList(project, "")
     if listing == 0 then return folders
-    defer { azsBufferClose(listing) }
+    defer azsBufferClose(listing)
     for entry in split(azsBufferText(listing), "\n") {
         if startsWith(entry, "d ") then folders.add(substring(entry, 2, stringLength(entry)))
     }

@@ -157,7 +157,7 @@ func runTrial(setup: VehicleSetup&, handling: VehicleHandling&, friction: Double
     storageInsert<VehicleSetup>(ensureStorage(world), start, setup.clone())
     storageInsert<VehicleHandling>(ensureStorage(world),start,handling.clone())
     var ground = loadLandscapeColliders(world, ".")
-    defer { releaseLandscapeColliders(ground) }
+    defer releaseLandscapeColliders(ground)
     fin car = spawnVehicle(world,start,ground)
     for i in 0..<120 then simulateVehicle(world,car,ground,.(),gravity3d(),1.0/120.0)
     storageInsert<Velocity3D>(ensureStorage(world),car,velocity3d(.(0.0,0.0,-speed)))

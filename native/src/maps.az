@@ -79,7 +79,7 @@ func saveMaps(world: World!, root: String, scene: String): String {
 
 func textOf(path: String): String {
     var data = readFile(path)
-    defer { data.release() }
+    defer data.release()
     return if data.ok() then data.text(0, data.size) else ""
 }
 

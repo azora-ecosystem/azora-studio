@@ -2109,7 +2109,8 @@ class Parser(private val tokens: List<Token>) {
             check(TokenType.WHEN) -> parseWhen()
             check(TokenType.THROW) -> parseThrow()
             check(TokenType.PANIC) -> parsePanicStmt()
-            check(TokenType.FAIL) && peekNext()?.type == TokenType.DEFER -> parseFailDefer()
+            (check(TokenType.FAIL) || peek().lexeme == "error") && peekNext()?.type == TokenType.DEFER ->
+                parseDefer(onFail = true)
             check(TokenType.FAIL) && peekNext()?.type == TokenType.RETURN -> parseFailReturn()
             check(TokenType.FAIL) -> parseFailThrow()
             check(TokenType.MIXIN) -> parseMixinStmt()
@@ -2420,28 +2421,18 @@ class Parser(private val tokens: List<Token>) {
         return Stmt.Yield(value ?: Expr.TupleLit(emptyList(), start.line, start.column), start.line, start.column)
     }
 
-    private fun parseDefer(): Stmt.Defer {
+    private fun parseDefer(onFail: Boolean = false): Stmt.Defer {
         val start = peek()
+        if (onFail) advance()
         consume(TokenType.DEFER, "Expected 'defer'")
-        consume(TokenType.L_BRACE, "Expected '{' after 'defer'")
         skipNewlines()
-        val body = parseBlock()
-        consume(TokenType.R_BRACE, "Expected '}'")
-        consumeNewline()
-        return Stmt.Defer(body, start.line, start.column)
-    }
-
-    /** `fail defer { body }` — a defer that runs only when the function exits via an error. */
-    private fun parseFailDefer(): Stmt.Defer {
-        val start = peek()
-        consume(TokenType.FAIL, "Expected 'fail'")
-        consume(TokenType.DEFER, "Expected 'defer' after 'fail'")
-        consume(TokenType.L_BRACE, "Expected '{' after 'defer'")
-        skipNewlines()
-        val body = parseBlock()
-        consume(TokenType.R_BRACE, "Expected '}'")
-        consumeNewline()
-        return Stmt.Defer(body, start.line, start.column, onFail = true)
+        val body = if (match(TokenType.L_BRACE)) {
+            val statements = parseBlock()
+            consume(TokenType.R_BRACE, "Expected '}' after defer body")
+            consumeNewline()
+            statements
+        } else listOf(parseStmt())
+        return Stmt.Defer(body, start.line, start.column, onFail = onFail)
     }
 
     /** `rescue { body }` — catch-and-suppress: runs the handler on error, then swallows it. */
