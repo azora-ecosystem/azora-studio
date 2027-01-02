@@ -75,7 +75,7 @@ import engine.world.partition
 // What is drawn on the map of a scene when it is saved (`studio.maps`).
 import engine.landscape.mapping
 import engine.roads.mapping
-import engine.water.mapping
+import engine.hydro.mapping
 import studio.menubar
 import studio.play
 import studio.startup
